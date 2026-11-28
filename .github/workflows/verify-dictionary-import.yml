@@ -40,6 +40,11 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
+          tools_bin=$(dirname "$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager -print -quit)")
+          for directory in "$tools_bin" "$ANDROID_HOME/emulator" "$ANDROID_HOME/platform-tools"; do
+            echo "$directory" >> "$GITHUB_PATH"
+          done
+          export PATH="$tools_bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
           sdkmanager --install 'system-images;android-28;google_apis;x86_64' 'emulator'
           echo no | avdmanager create avd --name perf-api28 --package 'system-images;android-28;google_apis;x86_64'
           nohup emulator -avd perf-api28 -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect </dev/null >"$RUNNER_TEMP/emulator.log" 2>&1 &
@@ -57,7 +62,7 @@ jobs:
           echo 'd41b9ac1fb9119d9fe5cd2db7c7e6bf77a4563240e75c2f5ea0ccf85c490fb6d  '"$RUNNER_TEMP/upstream.zip" | sha256sum -c -
           unzip -p "$RUNNER_TEMP/upstream.zip" '*hanja_dict.db' > "$RUNNER_TEMP/input.db"
           test -s "$RUNNER_TEMP/input.db"
-          adb wait-for-device
+          timeout 180 adb wait-for-device || { tail -n 80 "$RUNNER_TEMP/emulator.log"; exit 1; }
           for attempt in $(seq 1 120); do
             if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then break; fi
             sleep 2
