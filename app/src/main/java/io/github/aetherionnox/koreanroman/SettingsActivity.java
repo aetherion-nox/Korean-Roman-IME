@@ -97,7 +97,7 @@ public final class SettingsActivity extends Activity {
         TextView title = text("韩语罗马字输入法", 27);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         content.addView(title);
-        TextView version = text("Android 输入法 · v0.1.5", 13);
+        TextView version = text("Android 输入法 · v0.1.6", 13);
         version.setTextColor(0xFF47576E);
         content.addView(version);
 
