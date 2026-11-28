@@ -1,4 +1,4 @@
-name: Package and publish v0.1.8
+name: Package and publish v0.1.9
 on:
   push:
     branches: [verify-dictionary-import]
@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
-      RELEASE_COMMIT: 17993a42ea70072fcd5319f2190f42657048bff7
+      RELEASE_COMMIT: bf3e2b605340ae9afd6b0d31e660ae8d5f5660fc
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,28 +25,30 @@ jobs:
         run: |
           bash gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug --no-daemon
           mkdir -p dist
-          app=Korean-Roman-IME-v0.1.8
+          app=Korean-Roman-IME-v0.1.9
           cp app/build/outputs/apk/debug/app-debug.apk "dist/$app-debug.apk"
           git archive --format=zip --prefix="$app/" "$RELEASE_COMMIT" > "dist/$app-source.zip"
           sha256sum dist/*
           signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
           "$signer" verify --print-certs "dist/$app-debug.apk"
-          curl --fail --location --retry 3 --output "$RUNNER_TEMP/previous.apk" 'https://github.com/aetherion-nox/Korean-Roman-IME/releases/download/v0.1.7/Korean-Roman-IME-v0.1.7-debug.apk'
-          echo 'bfb03afd361f24b2ebb92ab0f935e2db26958e6dbee93761599ca5fe01b33bbc  '"$RUNNER_TEMP/previous.apk" | sha256sum -c -
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/previous.apk" 'https://github.com/aetherion-nox/Korean-Roman-IME/releases/download/v0.1.8/Korean-Roman-IME-v0.1.8-debug.apk'
+          echo 'de92b5170ca5c00f2e50d60b10749c6cad4464cdc36d046f18ffac0f0daf1dd5  '"$RUNNER_TEMP/previous.apk" | sha256sum -c -
           "$signer" verify --print-certs "$RUNNER_TEMP/previous.apk"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "dist/$app-debug.apk" | head -n 2
       - name: Publish prerelease on the tested main commit
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag=v0.1.8
+          tag=v0.1.9
           test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq '.commit.sha')" = "$RELEASE_COMMIT"
           cat > "$RUNNER_TEMP/release-notes.md" <<'EOF'
-          - 大写键依次切换小写、单次大写和持续大写。单次大写输入一个字母后复位，持续大写显示「⇪」。切换符号页保留当前状态，重开键盘时恢复持续大写设置。
+          - 候选栏恢复先显示原始谚文，再显示原始拉丁字母。词典候选统一按谚文音节数、匹配位置和词首排序。
+          - 长按动词或形容词进入活用面板，可直接切换六种语体及主语敬语。本次选择只影响当前面板。
+          - 同步网页标注器的词首、词尾单分隔符规则。重新建立索引后可应用到旧词典，并补齐旧混种词的部分匹配位置。
 
-          [测试记录](https://github.com/aetherion-nox/Korean-Roman-IME/blob/v0.1.8/docs/TEST_RESULTS.md)
+          [测试记录](https://github.com/aetherion-nox/Korean-Roman-IME/blob/v0.1.9/docs/TEST_RESULTS.md)
 
           本预发布版使用调试签名。若 Android 报签名冲突，需要先卸载旧版，再安装和导入词典。
           EOF
           gh release create "$tag" dist/* --target "$RELEASE_COMMIT" --prerelease \
-            --title 'v0.1.8 · 大写键三档切换' --notes-file "$RUNNER_TEMP/release-notes.md"
+            --title 'v0.1.9 · 候选排序与活用面板' --notes-file "$RUNNER_TEMP/release-notes.md"
