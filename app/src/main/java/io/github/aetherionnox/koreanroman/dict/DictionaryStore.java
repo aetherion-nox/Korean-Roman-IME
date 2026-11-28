@@ -9,6 +9,7 @@ import android.system.Os;
 import android.util.AtomicFile;
 
 import io.github.aetherionnox.koreanroman.core.Candidate;
+import io.github.aetherionnox.koreanroman.core.FuzzyConfig;
 import io.github.aetherionnox.koreanroman.core.Romanizer;
 
 import java.io.File;
@@ -33,7 +34,10 @@ public final class DictionaryStore {
             this(name, count, phase, processed, error, revision, phase.isEmpty() && count > 0 ? 100 : -1);
         }
     }
-    public record Hit(Candidate candidate, boolean exact) {}
+    public static final int PINYIN_BADGE = 1;
+    public static final int LOAN_BADGE = 2;
+    public record ChannelMatch(String channel, int tier, int position) {}
+    public record Hit(Candidate candidate, boolean exact, int badges, List<ChannelMatch> channels) {}
     public record Sense(String number, String definition) {}
     public record Detail(String record, String origin, String language, String nativeStatus,
                          String pos, String homonym, String target,
@@ -74,13 +78,35 @@ public final class DictionaryStore {
 
     public List<Hit> find(String raw, Romanizer.Scheme scheme, boolean korean, boolean pinyin, boolean loan,
                           boolean exactOnly, long revision, CancellationSignal signal) {
+        return find(raw, scheme, korean, pinyin, loan, exactOnly, revision, FuzzyConfig.OFF, signal);
+    }
+
+    public List<Hit> find(String raw, Romanizer.Scheme scheme, boolean korean, boolean pinyin, boolean loan,
+                          boolean exactOnly, long revision, FuzzyConfig options, CancellationSignal signal) {
         synchronized (access) {
             if (index == null || status.revision != revision) return Collections.emptyList();
-            List<Hit> results = new ArrayList<>();
-            for (DictionaryIndex.Match match : index.search(raw, scheme, korean, pinyin, loan, exactOnly, signal))
-                results.add(new Hit(match.candidate(), match.exact()));
-            return results;
+            return hits(index.search(raw, scheme, korean, pinyin, loan, exactOnly, options, signal));
         }
+    }
+
+    public List<Hit> findFuzzy(String raw, Romanizer.Scheme scheme, boolean roman, boolean pinyin, boolean loan,
+                               long revision, FuzzyConfig options, List<Hit> normal, CancellationSignal signal) {
+        synchronized (access) {
+            if (index == null || status.revision != revision) return Collections.emptyList();
+            return hits(index.searchFuzzy(raw, scheme, roman, pinyin, loan, options, normal, signal));
+        }
+    }
+
+    private static List<Hit> hits(List<DictionaryIndex.Match> matches) {
+        List<Hit> results = new ArrayList<>();
+        for (DictionaryIndex.Match match : matches) {
+            List<ChannelMatch> channels = new ArrayList<>();
+            match.channels().forEach((source, quality) ->
+                    channels.add(new ChannelMatch(source.name(), quality.tier(), quality.position())));
+            results.add(new Hit(match.candidate(), match.exact(), match.badges(),
+                    Collections.unmodifiableList(channels)));
+        }
+        return results;
     }
 
     public Detail detail(long entry, long revision) {

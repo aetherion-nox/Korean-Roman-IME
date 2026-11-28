@@ -6,6 +6,8 @@ import android.database.sqlite.SQLiteStatement;
 
 import io.github.aetherionnox.koreanroman.core.Candidate;
 import io.github.aetherionnox.koreanroman.core.Conjugator;
+import io.github.aetherionnox.koreanroman.core.FuzzyConfig;
+import io.github.aetherionnox.koreanroman.core.FuzzyRules;
 import io.github.aetherionnox.koreanroman.core.Origin;
 import io.github.aetherionnox.koreanroman.core.PhraseComponents;
 import io.github.aetherionnox.koreanroman.core.Romanizer;
@@ -32,8 +34,21 @@ import io.github.aetherionnox.koreanroman.core.Hangul;
 
 final class DictionaryIndex implements AutoCloseable {
     enum Source { RR2000, MOE1959, PINYIN, LOAN, HANJA, HANGUL }
-    record Match(Candidate candidate, int position) {
-        boolean exact() { return position == 0; }
+    record Quality(int tier, int position) implements Comparable<Quality> {
+        @Override public int compareTo(Quality other) {
+            int order = Integer.compare(tier, other.tier);
+            return order != 0 ? order : Integer.compare(position, other.position);
+        }
+    }
+    record Match(Candidate candidate, Quality quality, Map<Source, Quality> channels) {
+        boolean exact() { return quality.tier() == 0 && quality.position() == 0; }
+
+        int badges() {
+            for (Source source : new Source[]{Source.RR2000, Source.MOE1959, Source.HANGUL})
+                if (quality.equals(channels.get(source))) return 0;
+            int flags = quality.equals(channels.get(Source.PINYIN)) ? DictionaryStore.PINYIN_BADGE : 0;
+            return quality.equals(channels.get(Source.LOAN)) ? flags | DictionaryStore.LOAN_BADGE : flags;
+        }
     }
     record Key(Source source, String text) {}
     private record Appearance(String word, List<Origin.Segment> segments) {}
@@ -46,6 +61,7 @@ final class DictionaryIndex implements AutoCloseable {
     private static final int MAX_MATCHES = 32;
     private final SQLiteDatabase db;
     private final boolean hasComponents;
+    private final boolean hasSpellingIndex;
 
     DictionaryIndex(File index) {
         db = SQLiteDatabase.openDatabase(index.getPath(), null,
@@ -57,6 +73,7 @@ final class DictionaryIndex implements AutoCloseable {
         try (Cursor table = db.rawQuery("SELECT 1 FROM sqlite_master WHERE type='table' AND name='components'", null)) {
             hasComponents = table.moveToFirst();
         }
+        hasSpellingIndex = FuzzyLookup.available(db);
     }
 
     interface Progress { void update(String phase, int rows, int percent); }
@@ -105,6 +122,8 @@ final class DictionaryIndex implements AutoCloseable {
                 progress.update("建立查询索引", count[0], 99);
                 db.execSQL("CREATE INDEX component_word ON components (word,entry,part)");
                 db.execSQL("CREATE INDEX lookup_prefix ON lookup (kind,key,weight,entry,variant)");
+                progress.update("建立模糊检索索引", count[0], 99);
+                FuzzyLookup.build(db);
                 db.execSQL("INSERT INTO metadata VALUES (?,?)", new Object[]{name, count[0]});
                 db.setVersion(VERSION);
                 db.setTransactionSuccessful();
@@ -340,29 +359,75 @@ final class DictionaryIndex implements AutoCloseable {
     }
 
     List<Match> search(String raw, Romanizer.Scheme scheme, boolean korean, boolean pinyin, boolean loan,
-                       boolean exactOnly, CancellationSignal signal) {
+                       boolean exactOnly, FuzzyConfig options, CancellationSignal signal) {
         List<Key> inputs = new ArrayList<>();
         String roman = Pinyin.latinKey(raw);
         boolean hangul = raw.codePoints().anyMatch(Hangul::isSyllable);
         if (korean && hangul) addInput(inputs, Source.HANGUL, Pinyin.koreanKey(raw));
         if (korean && !hangul) {
-            addInput(inputs, Source.RR2000, roman);
-            addInput(inputs, Source.MOE1959, roman);
+            String markedRoman = raw.chars().allMatch(c -> c < 128) ? roman : FuzzyRules.koreanKey(raw);
+            addInput(inputs, Source.RR2000, markedRoman);
+            addInput(inputs, Source.MOE1959, markedRoman);
         }
         if (pinyin) {
             boolean hanja = raw.codePoints().anyMatch(Origin::isHanja);
             addInput(inputs, hanja ? Source.HANJA : Source.PINYIN,
                     hanja ? Pinyin.koreanKey(raw) : Pinyin.key(raw));
         }
-        if (loan) addInput(inputs, Source.LOAN, roman);
+        if (loan) {
+            addInput(inputs, Source.LOAN, roman);
+            if (options.enabled(FuzzyConfig.EQUIVALENTS)) {
+                String equivalent = FuzzyRules.equivalent(roman);
+                if (equivalent != null) addInput(inputs, Source.LOAN, equivalent);
+            }
+        }
 
-        RankedMatches ranked = new RankedMatches();
+        RankedMatches ranked = new RankedMatches(MAX_MATCHES, Collections.emptySet());
         if (!inputs.isEmpty()) query(ranked, inputs, exactOnly, signal);
         if (korean) {
             String composed = hangul ? raw : Romanizer.compose(raw, scheme);
             if (!composed.isEmpty()) findComponents(ranked, composed, signal);
         }
         return ranked.matches();
+    }
+
+    List<Match> searchFuzzy(String raw, Romanizer.Scheme scheme, boolean roman, boolean pinyin, boolean loan,
+                            FuzzyConfig options, List<DictionaryStore.Hit> normal, CancellationSignal signal) {
+        List<FuzzyLookup.Probe> probes = FuzzyLookup.probes(db, hasSpellingIndex, raw, scheme,
+                roman, pinyin, loan, options, signal);
+        Set<String> normalWords = new LinkedHashSet<>();
+        for (DictionaryStore.Hit hit : normal) normalWords.add(hit.candidate().word());
+        RankedMatches ranked = new RankedMatches(normal.size() + 16, normalWords);
+        for (DictionaryStore.Hit hit : normal) {
+            Candidate candidate = hit.candidate();
+            int length = syllables(candidate.word());
+            for (DictionaryStore.ChannelMatch evidence : hit.channels()) {
+                ranked.add(candidate, length, new Quality(evidence.tier(), evidence.position()),
+                        Source.valueOf(evidence.channel()));
+            }
+        }
+        // Android SQLite builds can have the historical 999 variable limit.
+        for (int start = 0; start < probes.size(); start += 160) {
+            List<FuzzyLookup.Probe> batch = probes.subList(start, Math.min(probes.size(), start + 160));
+            List<String> args = new ArrayList<>();
+            for (FuzzyLookup.Probe probe : batch) {
+                args.add(Integer.toString(probe.key().source().ordinal()));
+                args.add(probe.key().text());
+                args.add(Integer.toString(probe.position()));
+                args.add(Integer.toString(probe.tier()));
+            }
+            String sql = "WITH inputs(kind,needle,position,tier) AS (VALUES "
+                    + android.text.TextUtils.join(",", Collections.nCopies(batch.size(), "(?,?,?,?)"))
+                    + "), matched AS (SELECT k.entry,k.variant,k.kind,"
+                    + " MIN(CAST(i.tier AS INTEGER)*4+CAST(i.position AS INTEGER)) AS quality"
+                    + " FROM inputs i CROSS JOIN lookup k ON k.kind=CAST(i.kind AS INTEGER) AND k.key=i.needle"
+                    + " GROUP BY k.entry,k.variant,k.kind) " + MATCH_COLUMNS;
+            readMatches(ranked, sql, args, signal);
+        }
+        List<Match> combined = new ArrayList<>();
+        for (DictionaryStore.Hit hit : normal) combined.add(ranked.forCandidate(hit.candidate()));
+        for (Match match : ranked.matches()) if (match.quality().tier() > 0) combined.add(match);
+        return combined;
     }
 
     private static void addInput(List<Key> inputs, Source source, String key) {
@@ -374,8 +439,9 @@ final class DictionaryIndex implements AutoCloseable {
         private Candidate candidate() { return match.candidate(); }
     }
 
-    private static final Comparator<Ranked> RANK = Comparator.comparingInt(Ranked::length)
-            .thenComparingInt(r -> r.match().position()).thenComparing(Ranked::spelling)
+    private static final Comparator<Ranked> RANK = Comparator.comparingInt((Ranked r) -> r.match().quality().tier())
+            .thenComparingInt(Ranked::length).thenComparingInt(r -> r.match().quality().position())
+            .thenComparing(Ranked::spelling)
             .thenComparing(r -> r.candidate().word()).thenComparingLong(r -> r.candidate().entryId())
             .thenComparingInt(r -> r.candidate().variant());
 
@@ -384,33 +450,53 @@ final class DictionaryIndex implements AutoCloseable {
         private final TreeSet<Ranked> ordered = new TreeSet<>(RANK);
         private final Map<Appearance, Ranked> visible = new LinkedHashMap<>();
 
-        boolean canPlace(int length) {
-            return ordered.size() < MAX_MATCHES || length <= ordered.last().length();
+        private final int limit;
+        private final Set<String> normalWords;
+
+        RankedMatches(int limit, Set<String> normalWords) {
+            this.limit = limit;
+            this.normalWords = normalWords;
         }
 
-        void add(Candidate candidate, int length, int position) {
+        boolean canPlace(String word, int length, int tier) {
+            if (ordered.size() < limit || normalWords.contains(word)) return true;
+            Ranked last = ordered.last();
+            return tier < last.match().quality().tier()
+                    || tier == last.match().quality().tier() && length <= last.length();
+        }
+
+        void add(Candidate candidate, int length, Quality quality, Source source) {
             Appearance appearance = new Appearance(candidate.word(), candidate.segments());
             Ranked previous = visible.get(appearance);
             String origin = candidate.origin();
             String spelling = Pinyin.koreanKey(origin.isEmpty() ? candidate.word() : origin).toLowerCase(Locale.ROOT);
-            Ranked incoming = new Ranked(new Match(candidate, position), length, spelling);
+            Map<Source, Quality> channels = new java.util.EnumMap<>(Source.class);
+            if (source != null) channels.put(source, quality);
+            Ranked incoming = new Ranked(new Match(candidate, quality, channels), length, spelling);
             if (previous != null) {
                 Ranked first = RANK.compare(previous, incoming) <= 0 ? previous : incoming;
                 Ranked other = first == previous ? incoming : previous;
                 Candidate representative = first.candidate();
-                if (!Conjugator.supports(representative.word(), representative.pos())
+                if (first.match().quality().tier() == other.match().quality().tier()
+                        && !Conjugator.supports(representative.word(), representative.pos())
                         && Conjugator.supports(other.candidate().word(), other.candidate().pos()))
                     representative = other.candidate();
-                incoming = new Ranked(new Match(representative, first.match().position()), length, spelling);
+                previous.match().channels().forEach((key, value) ->
+                        channels.merge(key, value, (a, b) -> a.compareTo(b) <= 0 ? a : b));
+                incoming = new Ranked(new Match(representative, first.match().quality(), channels), length, spelling);
                 ordered.remove(previous);
             }
             ordered.add(incoming);
             visible.put(appearance, incoming);
-            if (ordered.size() > MAX_MATCHES) {
+            if (ordered.size() > limit) {
                 Ranked removed = ordered.pollLast();
                 Candidate word = removed.candidate();
                 visible.remove(new Appearance(word.word(), word.segments()));
             }
+        }
+
+        Match forCandidate(Candidate candidate) {
+            return visible.get(new Appearance(candidate.word(), candidate.segments())).match();
         }
 
         List<Match> matches() {
@@ -439,44 +525,59 @@ final class DictionaryIndex implements AutoCloseable {
             while (c.moveToNext()) {
                 String surface = c.getString(2);
                 int length = syllables(surface);
-                if (!out.canPlace(length)) continue;
+                if (!out.canPlace(surface, length, 0)) continue;
                 String definition = "来源词条：" + c.getString(4) + " · 词义属于完整词条：" + c.getString(8);
                 Candidate candidate = new Candidate(c.getLong(0), -c.getInt(1), surface, "",
                         c.getString(5), c.getString(6), c.getString(7), definition, c.getString(9),
                         decodeSegments(c.getString(3)));
-                out.add(candidate, length, 0);
+                out.add(candidate, length, new Quality(0, 0), Source.HANGUL);
             }
         }
     }
 
+    private static final String MATCH_COLUMNS = "SELECT m.entry,m.variant,w.word,w.pos,w.homonym,w.target,w.language,"
+            + "w.definition,w.native_status,v.segments,m.quality,m.kind FROM matched m"
+            + " JOIN words w ON w.id=m.entry JOIN variants v ON v.entry=m.entry AND v.variant=m.variant";
+
     private void query(RankedMatches out, List<Key> inputs, boolean exactOnly, CancellationSignal signal) {
         List<String> args = new ArrayList<>();
+        List<String> sources = new ArrayList<>();
         for (Key input : inputs) {
-            args.add(Integer.toString(input.source().ordinal()));
-            args.add(input.text());
+            String kind = Integer.toString(input.source().ordinal()), needle = input.text();
+            String terms = hasSpellingIndex && !exactOnly ? FuzzyLookup.containsTerms(input.source().ordinal(), needle) : "";
+            if (terms.isEmpty()) {
+                sources.add("SELECT k.entry,k.variant,k.kind,k.key,? AS needle FROM lookup k WHERE k.kind=? AND "
+                        + (exactOnly ? "k.key=?" : "instr(k.key,?)>0"));
+                Collections.addAll(args, needle, kind, needle);
+            } else {
+                sources.add("SELECT k.entry,k.variant,k.kind,k.key,? AS needle"
+                        + " FROM spelling_grams CROSS JOIN spelling_keys s ON s.id=spelling_grams.docid"
+                        + " CROSS JOIN lookup k ON k.kind=s.kind AND k.key=s.key"
+                        + " WHERE spelling_grams MATCH ? AND s.kind=? AND instr(s.key,?)>0");
+                Collections.addAll(args, needle, terms, kind, needle);
+            }
         }
-        String positions = exactOnly ? "0" : "CASE WHEN k.key=i.needle THEN 0"
-                + " WHEN instr(k.key,i.needle)=1 THEN 1"
-                + " WHEN instr(k.key,i.needle)+length(i.needle)-1=length(k.key) THEN 3 ELSE 2 END";
-        String sql = "WITH inputs(kind,needle) AS (VALUES "
-                + android.text.TextUtils.join(",", Collections.nCopies(inputs.size(), "(?,?)"))
-                + "), matched AS (SELECT k.entry,k.variant,MIN(" + positions + ") AS position"
-                + " FROM inputs i CROSS JOIN lookup k ON k.kind=CAST(i.kind AS INTEGER) AND "
-                + (exactOnly ? "k.key=i.needle" : "instr(k.key,i.needle)>0")
-                + " GROUP BY k.entry,k.variant)"
-                + " SELECT m.entry,m.variant,w.word,w.pos,w.homonym,w.target,w.language,"
-                + "w.definition,w.native_status,v.segments,m.position FROM matched m"
-                + " JOIN words w ON w.id=m.entry JOIN variants v ON v.entry=m.entry AND v.variant=m.variant";
+        String positions = exactOnly ? "0" : "CASE WHEN key=needle THEN 0"
+                + " WHEN instr(key,needle)=1 THEN 1"
+                + " WHEN instr(key,needle)+length(needle)-1=length(key) THEN 3 ELSE 2 END";
+        String sql = "WITH probes AS (" + android.text.TextUtils.join(" UNION ALL ", sources)
+                + "), matched AS (SELECT entry,variant,kind,MIN(" + positions + ") AS quality"
+                + " FROM probes GROUP BY entry,variant,kind) " + MATCH_COLUMNS;
+        readMatches(out, sql, args, signal);
+    }
+
+    private void readMatches(RankedMatches out, String sql, List<String> args, CancellationSignal signal) {
+        Source[] sources = Source.values();
         try (Cursor c = db.rawQuery(sql, args.toArray(new String[0]), signal)) {
             while (c.moveToNext()) {
                 if (signal != null) signal.throwIfCanceled();
                 String word = c.getString(2);
-                int length = syllables(word), position = c.getInt(10);
-                if (!out.canPlace(length)) continue;
+                int length = syllables(word), quality = c.getInt(10);
+                if (!out.canPlace(word, length, quality / 4)) continue;
                 Candidate candidate = new Candidate(c.getLong(0), c.getInt(1), word,
                         c.getString(3), c.getString(4), c.getString(5), c.getString(6), c.getString(7),
                         c.getString(8), decodeSegments(c.getString(9)));
-                out.add(candidate, length, position);
+                out.add(candidate, length, new Quality(quality / 4, quality % 4), sources[c.getInt(11)]);
             }
         }
     }

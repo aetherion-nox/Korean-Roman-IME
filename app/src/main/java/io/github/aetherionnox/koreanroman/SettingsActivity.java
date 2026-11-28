@@ -31,6 +31,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 import io.github.aetherionnox.koreanroman.core.Conjugator;
+import io.github.aetherionnox.koreanroman.core.FuzzyConfig;
 import io.github.aetherionnox.koreanroman.core.Romanizer;
 import io.github.aetherionnox.koreanroman.dict.DictionaryStore;
 
@@ -96,7 +97,7 @@ public final class SettingsActivity extends Activity {
         TextView title = text("韩语罗马字输入法", 27);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         content.addView(title);
-        TextView version = text("Android 输入法 · v0.1.9", 13);
+        TextView version = text("Android 输入法 · v0.1.10", 13);
         version.setTextColor(0xFF47576E);
         content.addView(version);
 
@@ -135,6 +136,13 @@ public final class SettingsActivity extends Activity {
         toggle("汉语拼音与汉字候选", "pinyin", true);
         toggle("外来语原型候选", "loan", true);
         jamo = toggle("独立字母模式", "jamo", false);
+
+        fuzzySettings();
+
+        section("候选显示");
+        LinearLayout badgeRules = settingsBranch(content, "显示候选词检索来源角标", "badge.enabled");
+        toggleIn(badgeRules, "显示拼音角标「拼」", "badge.pinyin", true);
+        toggleIn(badgeRules, "显示外来语角标「外」", "badge.loan", true);
 
         section("词源与活用");
         toggle("汉谚混写", "mixedHanja", false);
@@ -281,19 +289,83 @@ public final class SettingsActivity extends Activity {
         return control;
     }
 
+    private void fuzzySettings() {
+        section("模糊输入");
+        toggle("模糊输入总开关", FuzzyConfig.MASTER, true);
+        ruleSettings(settingsBranch(content, "汉语拼音模糊匹配", FuzzyConfig.PINYIN), FuzzyConfig.PINYIN);
+        LinearLayout english = settingsBranch(content, "英语模糊匹配", FuzzyConfig.ENGLISH);
+        ruleSettings(settingsBranch(english, "拼写纠错", FuzzyConfig.SPELL), FuzzyConfig.SPELL);
+        ruleSettings(settingsBranch(english, "近似发音匹配", FuzzyConfig.SOUND), FuzzyConfig.SOUND);
+        toggleIn(english, "英美拼写兼容", FuzzyConfig.EQUIVALENTS, true);
+        toggleIn(english, "模糊前缀匹配", FuzzyConfig.PREFIX, true);
+        choiceIn(english, "模糊匹配强度", new String[]{"保守", "均衡", "宽松"}, prefs.fuzzyStrength().ordinal(),
+                i -> prefs.set("fuzzy.strength", FuzzyConfig.Strength.values()[i]));
+        ruleSettings(settingsBranch(content, "韩语罗马音模糊匹配", FuzzyConfig.KOREAN), FuzzyConfig.KOREAN);
+    }
+
+    private LinearLayout settingsBranch(LinearLayout parent, String label, String key) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        row.addView(toggleControl(label, key, true), new LinearLayout.LayoutParams(0,
+                ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(12), 0, 0, 0);
+        body.setVisibility(View.GONE);
+        Button disclosure = button("展开", () -> {});
+        disclosure.setContentDescription("展开" + label);
+        disclosure.setOnClickListener(ignored -> {
+            boolean open = body.getVisibility() != View.VISIBLE;
+            body.setVisibility(open ? View.VISIBLE : View.GONE);
+            disclosure.setText(open ? "收起" : "展开");
+            disclosure.setContentDescription((open ? "收起" : "展开") + label);
+        });
+        row.addView(disclosure, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)));
+        parent.addView(row);
+        parent.addView(body);
+        return body;
+    }
+
+    private void ruleSettings(LinearLayout body, String group) {
+        LinearLayout actions = new LinearLayout(this);
+        body.addView(actions);
+        java.util.List<Switch> rules = new java.util.ArrayList<>();
+        actions.addView(button("全部开启", () -> rules.forEach(rule -> rule.setChecked(true))),
+                new LinearLayout.LayoutParams(0, dp(44), 1));
+        actions.addView(button("全部关闭", () -> rules.forEach(rule -> rule.setChecked(false))),
+                new LinearLayout.LayoutParams(0, dp(44), 1));
+        actions.addView(button("恢复默认", () -> rules.forEach(rule -> rule.setChecked(true))),
+                new LinearLayout.LayoutParams(0, dp(44), 1));
+        for (FuzzyConfig.Rule rule : FuzzyConfig.Rule.values())
+            if (rule.group.equals(group)) rules.add(toggleIn(body, rule.label, rule.key(), true));
+    }
+
     private Switch toggle(String label, String key, boolean fallback) {
+        return toggleIn(content, label, key, fallback);
+    }
+
+    private Switch toggleIn(LinearLayout parent, String label, String key, boolean fallback) {
+        Switch control = toggleControl(label, key, fallback);
+        parent.addView(control, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        return control;
+    }
+
+    private Switch toggleControl(String label, String key, boolean fallback) {
         Switch control = new Switch(this);
         control.setText(label);
         control.setTextSize(15);
         control.setMinHeight(dp(43));
         control.setChecked(prefs.flag(key, fallback));
         control.setOnCheckedChangeListener((view, on) -> prefs.set(key, on));
-        content.addView(control, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT));
         return control;
     }
 
     private Spinner choice(String label, String[] values, int selected, IntConsumer update) {
+        return choiceIn(content, label, values, selected, update);
+    }
+
+    private Spinner choiceIn(LinearLayout parent, String label, String[] values, int selected, IntConsumer update) {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(android.view.Gravity.CENTER_VERTICAL);
         row.addView(text(label, 15), new LinearLayout.LayoutParams(0, dp(30), 1));
@@ -310,7 +382,7 @@ public final class SettingsActivity extends Activity {
             @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
         });
         row.addView(spinner, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)));
-        content.addView(row);
+        parent.addView(row);
         return spinner;
     }
 

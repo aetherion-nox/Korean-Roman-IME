@@ -19,6 +19,7 @@ import android.widget.LinearLayout;
 import io.github.aetherionnox.koreanroman.Prefs;
 import io.github.aetherionnox.koreanroman.SettingsActivity;
 import io.github.aetherionnox.koreanroman.core.Candidate;
+import io.github.aetherionnox.koreanroman.core.FuzzyConfig;
 import io.github.aetherionnox.koreanroman.core.Conjugator;
 import io.github.aetherionnox.koreanroman.core.Origin;
 import io.github.aetherionnox.koreanroman.core.Romanizer;
@@ -29,6 +30,8 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Map;
+import java.util.IdentityHashMap;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -42,6 +45,7 @@ public final class RomanImeService extends InputMethodService {
     private final ArrayDeque<String> deferred = new ArrayDeque<>();
     private final StringBuilder raw = new StringBuilder();
     private Prefs prefs;
+    private FuzzyConfig fuzzyConfig;
     private DictionaryStore dictionary;
     private KeyboardView keyboard;
     private boolean english, protectedField, finishing, pastedWord;
@@ -56,15 +60,21 @@ public final class RomanImeService extends InputMethodService {
             (ignored, key) -> {
                 if (Prefs.KEYBOARD_OFFSET.equals(key) && keyboard != null) {
                     keyboard.setBottomOffsetPx(prefs.keyboardOffsetPx());
+                } else if (key != null && key.startsWith("badge.") && keyboard != null) {
+                    display();
+                } else if (key != null && (key.equals(FuzzyConfig.MASTER) || key.startsWith("fuzzy."))) {
+                    fuzzyConfig = prefs.fuzzyConfig();
+                    if (keyboard != null && raw.length() > 0 && !finishing) refresh();
                 }
             };
 
     private record Request(String text, Romanizer.Scheme scheme, boolean roman, boolean pinyin,
-                           boolean loan, long revision, long generation) {}
+                           boolean loan, long revision, long generation, FuzzyConfig fuzzy) {}
 
     @Override public void onCreate() {
         super.onCreate();
         prefs = new Prefs(this);
+        fuzzyConfig = prefs.fuzzyConfig();
         prefs.observe(keyboardPositionChanged);
         dictionary = DictionaryStore.get(this);
     }
@@ -267,7 +277,7 @@ public final class RomanImeService extends InputMethodService {
         if (prefs.flag("strict", false) || (!pastedWord && (prefs.flag("jamo", false) || english))
                 || protectedField || state.count() == 0 || raw.length() == 0) return null;
         return new Request(raw.toString(), prefs.scheme(), prefs.flag("roman", true),
-                prefs.flag("pinyin", true), prefs.flag("loan", true), state.revision(), generation);
+                prefs.flag("pinyin", true), prefs.flag("loan", true), state.revision(), generation, fuzzyConfig);
     }
 
     private void search(Request request, boolean exactOnly, Consumer<List<DictionaryStore.Hit>> apply) {
@@ -279,21 +289,44 @@ public final class RomanImeService extends InputMethodService {
             List<DictionaryStore.Hit> result;
             try {
                 result = dictionary.find(request.text, request.scheme, request.roman, request.pinyin,
-                        request.loan, exactOnly, request.revision, signal);
+                        request.loan, exactOnly, request.revision, request.fuzzy, signal);
             } catch (RuntimeException unavailable) {
                 result = Collections.emptyList();
             }
-            List<DictionaryStore.Hit> found = result;
-            main.post(() -> {
-                if (request.generation == generation && !signal.isCanceled())
-                    apply.accept(dictionary.state().revision() == request.revision ? found : Collections.emptyList());
-            });
+            List<DictionaryStore.Hit> normal = result;
+            postResults(request, signal, apply, normal, false);
+            if (exactOnly || signal.isCanceled() || !request.fuzzy.enabled(FuzzyConfig.MASTER)
+                    || request.generation != generation) return;
+            try {
+                List<DictionaryStore.Hit> combined = dictionary.findFuzzy(request.text, request.scheme, request.roman,
+                        request.pinyin, request.loan, request.revision, request.fuzzy, normal, signal);
+                if (combined.isEmpty() || combined.equals(normal) || signal.isCanceled()) return;
+                postResults(request, signal, apply, combined, true);
+            } catch (RuntimeException unavailable) {
+                // A cancelled or unavailable fuzzy query leaves the normal results in place.
+            }
+        });
+    }
+
+    private void postResults(Request request, CancellationSignal signal,
+                             Consumer<List<DictionaryStore.Hit>> apply, List<DictionaryStore.Hit> result,
+                             boolean incremental) {
+        main.post(() -> {
+            if (request.generation != generation || signal.isCanceled()) return;
+            if (dictionary.state().revision() == request.revision) apply.accept(result);
+            else if (!incremental) apply.accept(Collections.emptyList());
         });
     }
 
     private void display() {
         if (keyboard == null) return;
         List<Candidate> list = new ArrayList<>();
+        Map<Candidate, Integer> badges = new IdentityHashMap<>();
+        int mask = 0;
+        if (prefs.flag("badge.enabled", true)) {
+            if (prefs.flag("badge.pinyin", true)) mask |= DictionaryStore.PINYIN_BADGE;
+            if (prefs.flag("badge.loan", true)) mask |= DictionaryStore.LOAN_BADGE;
+        }
         if (raw.length() > 0) {
             String literal = raw.toString();
             if (!mechanical.isEmpty()) list.add(plainCandidate(mechanical));
@@ -302,10 +335,14 @@ public final class RomanImeService extends InputMethodService {
                 Candidate item = hit.candidate();
                 boolean pinned = item.segments().isEmpty()
                         && (item.word().equals(mechanical) || item.word().equals(literal));
-                if (!pinned) list.add(item);
+                if (!pinned) {
+                    list.add(item);
+                    badges.put(item, hit.badges() & mask);
+                }
             }
         }
-        keyboard.setCandidates(list, c -> commit(c.output(prefs.output()), ""), this::menu);
+        keyboard.setCandidates(list, c -> commit(c.output(prefs.output()), ""), this::candidateMenu,
+                item -> badges.getOrDefault(item, 0));
     }
 
     private Candidate plainCandidate(String word) {
@@ -452,6 +489,52 @@ public final class RomanImeService extends InputMethodService {
                 }
         }
         return super.onKeyDown(keyCode, event);
+    }
+
+    private void candidateMenu(Candidate item) {
+        Request request = request();
+        if (request == null || !prefs.flag("conjugation", true) || !item.segments().isEmpty()
+                || !item.word().equals(mechanical) || Conjugator.supports(item.word(), item.pos())) {
+            menu(item);
+            return;
+        }
+        for (DictionaryStore.Hit hit : hits) {
+            Candidate word = hit.candidate();
+            if (word.word().equals(item.word()) && Conjugator.supports(word.word(), word.pos())) {
+                menu(word);
+                return;
+            }
+        }
+        long ticket = ++panelGeneration;
+        keyboard.showPanel(item.word(), stack -> keyboard.note(stack, "读取词条…"));
+        reads.execute(() -> {
+            Candidate verb = null;
+            if (request.generation == generation) {
+                try {
+                    for (DictionaryStore.Hit hit : dictionary.find(item.word(), request.scheme, true, false,
+                            false, true, request.revision)) {
+                        Candidate found = hit.candidate();
+                        if (found.word().equals(item.word()) && Conjugator.supports(found.word(), found.pos())) {
+                            verb = found;
+                            break;
+                        }
+                    }
+                } catch (RuntimeException unavailable) {
+                    // The fixed candidate can still be submitted in its original form.
+                }
+            }
+            Candidate result = verb;
+            main.post(() -> {
+                if (ticket != panelGeneration || request.generation != generation
+                        || dictionary.state().revision() != request.revision) return;
+                if (result != null) {
+                    hitRevision = request.revision;
+                    menu(result);
+                } else if (item.entryId() != 0) menu(item);
+                else keyboard.showPanel(item.word(), stack ->
+                            keyboard.textAction(stack, "输出谚文  " + item.word(), () -> commit(item.word(), "")));
+            });
+        });
     }
 
     private void menu(Candidate item) {

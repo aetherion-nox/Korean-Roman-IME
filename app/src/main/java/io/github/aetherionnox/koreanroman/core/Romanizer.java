@@ -150,6 +150,18 @@ public final class Romanizer {
         return result;
     }
 
+    static List<List<String>> searchAlphabet(Scheme scheme) {
+        boolean rr = scheme == Scheme.RR2000;
+        return Arrays.asList(searchTokens(rr ? INITIAL_00 : INITIAL_59),
+                searchTokens(rr ? VOWEL_00 : VOWEL_59), searchTokens(rr ? CODA_00_FORWARD : CODA_59));
+    }
+
+    private static List<String> searchTokens(String[] spellings) {
+        Set<String> result = new LinkedHashSet<>();
+        for (String token : spellings) result.add(token.equals("_") ? "" : token);
+        return new ArrayList<>(result);
+    }
+
     public static String displaySpelling(String surface, Scheme scheme) {
         StringBuilder reading = new StringBuilder();
         for (String word : surface.split("\\s+")) {

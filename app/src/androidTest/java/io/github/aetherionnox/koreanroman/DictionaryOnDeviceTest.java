@@ -14,6 +14,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 
 import io.github.aetherionnox.koreanroman.core.Candidate;
+import io.github.aetherionnox.koreanroman.core.FuzzyConfig;
 import io.github.aetherionnox.koreanroman.core.Romanizer;
 import io.github.aetherionnox.koreanroman.dict.DictionaryStore;
 
@@ -123,6 +124,82 @@ public final class DictionaryOnDeviceTest {
         List<DictionaryStore.Hit> hits = store.find("tok", Romanizer.Scheme.RR2000, false, false, true, false, version);
         assertEquals(32, hits.size());
         assertEquals("토큰", hits.get(0).candidate().word());
+    }
+
+    @Test public void fuzzyLookupRanksAndLabelsOnlyActualMatchingChannels() throws Exception {
+        String[][] rows = {{"중국","中國"}, {"경제","經濟"}, {"정치","政治"}, {"신문","新聞"},
+                {"두통","頭痛"}, {"한","韓"}, {"시간","時間"}, {"컴퓨터","computer"},
+                {"폰","phone"}, {"포토","photo"}, {"시스템","system"}, {"테크놀로지","technology"},
+                {"레스토랑","restaurant"}, {"카페","café"}, {"센터","center"}, {"컬러","colour"},
+                {"가한한나","가韓han나"}};
+        long version = Fixtures.install(store, makeDictionary("fuzzy-lookup.zip", rows), rows.length).revision();
+        for (String[] example : new String[][]{{"zongguo","中國"}, {"jinji","經濟"}, {"zenzhi","政治"},
+                {"sinwen","新聞"}, {"zonggu","中國"}})
+            checkFuzzy(example, DictionaryStore.PINYIN_BADGE, true, false, false, version);
+        for (String[] example : new String[][]{{"computr","computer"}, {"computter","computer"},
+                {"computor","computer"}, {"compuetr","computer"}, {"compt","computer"}, {"fon","phone"},
+                {"foto","photo"}, {"sistem","system"}, {"teknology","technology"}, {"restoran","restaurant"},
+                {"kafe","café"}, {"senter","center"}, {"kompyuter","computer"}})
+            checkFuzzy(example, DictionaryStore.LOAN_BADGE, false, true, false, version);
+        checkFuzzy(new String[]{"shigan","時間"}, 0, false, false, true, version);
+        assertEquals(DictionaryStore.PINYIN_BADGE, candidatesWithSources("toutong", version).get(0).badges());
+        assertEquals(0, candidatesWithSources("dutong", version).get(0).badges());
+        assertEquals(DictionaryStore.LOAN_BADGE, candidatesWithSources("computer", version).get(0).badges());
+        assertEquals(0, candidatesWithSources("keompyuteo", version).get(0).badges());
+        assertEquals(0, candidatesWithSources("han", version).get(0).badges());
+        assertTrue(store.find("han", Romanizer.Scheme.RR2000, false, true, true, false,
+                version, FuzzyConfig.DEFAULT, null).stream().anyMatch(hit ->
+                hit.candidate().word().equals("가한한나") && hit.badges() == 3));
+        assertEquals("colour", candidatesWithSources("color", version).get(0).candidate().origin());
+        assertTrue(candidatesWithSources("color", version).get(0).exact());
+        assertEquals(DictionaryStore.LOAN_BADGE, candidatesWithSources("cafe", version).get(0).badges());
+        assertEquals(candidatesWithSources("computer", version), store.find("computer", Romanizer.Scheme.RR2000,
+                true, true, true, false, version, FuzzyConfig.OFF, null));
+        assertTrue(store.findFuzzy("zongguo", Romanizer.Scheme.RR2000, true, true, true,
+                version, FuzzyConfig.OFF, java.util.Collections.emptyList(), null).isEmpty());
+        assertTrue(store.findFuzzy("computer", Romanizer.Scheme.RR2000, false, false, true,
+                version, FuzzyConfig.DEFAULT, candidatesWithSources("computer", version), null).stream()
+                .filter(hit -> hit.candidate().origin().equals("computer")).count() == 1);
+        android.os.CancellationSignal cancelled = new android.os.CancellationSignal();
+        cancelled.cancel();
+        try {
+            store.findFuzzy("computr", Romanizer.Scheme.RR2000, true, true, true, version,
+                    FuzzyConfig.DEFAULT, java.util.Collections.emptyList(), cancelled);
+            org.junit.Assert.fail("Expected cancellation");
+        } catch (android.os.OperationCanceledException expected) {
+            // Cancelled requests cannot return stale cursor results.
+        }
+    }
+
+    @Test public void fuzzyParentSwitchPreservesTheIndependentRuleSelection() {
+        Prefs prefs = new Prefs(Fixtures.APP);
+        String rule = FuzzyConfig.Rule.Z_ZH.key(), parent = FuzzyConfig.PINYIN;
+        boolean beforeRule = prefs.flag(rule, true), beforeParent = prefs.flag(parent, true);
+        try {
+            prefs.set(rule, false);
+            prefs.set(parent, false);
+            assertFalse(prefs.fuzzyConfig().enabled(FuzzyConfig.Rule.Z_ZH));
+            assertFalse(prefs.fuzzyConfig().enabled(FuzzyConfig.Rule.C_CH));
+            prefs.set(parent, true);
+            assertFalse(new Prefs(Fixtures.APP).fuzzyConfig().enabled(FuzzyConfig.Rule.Z_ZH));
+            assertTrue(new Prefs(Fixtures.APP).fuzzyConfig().enabled(FuzzyConfig.Rule.C_CH));
+        } finally {
+            prefs.set(rule, beforeRule);
+            prefs.set(parent, beforeParent);
+        }
+    }
+
+    private List<DictionaryStore.Hit> candidatesWithSources(String raw, long version) {
+        return store.find(raw, Romanizer.Scheme.RR2000, true, true, true, false, version, FuzzyConfig.DEFAULT, null);
+    }
+
+    private void checkFuzzy(String[] example, int badge, boolean pinyin, boolean loan, boolean roman, long version) {
+        List<DictionaryStore.Hit> normal = store.find(example[0], Romanizer.Scheme.RR2000, roman, pinyin,
+                loan, false, version, FuzzyConfig.DEFAULT, null);
+        assertTrue(example[0], store.findFuzzy(example[0], Romanizer.Scheme.RR2000, roman, pinyin, loan,
+                version, FuzzyConfig.DEFAULT, normal, null).stream().anyMatch(hit ->
+                hit.candidate().origin().equals(example[1]) && hit.badges() == badge
+                        && hit.channels().stream().anyMatch(channel -> channel.tier() > 0)));
     }
 
     private File makeDictionary(String name, String[][] rows) throws Exception {

@@ -155,7 +155,7 @@ public final class KeyboardOnDeviceTest {
         expect("gas管");
         clear();
         keys("gongbuhada");
-        dictionaryCandidate("공부하다 · 工夫하다").longClick();
+        require(By.descStartsWith("공부하다 · gong")).longClick();
         assertNotNull(require(By.text("输出词源  工夫하다")));
         tap(By.text("活用"));
         tap(By.text("합쇼体"));

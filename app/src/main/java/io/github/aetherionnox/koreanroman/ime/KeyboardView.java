@@ -34,6 +34,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
+import java.util.function.ToIntFunction;
 import java.util.function.IntConsumer;
 
 @android.annotation.SuppressLint("ViewConstructor")
@@ -56,6 +57,7 @@ final class KeyboardView extends LinearLayout {
     private static final String[] MORE_SYMBOLS = {"~`^|\\{}€£¥", "·…—×÷±≠≤≥", "「」『』《》、"};
     private Romanizer.Scheme romanScheme = Romanizer.Scheme.RR2000;
     private View panel;
+    private ToIntFunction<Candidate> candidateBadges = item -> 0;
     private List<Candidate> candidateItems = Collections.emptyList();
     private Consumer<Candidate> selectCandidate, holdCandidate;
     private boolean candidatesExpanded;
@@ -365,15 +367,24 @@ final class KeyboardView extends LinearLayout {
     }
 
     void setCandidates(List<Candidate> items, Consumer<Candidate> click, Consumer<Candidate> longPress) {
+        setCandidates(items, click, longPress, item -> 0);
+    }
+
+    void setCandidates(List<Candidate> items, Consumer<Candidate> click, Consumer<Candidate> longPress,
+                       ToIntFunction<Candidate> badges) {
+        boolean appended = !candidateItems.isEmpty() && items.size() > candidateItems.size()
+                && items.subList(0, candidateItems.size()).equals(candidateItems);
+        int existing = appended ? candidateItems.size() : 0;
         candidateItems = items;
+        candidateBadges = badges;
         selectCandidate = click;
         holdCandidate = longPress;
-        candidates.removeAllViews();
-        for (int i = 0; i < items.size(); i++) {
+        if (!appended) candidates.removeAllViews();
+        for (int i = existing; i < items.size(); i++) {
             RubyView view = candidateTile(items.get(i), i == 0);
             candidates.addView(view, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT));
         }
-        strip.scrollTo(0, 0);
+        if (!appended) strip.scrollTo(0, 0);
         if (candidatesExpanded) {
             if (items.size() < 2) closePanel();
             else showCandidatePanel();
@@ -394,7 +405,7 @@ final class KeyboardView extends LinearLayout {
 
     private void showCandidatePanel() {
         showPanel("候选", stack -> {
-            int available = Math.max(1, keys.getWidth() - 2 * dp(6));
+            int available = Math.max(1, keys.getWidth() - 2 * dp(6) - dp(7));
             LinearLayout line = candidateRow();
             int used = 0;
             for (int i = 0; i < candidateItems.size(); i++) {
@@ -426,6 +437,7 @@ final class KeyboardView extends LinearLayout {
 
     private RubyView candidateTile(Candidate item, boolean first) {
         RubyView tile = ruby(item, item.word());
+        tile.setSourceBadges(candidateBadges.applyAsInt(item));
         tile.setBackground(Ui.tile(getContext(), first ? 0xFFF0F6FF : Ui.WHITE, 6));
         tile.setFocusable(true);
         tile.setOnClickListener(v -> selectCandidate.accept(item));
@@ -437,7 +449,7 @@ final class KeyboardView extends LinearLayout {
         LinearLayout row = row();
         row.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         row.setDividerDrawable(candidateDivider());
-        row.setShowDividers(SHOW_DIVIDER_MIDDLE);
+        row.setShowDividers(SHOW_DIVIDER_MIDDLE | SHOW_DIVIDER_END);
         row.setDividerPadding(dp(9));
         return row;
     }

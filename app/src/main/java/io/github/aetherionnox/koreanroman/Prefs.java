@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 
 import io.github.aetherionnox.koreanroman.core.Candidate;
+import io.github.aetherionnox.koreanroman.core.FuzzyConfig;
 import io.github.aetherionnox.koreanroman.core.Conjugator;
 import io.github.aetherionnox.koreanroman.core.Romanizer;
 
@@ -30,6 +31,14 @@ public final class Prefs {
     public Conjugator.Style style() {
         return value("style", Conjugator.Style.values(), Conjugator.Style.POLITE);
     }
+    public FuzzyConfig.Strength fuzzyStrength() {
+        return value("fuzzy.strength", FuzzyConfig.Strength.values(), FuzzyConfig.Strength.BALANCED);
+    }
+
+    public FuzzyConfig fuzzyConfig() {
+        return FuzzyConfig.snapshot(key -> flag(key, true), fuzzyStrength());
+    }
+
     public boolean flag(String key, boolean fallback) { return data.getBoolean(key, fallback); }
     public void set(String key, boolean value) { data.edit().putBoolean(key, value).apply(); }
     public void set(String key, Enum<?> value) { data.edit().putString(key, value.name()).apply(); }

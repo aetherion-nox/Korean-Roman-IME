@@ -22,6 +22,7 @@ import io.github.aetherionnox.koreanroman.core.Candidate;
 import io.github.aetherionnox.koreanroman.core.Conjugator;
 import io.github.aetherionnox.koreanroman.core.Origin;
 import io.github.aetherionnox.koreanroman.core.Romanizer;
+import io.github.aetherionnox.koreanroman.dict.DictionaryStore;
 
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -67,12 +68,38 @@ public final class RubyOnDeviceTest {
             keyboard.setCandidates(Collections.singletonList(economy), clicks::add, holds::add);
             layoutStrip(strip, context);
             assertEquals(0, strip.getScrollX());
-            Bitmap single = stripBitmap(strip);
-            for (int y = 0; y < single.getHeight(); y++) {
-                for (int x = 0; x < single.getWidth(); x++)
-                    assertTrue(single.getPixel(x, y) != 0xFFB6C4D6);
+            assertDashes(strip, row.getChildAt(0).getRight() + Ui.dp(context, 7) / 2);
+        });
+    }
+
+    @Test public void sourceBadgesDoNotResizeOrReplaceRubyContent() {
+        android.app.Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
+        instrumentation.runOnMainSync(() -> {
+            Context context = instrumentation.getTargetContext();
+            KeyboardView keyboard = new KeyboardView(context, action -> {}, offset -> {});
+            Candidate economy = candidate("경제", "經濟");
+            RubyView tile = keyboard.ruby(economy, economy.word());
+            tile.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+            int width = tile.getMeasuredWidth(), height = tile.getMeasuredHeight();
+            tile.layout(0, 0, width, height);
+            Bitmap before = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+            tile.draw(new Canvas(before));
+            tile.setSourceBadges(DictionaryStore.PINYIN_BADGE | DictionaryStore.LOAN_BADGE);
+            tile.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+            assertEquals(width, tile.getMeasuredWidth());
+            assertEquals(height, tile.getMeasuredHeight());
+            Bitmap after = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+            tile.draw(new Canvas(after));
+            int changed = 0;
+            for (int y = 0; y < height; y++) for (int x = 0; x < width; x++) {
+                if (before.getPixel(x, y) != after.getPixel(x, y)) {
+                    assertTrue(x >= width - Ui.dp(context, 12));
+                    changed++;
+                }
             }
-            single.recycle();
+            assertTrue(changed > 0);
+            before.recycle();
+            after.recycle();
         });
     }
 

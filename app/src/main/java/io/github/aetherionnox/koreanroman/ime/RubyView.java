@@ -1,11 +1,13 @@
 package io.github.aetherionnox.koreanroman.ime;
 
 import android.content.Context;
+import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.Paint;
 import android.view.View;
 
 import io.github.aetherionnox.koreanroman.core.Candidate;
+import io.github.aetherionnox.koreanroman.dict.DictionaryStore;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -21,6 +23,9 @@ final class RubyView extends View {
     private final Paint roman;
     private final int columnGap;
     private final float contentWidth;
+    private final Paint badgeText;
+    private final Paint badgeFill;
+    private int badges;
 
     RubyView(Context context, List<Candidate.RubyGroup> text) {
         super(context);
@@ -28,6 +33,11 @@ final class RubyView extends View {
         reading = paint(context, 11, 0xFF345887);
         roman = paint(context, 10, 0xFF4B617C);
         columnGap = Ui.dp(context, 3);
+        boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
+                == Configuration.UI_MODE_NIGHT_YES;
+        badgeText = paint(context, 8, dark ? 0xFF152540 : 0xFFFFFFFF);
+        badgeText.setTextSize(Math.min(badgeText.getTextSize(), Ui.dp(context, 9)));
+        badgeFill = paint(context, 8, dark ? 0xFFBBC9DB : 0xFF526780);
         float width = 0;
         for (Candidate.RubyGroup part : text) {
             List<Column> columns = new ArrayList<>();
@@ -45,6 +55,11 @@ final class RubyView extends View {
         }
         contentWidth = width;
         setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
+    }
+
+    void setSourceBadges(int flags) {
+        badges = flags;
+        invalidate();
     }
 
     private static Paint paint(Context context, int size, int color) {
@@ -89,6 +104,19 @@ final class RubyView extends View {
             }
             x += group.width + columnGap;
         }
+        float radius = Ui.dp(getContext(), 6);
+        float centerX = getWidth() - radius;
+        float centerY = radius + Ui.dp(getContext(), 2);
+        if ((badges & DictionaryStore.PINYIN_BADGE) != 0) {
+            drawBadge(canvas, "拼", centerX, centerY, radius);
+            centerY += radius * 2 + Ui.dp(getContext(), 1);
+        }
+        if ((badges & DictionaryStore.LOAN_BADGE) != 0) drawBadge(canvas, "外", centerX, centerY, radius);
+    }
+
+    private void drawBadge(Canvas canvas, String label, float x, float y, float radius) {
+        canvas.drawCircle(x, y, radius, badgeFill);
+        drawCentered(canvas, label, x, y - (badgeText.ascent() + badgeText.descent()) / 2, badgeText);
     }
 
     private static void drawCentered(Canvas canvas, String text, float center, float baseline, Paint paint) {
