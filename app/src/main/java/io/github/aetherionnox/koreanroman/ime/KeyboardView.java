@@ -4,6 +4,8 @@ import android.content.Context;
 import android.content.res.Configuration;
 import android.graphics.Canvas;
 import android.graphics.Paint;
+import android.graphics.drawable.ShapeDrawable;
+import android.graphics.drawable.shapes.Shape;
 import android.util.TypedValue;
 import android.view.Gravity;
 import android.view.MotionEvent;
@@ -24,6 +26,7 @@ import io.github.aetherionnox.koreanroman.core.Candidate;
 import io.github.aetherionnox.koreanroman.core.Romanizer;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.Consumer;
@@ -35,17 +38,22 @@ final class KeyboardView extends LinearLayout {
     private final FrameLayout keys;
     private final HorizontalScrollView strip;
     private final LinearLayout candidates;
+    private final TextView expandCandidates;
     private final LinearLayout keyboard;
     private final TextView scheme, language, jamo, paste;
     private final List<TextView> letterKeys = new ArrayList<>();
     private final int letterHeight, numberHeight, availableOffsetPx;
-    private boolean shift;
+    private TextView capsKey;
+    private boolean capsLock;
     private int bottomOffsetPx;
 
     private static final String[] COMMON_SYMBOLS = {"@#$%&*()-+", "!?;:'\"/[]", "_=<>，。？"};
     private static final String[] MORE_SYMBOLS = {"~`^|\\{}€£¥", "·…—×÷±≠≤≥", "「」『』《》、"};
     private Romanizer.Scheme romanScheme = Romanizer.Scheme.RR2000;
     private View panel;
+    private List<Candidate> candidateItems = Collections.emptyList();
+    private Consumer<Candidate> selectCandidate, holdCandidate;
+    private boolean candidatesExpanded;
 
     KeyboardView(Context context, Consumer<String> action, IntConsumer savePosition) {
         super(context);
@@ -81,12 +89,21 @@ final class KeyboardView extends LinearLayout {
         strip.setHorizontalScrollBarEnabled(false);
         strip.setFillViewport(true);
         strip.setBackground(Ui.tile(context, Ui.WHITE, 8));
-        candidates = row();
-        candidates.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        candidates = candidateRow();
         strip.addView(candidates, new FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT));
+        LinearLayout candidateBar = row();
+        candidateBar.addView(strip, new LayoutParams(0, LayoutParams.MATCH_PARENT, 1));
+        expandCandidates = Ui.label(context, "⌄", 24);
+        expandCandidates.setBackground(Ui.tile(context, Ui.LIGHT, 7));
+        expandCandidates.setFocusable(true);
+        expandCandidates.setOnClickListener(v -> action.accept("candidate-panel"));
+        LayoutParams expandParams = new LayoutParams(dp(38), LayoutParams.MATCH_PARENT);
+        expandParams.leftMargin = dp(2);
+        candidateBar.addView(expandCandidates, expandParams);
+        updateExpandButton();
         LayoutParams band = new LayoutParams(LayoutParams.MATCH_PARENT, RubyView.rowHeight(context));
         band.setMargins(dp(2), dp(2), dp(2), dp(3));
-        addView(strip, band);
+        addView(candidateBar, band);
 
         keys = new FrameLayout(context);
         keyboard = new LinearLayout(context);
@@ -99,6 +116,7 @@ final class KeyboardView extends LinearLayout {
     private void buildKeyboard(String page) {
         keyboard.removeAllViews();
         letterKeys.clear();
+        capsKey = null;
         boolean letters = page.equals("letters");
         boolean more = page.equals("more-symbols");
 
@@ -116,7 +134,7 @@ final class KeyboardView extends LinearLayout {
             letterRow("qwertyuiop", COMMON_SYMBOLS[0], false, false);
             letterRow("asdfghjkl", COMMON_SYMBOLS[1], false, true);
             letterRow("zxcvbnm", COMMON_SYMBOLS[2], true, false);
-            if (shift) setShift(true);
+            if (capsLock) setCapsLock(true);
         } else {
             String[] symbols = more ? MORE_SYMBOLS : COMMON_SYMBOLS;
             symbolRow(symbols[0], false, false);
@@ -194,7 +212,7 @@ final class KeyboardView extends LinearLayout {
     private void letterRow(String letters, String alternates, boolean withShift, boolean padded) {
         LinearLayout row = row();
         if (padded) row.setPadding(dp(11), 0, dp(11), 0);
-        if (withShift) key(row, "⇧", "shift", "大写", 1.2f, Ui.MUTED, 18);
+        if (withShift) capsKey = key(row, "⇧", "shift", "大写", 1.2f, Ui.MUTED, 18);
         for (int i = 0; i < letters.length(); i++) {
             String letter = letters.substring(i, i + 1);
             TextView key = key(row, letter, "letter:" + letter, letter, 1, Ui.WHITE, 21,
@@ -243,11 +261,11 @@ final class KeyboardView extends LinearLayout {
             if (code.equals("symbols") || code.equals("more-symbols") || code.equals("letters")) {
                 buildKeyboard(code);
             } else if (code.equals("shift")) {
-                setShift(!shift);
+                setCapsLock(!capsLock);
+                action.accept(capsLock ? "caps-lock-on" : "caps-lock-off");
             } else if (code.startsWith("letter:")) {
                 String letter = code.substring(7);
-                action.accept("text:" + (shift ? letter.toUpperCase(Locale.ROOT) : letter));
-                if (shift) setShift(false);
+                action.accept("text:" + (capsLock ? letter.toUpperCase(Locale.ROOT) : letter));
             } else {
                 action.accept(code);
             }
@@ -255,7 +273,6 @@ final class KeyboardView extends LinearLayout {
         if (!alternate.isEmpty()) {
             key.setOnLongClickListener(v -> {
                 action.accept("text:" + alternate);
-                if (shift) setShift(false);
                 return true;
             });
         }
@@ -292,11 +309,15 @@ final class KeyboardView extends LinearLayout {
         }
     }
 
-    private void setShift(boolean enabled) {
-        shift = enabled;
+    void setCapsLock(boolean enabled) {
+        capsLock = enabled;
+        if (capsKey != null) {
+            capsKey.setSelected(enabled);
+            capsKey.setBackground(Ui.tile(getContext(), enabled ? Ui.ACTIVE : Ui.MUTED, 7));
+        }
         for (TextView key : letterKeys) {
             String letter = (String) key.getTag();
-            if (shift) letter = letter.toUpperCase(Locale.ROOT);
+            if (capsLock) letter = letter.toUpperCase(Locale.ROOT);
             key.setText(letter);
             key.setContentDescription(letter);
         }
@@ -319,19 +340,97 @@ final class KeyboardView extends LinearLayout {
     }
 
     void setCandidates(List<Candidate> items, Consumer<Candidate> click, Consumer<Candidate> longPress) {
+        candidateItems = items;
+        selectCandidate = click;
+        holdCandidate = longPress;
         candidates.removeAllViews();
         for (int i = 0; i < items.size(); i++) {
-            Candidate item = items.get(i);
-            RubyView view = ruby(item, item.word());
-            view.setBackground(Ui.tile(getContext(), i == 0 ? 0xFFF0F6FF : Ui.WHITE, 6));
-            view.setFocusable(true);
-            view.setOnClickListener(v -> click.accept(item));
-            view.setOnLongClickListener(v -> { longPress.accept(item); return true; });
-            LayoutParams params = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT);
-            params.rightMargin = dp(2);
-            candidates.addView(view, params);
+            RubyView view = candidateTile(items.get(i), i == 0);
+            candidates.addView(view, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT));
         }
         strip.scrollTo(0, 0);
+        if (candidatesExpanded) {
+            if (items.size() < 2) closePanel();
+            else showCandidatePanel();
+        }
+        updateExpandButton();
+    }
+
+    void toggleCandidatePanel() {
+        if (candidatesExpanded) closePanel();
+        else if (candidateItems.size() > 1) showCandidatePanel();
+    }
+
+    private void updateExpandButton() {
+        expandCandidates.setVisibility(candidateItems.size() > 1 ? VISIBLE : GONE);
+        expandCandidates.setText(candidatesExpanded ? "⌃" : "⌄");
+        expandCandidates.setContentDescription(candidatesExpanded ? "收起候选" : "展开候选");
+    }
+
+    private void showCandidatePanel() {
+        showPanel("候选", stack -> {
+            int available = Math.max(1, keys.getWidth() - 2 * dp(6));
+            LinearLayout line = candidateRow();
+            int used = 0;
+            for (int i = 0; i < candidateItems.size(); i++) {
+                RubyView tile = candidateTile(candidateItems.get(i), i == 0);
+                tile.measure(MeasureSpec.UNSPECIFIED, MeasureSpec.UNSPECIFIED);
+                int width = Math.min(tile.getMeasuredWidth(), available);
+                int gap = line.getChildCount() == 0 ? 0 : dp(7);
+                if (used + gap + width > available) {
+                    stack.addView(line, new LayoutParams(LayoutParams.MATCH_PARENT, RubyView.rowHeight(getContext())));
+                    line = candidateRow();
+                    used = 0;
+                    gap = 0;
+                }
+                View cell = tile;
+                if (tile.getMeasuredWidth() > available) {
+                    HorizontalScrollView scroll = new HorizontalScrollView(getContext());
+                    scroll.setHorizontalScrollBarEnabled(false);
+                    scroll.addView(tile, new FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT));
+                    cell = scroll;
+                }
+                line.addView(cell, new LayoutParams(width, LayoutParams.MATCH_PARENT));
+                used += gap + width;
+            }
+            stack.addView(line, new LayoutParams(LayoutParams.MATCH_PARENT, RubyView.rowHeight(getContext())));
+        });
+        candidatesExpanded = true;
+        updateExpandButton();
+    }
+
+    private RubyView candidateTile(Candidate item, boolean first) {
+        RubyView tile = ruby(item, item.word());
+        tile.setBackground(Ui.tile(getContext(), first ? 0xFFF0F6FF : Ui.WHITE, 6));
+        tile.setFocusable(true);
+        tile.setOnClickListener(v -> selectCandidate.accept(item));
+        tile.setOnLongClickListener(v -> { holdCandidate.accept(item); return true; });
+        return tile;
+    }
+
+    private LinearLayout candidateRow() {
+        LinearLayout row = row();
+        row.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        row.setDividerDrawable(candidateDivider());
+        row.setShowDividers(SHOW_DIVIDER_MIDDLE);
+        row.setDividerPadding(dp(9));
+        return row;
+    }
+
+    private ShapeDrawable candidateDivider() {
+        int thickness = dp(1);
+        int dash = dp(3);
+        ShapeDrawable divider = new ShapeDrawable(new Shape() {
+            @Override public void draw(Canvas canvas, Paint paint) {
+                int left = (int) ((getWidth() - thickness) / 2);
+                for (int y = 0; y < getHeight(); y += dash * 2) {
+                    canvas.drawRect(left, y, left + thickness, Math.min(y + dash, getHeight()), paint);
+                }
+            }
+        });
+        divider.setIntrinsicWidth(dp(7));
+        divider.getPaint().setColor(0xFFB6C4D6);
+        return divider;
     }
 
     RubyView ruby(Candidate candidate, String surface) {
@@ -356,6 +455,8 @@ final class KeyboardView extends LinearLayout {
         keys.removeView(panel);
         panel = null;
         keyboard.setVisibility(VISIBLE);
+        candidatesExpanded = false;
+        updateExpandButton();
         return true;
     }
 

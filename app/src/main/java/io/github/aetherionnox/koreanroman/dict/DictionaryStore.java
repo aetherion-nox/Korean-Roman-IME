@@ -32,9 +32,10 @@ public final class DictionaryStore {
             this(name, count, phase, processed, error, revision, phase.isEmpty() && count > 0 ? 100 : -1);
         }
     }
-    public record Hit(Candidate candidate, boolean exact) {}
+    public record Hit(Candidate candidate, boolean exact, boolean preferred) {}
     public record Sense(String number, String definition) {}
     public record Detail(String record, String origin, String language, String nativeStatus,
+                         String pos, String homonym, String target,
                          List<String> forms, List<Sense> senses) {}
 
     private static final Pattern GENERATION = Pattern.compile("dictionary-[a-f0-9-]{36}");
@@ -71,7 +72,7 @@ public final class DictionaryStore {
             if (index == null || status.revision != revision) return Collections.emptyList();
             List<Hit> results = new ArrayList<>();
             for (DictionaryIndex.Match match : index.search(raw, scheme, korean, pinyin, loan, exactOnly))
-                results.add(new Hit(match.candidate(), match.exact()));
+                results.add(new Hit(match.candidate(), match.exact(), match.preferred()));
             return results;
         }
     }
@@ -79,14 +80,27 @@ public final class DictionaryStore {
     public Detail detail(long entry, long revision) {
         synchronized (access) {
             if (index == null || status.revision != revision || entry == 0) return null;
-            DictionaryIndex.Detail detail = index.detail(entry);
-            if (detail == null) return null;
-            List<Sense> senses = new ArrayList<>();
-            for (DictionarySources.Sense sense : detail.meanings())
-                senses.add(new Sense(sense.number(), sense.definition()));
-            return new Detail(detail.source(), detail.rawOrigin(), detail.language(), detail.nativeStatus(),
-                    detail.forms(), senses);
+            return toDetail(index.detail(entry));
         }
+    }
+
+    public List<Detail> details(Candidate candidate, long revision) {
+        synchronized (access) {
+            if (index == null || status.revision != revision || candidate.entryId() == 0)
+                return Collections.emptyList();
+            List<Detail> details = new ArrayList<>();
+            for (DictionaryIndex.Detail item : index.details(candidate)) details.add(toDetail(item));
+            return details;
+        }
+    }
+
+    private static Detail toDetail(DictionaryIndex.Detail detail) {
+        if (detail == null) return null;
+        List<Sense> senses = new ArrayList<>();
+        for (DictionarySources.Sense sense : detail.meanings())
+            senses.add(new Sense(sense.number(), sense.definition()));
+        return new Detail(detail.source(), detail.rawOrigin(), detail.language(), detail.nativeStatus(),
+                detail.pos(), detail.homonym(), detail.target(), detail.forms(), senses);
     }
 
     public boolean importFile(Uri uri, String name) {

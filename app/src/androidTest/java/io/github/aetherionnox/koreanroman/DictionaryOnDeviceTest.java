@@ -24,6 +24,7 @@ import org.junit.runner.RunWith;
 import java.io.File;
 import java.io.FileOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Set;
 import java.util.stream.Collectors;
@@ -71,29 +72,9 @@ public final class DictionaryOnDeviceTest {
     }
 
     @Test public void phraseComponentsKeepTheirSourceAndDoNotOverrideStandaloneEntries() throws Exception {
-        org.json.JSONArray entries = new org.json.JSONArray();
         String[][] rows = {{"일산화-탄소", "一酸化炭素"}, {"인터넷·방송", "internet放送"},
                 {"아이스^크림", "icecream"}, {"탄소", "炭素"}};
-        for (int i = 0; i < rows.length; i++) {
-            org.json.JSONObject entry = new org.json.JSONObject();
-            entry.put("val", Integer.toString(i + 1));
-            entry.put("Lemma", new org.json.JSONObject().put("feat", new org.json.JSONObject()
-                    .put("att", "writtenForm").put("val", rows[i][0])));
-            entry.put("feat", new org.json.JSONArray().put(new org.json.JSONObject()
-                    .put("att", "origin").put("val", rows[i][1])));
-            entry.put("Sense", new org.json.JSONObject().put("val", "1").put("feat", new org.json.JSONObject()
-                    .put("att", "definition").put("val", "完整词条释义")));
-            entries.put(entry);
-        }
-        org.json.JSONObject document = new org.json.JSONObject().put("LexicalResource", new org.json.JSONObject()
-                .put("Lexicon", new org.json.JSONObject().put("LexicalEntry", entries)));
-        File file = new File(Fixtures.APP.getCacheDir(), "phrase-components.zip");
-        try (java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(new FileOutputStream(file))) {
-            zip.putNextEntry(new java.util.zip.ZipEntry("dictionary.json"));
-            zip.write(document.toString().getBytes(StandardCharsets.UTF_8));
-            zip.closeEntry();
-        }
-        Fixtures.install(store, file, 4);
+        Fixtures.install(store, makeDictionary("phrase-components.zip", rows), rows.length);
         Candidate component = candidates("일산화", true, false, false).get(0);
         assertEquals("一酸化", component.origin());
         assertTrue(component.definition().contains("일산화-탄소"));
@@ -104,6 +85,63 @@ public final class DictionaryOnDeviceTest {
         List<Candidate> standalone = candidates("탄소", true, false, false);
         assertEquals(1, standalone.size());
         assertEquals("炭素", standalone.get(0).origin());
+    }
+
+    @Test public void exactPinyinKeepsSameHanjaPrefixesTogether() throws Exception {
+        String[][] rows = {{"리벤", ""}, {"일본", "日本"}, {"일본어", "日本語"}, {"일본식", "日本式"},
+                {"일본인이다", "日本人이다"}, {"일본사람", "日本사람"}, {"일분", "日笨"}, {"일분어", "日笨語"},
+                {"경제", "經濟", "第一条释义"}, {"경제", "經濟", "第二条释义"},
+                {"경제학원", "經濟學院"}, {"경제학", "經濟學"},
+                {"경적", "經籍"}, {"경적학", "經籍學"}};
+        long version = Fixtures.install(store, makeDictionary("origin-prefix.zip", rows), rows.length).revision();
+        List<DictionaryStore.Hit> japan = store.find("rìběn", Romanizer.Scheme.RR2000, true,
+                true, true, false, version);
+        assertEquals(Arrays.asList("日本", "日笨", "日本式", "日本語", "日本사람", "日本人이다", "日笨語"),
+                japan.stream().filter(DictionaryStore.Hit::preferred).map(hit -> hit.candidate().origin())
+                        .collect(Collectors.toList()));
+        assertTrue(japan.stream().anyMatch(hit -> hit.candidate().word().equals("리벤") && !hit.preferred()));
+
+        List<DictionaryStore.Hit> economy = store.find("jingji", Romanizer.Scheme.RR2000, false,
+                true, false, false, version);
+        assertEquals(Arrays.asList("經濟", "經籍", "經濟學", "經濟學院", "經籍學"),
+                economy.stream().filter(DictionaryStore.Hit::preferred).map(hit -> hit.candidate().origin())
+                        .collect(Collectors.toList()));
+        assertEquals(1L, economy.stream().filter(hit -> hit.candidate().origin().equals("經濟")).count());
+        assertEquals(Arrays.asList("第一条释义", "第二条释义"), store.details(economy.get(0).candidate(), version)
+                .stream().flatMap(detail -> detail.senses().stream()).map(DictionaryStore.Sense::definition)
+                .collect(Collectors.toList()));
+
+        List<DictionaryStore.Hit> exact = store.find("riben", Romanizer.Scheme.RR2000, true,
+                true, false, true, version);
+        assertEquals("日本", exact.get(0).candidate().origin());
+        assertTrue(exact.stream().allMatch(DictionaryStore.Hit::exact));
+        List<DictionaryStore.Hit> roman = store.find("riben", Romanizer.Scheme.RR2000, true,
+                false, false, false, version);
+        assertEquals("리벤", roman.get(0).candidate().word());
+    }
+
+    private File makeDictionary(String name, String[][] rows) throws Exception {
+        org.json.JSONArray entries = new org.json.JSONArray();
+        for (int i = 0; i < rows.length; i++) {
+            org.json.JSONObject entry = new org.json.JSONObject();
+            entry.put("val", Integer.toString(i + 1));
+            entry.put("Lemma", new org.json.JSONObject().put("feat", new org.json.JSONObject()
+                    .put("att", "writtenForm").put("val", rows[i][0])));
+            entry.put("feat", new org.json.JSONArray().put(new org.json.JSONObject()
+                    .put("att", "origin").put("val", rows[i][1])));
+            entry.put("Sense", new org.json.JSONObject().put("val", "1").put("feat", new org.json.JSONObject()
+                    .put("att", "definition").put("val", rows[i].length > 2 ? rows[i][2] : "完整词条释义")));
+            entries.put(entry);
+        }
+        org.json.JSONObject document = new org.json.JSONObject().put("LexicalResource", new org.json.JSONObject()
+                .put("Lexicon", new org.json.JSONObject().put("LexicalEntry", entries)));
+        File file = new File(Fixtures.APP.getCacheDir(), name);
+        try (java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(new FileOutputStream(file))) {
+            zip.putNextEntry(new java.util.zip.ZipEntry("dictionary.json"));
+            zip.write(document.toString().getBytes(StandardCharsets.UTF_8));
+            zip.closeEntry();
+        }
+        return file;
     }
 
     @Test public void fullPublishedInputs() {

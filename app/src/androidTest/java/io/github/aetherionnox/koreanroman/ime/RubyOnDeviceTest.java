@@ -8,7 +8,10 @@ import android.graphics.Bitmap;
 import android.graphics.Canvas;
 import android.view.MotionEvent;
 import android.view.View;
-import android.widget.TextView;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -28,6 +31,124 @@ import java.util.List;
 
 @RunWith(AndroidJUnit4.class)
 public final class RubyOnDeviceTest {
+    @Test public void dashedDividersOnlySeparateCandidatesAndFollowScroll() {
+        android.app.Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
+        instrumentation.runOnMainSync(() -> {
+            Context context = instrumentation.getTargetContext();
+            KeyboardView keyboard = new KeyboardView(context, action -> {}, offset -> {});
+            LinearLayout bar = (LinearLayout) keyboard.getChildAt(1);
+            HorizontalScrollView strip = (HorizontalScrollView) bar.getChildAt(0);
+            LinearLayout row = (LinearLayout) strip.getChildAt(0);
+            Candidate economy = candidate("경제", "經濟");
+            Candidate computer = candidate("컴퓨터", "computer");
+            List<Candidate> clicks = new ArrayList<>();
+            List<Candidate> holds = new ArrayList<>();
+            keyboard.setCandidates(Arrays.asList(economy, computer, Candidate.plain("대한민국")),
+                    clicks::add, holds::add);
+            layoutStrip(strip, context);
+            assertEquals(3, row.getChildCount());
+
+            View first = row.getChildAt(0);
+            View second = row.getChildAt(1);
+            int dividerX = (first.getRight() + second.getLeft()) / 2;
+            assertEquals(0, first.getLeft());
+            assertDashes(strip, dividerX);
+            strip.scrollTo(Ui.dp(context, 18), 0);
+            assertTrue(strip.getScrollX() > 0);
+            assertDashes(strip, dividerX - strip.getScrollX());
+            strip.scrollTo(second.getLeft(), 0);
+            assertTrue(second.performClick());
+            assertTrue(second.performLongClick());
+            assertEquals(Collections.singletonList(computer), clicks);
+            assertEquals(Collections.singletonList(computer), holds);
+
+            keyboard.setCandidates(Collections.singletonList(economy), clicks::add, holds::add);
+            layoutStrip(strip, context);
+            assertEquals(0, strip.getScrollX());
+            Bitmap single = stripBitmap(strip);
+            for (int y = 0; y < single.getHeight(); y++) {
+                for (int x = 0; x < single.getWidth(); x++)
+                    assertTrue(single.getPixel(x, y) != 0xFFB6C4D6);
+            }
+            single.recycle();
+        });
+    }
+
+    @Test public void expandedCandidatesWrapAndKeepOrderAndActions() {
+        android.app.Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
+        instrumentation.runOnMainSync(() -> {
+            Context context = instrumentation.getTargetContext();
+            List<String> actions = new ArrayList<>();
+            List<Candidate> clicks = new ArrayList<>();
+            List<Candidate> holds = new ArrayList<>();
+            KeyboardView keyboard = new KeyboardView(context, actions::add, offset -> {});
+            List<Candidate> items = Arrays.asList(candidate("일본", "日本"), candidate("일본어", "日本語"),
+                    candidate("일본식", "日本式"), candidate("경제", "經濟"), candidate("컴퓨터", "computer"));
+            keyboard.setCandidates(items, clicks::add, holds::add);
+            int width = Ui.dp(context, 225);
+            keyboard.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.UNSPECIFIED);
+            keyboard.layout(0, 0, width, keyboard.getMeasuredHeight());
+            LinearLayout bar = (LinearLayout) keyboard.getChildAt(1);
+            View expand = bar.getChildAt(1);
+            assertEquals("展开候选", expand.getContentDescription());
+            assertTrue(expand.performClick());
+            assertEquals(Collections.singletonList("candidate-panel"), actions);
+            keyboard.toggleCandidatePanel();
+            assertEquals("收起候选", expand.getContentDescription());
+
+            FrameLayout keys = (FrameLayout) keyboard.getChildAt(2);
+            LinearLayout panel = (LinearLayout) keys.getChildAt(1);
+            LinearLayout stack = (LinearLayout) ((ScrollView) panel.getChildAt(1)).getChildAt(0);
+            assertTrue(stack.getChildCount() > 1);
+            List<View> tiles = new ArrayList<>();
+            for (int i = 0; i < stack.getChildCount(); i++) {
+                LinearLayout line = (LinearLayout) stack.getChildAt(i);
+                for (int j = 0; j < line.getChildCount(); j++) tiles.add(line.getChildAt(j));
+            }
+            assertEquals(items.size(), tiles.size());
+            for (int i = 0; i < items.size(); i++)
+                assertTrue(tiles.get(i).getContentDescription().toString().startsWith(items.get(i).word()));
+            View last = tiles.get(tiles.size() - 1);
+            assertTrue(last.performClick());
+            assertTrue(last.performLongClick());
+            assertEquals(Collections.singletonList(items.get(items.size() - 1)), clicks);
+            assertEquals(clicks, holds);
+            keyboard.toggleCandidatePanel();
+            assertEquals(1, keys.getChildCount());
+            assertEquals("展开候选", expand.getContentDescription());
+        });
+    }
+
+    private static void layoutStrip(HorizontalScrollView strip, Context context) {
+        int width = Ui.dp(context, 132);
+        int height = RubyView.rowHeight(context);
+        strip.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                View.MeasureSpec.makeMeasureSpec(height, View.MeasureSpec.EXACTLY));
+        strip.layout(0, 0, width, height);
+    }
+
+    private static Bitmap stripBitmap(HorizontalScrollView strip) {
+        Bitmap bitmap = Bitmap.createBitmap(strip.getWidth(), strip.getHeight(), Bitmap.Config.ARGB_8888);
+        Canvas canvas = new Canvas(bitmap);
+        canvas.translate(-strip.getScrollX(), 0);
+        strip.draw(canvas);
+        return bitmap;
+    }
+
+    private static void assertDashes(HorizontalScrollView strip, int x) {
+        Bitmap bitmap = stripBitmap(strip);
+        int runs = 0;
+        boolean previous = false;
+        for (int y = 0; y < bitmap.getHeight(); y++) {
+            boolean ink = bitmap.getPixel(x, y) == 0xFFB6C4D6;
+            if (ink && !previous) runs++;
+            previous = ink;
+        }
+        bitmap.recycle();
+        assertTrue("several separated dashes should be visible", runs >= 3);
+    }
+
     @Test public void sameHeightWithIndependentUpperAndLowerLines() {
         Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
         Candidate mixed = candidate("개인택시다", "個人taxi다");
@@ -48,22 +169,27 @@ public final class RubyOnDeviceTest {
         assertTrue("base glyphs align across candidates", Math.abs(base[1] - plainBase[1]) <= 3);
     }
 
-    @Test public void shiftSendsTheUppercaseLetterAndResets() {
+    @Test public void capsLockStaysOnUntilToggledOff() {
         android.app.Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
         instrumentation.runOnMainSync(() -> {
             List<String> actions = new ArrayList<>();
             KeyboardView keyboard = new KeyboardView(instrumentation.getTargetContext(), actions::add, offset -> {});
-            ArrayList<View> matches = new ArrayList<>();
-            keyboard.findViewsWithText(matches, "大写", View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
-            assertEquals(1, matches.size());
-            matches.get(0).performClick();
-            matches.clear();
-            keyboard.findViewsWithText(matches, "A", View.FIND_VIEWS_WITH_TEXT);
-            TextView letter = (TextView) matches.stream().filter(view -> view instanceof TextView
-                    && "A".contentEquals(((TextView) view).getText())).findFirst().get();
-            letter.performClick();
-            assertEquals(Collections.singletonList("text:A"), actions);
-            assertEquals("a", letter.getText().toString());
+            View caps = key(keyboard, "大写");
+            caps.performClick();
+            assertTrue(caps.isSelected());
+            key(keyboard, "A").performClick();
+            key(keyboard, "B").performClick();
+            assertTrue(key(keyboard, "Q").performLongClick());
+            key(keyboard, "切换数字和标点").performClick();
+            key(keyboard, "返回字母键盘").performClick();
+            key(keyboard, "C").performClick();
+            caps = key(keyboard, "大写");
+            assertTrue(caps.isSelected());
+            caps.performClick();
+            assertTrue(!caps.isSelected());
+            key(keyboard, "d").performClick();
+            assertEquals(Arrays.asList("caps-lock-on", "text:A", "text:B", "text:@", "text:C",
+                    "caps-lock-off", "text:d"), actions);
         });
     }
 

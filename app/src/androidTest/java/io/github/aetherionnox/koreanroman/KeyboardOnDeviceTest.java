@@ -52,6 +52,7 @@ public final class KeyboardOnDeviceTest {
         Prefs prefs = new Prefs(context);
         prefs.set("scheme", Romanizer.Scheme.RR2000);
         prefs.set("jamo", false);
+        prefs.set("capsLock", false);
         prefs.set("strict", false);
         prefs.set("roman", true);
         prefs.set("pinyin", true);
@@ -93,11 +94,13 @@ public final class KeyboardOnDeviceTest {
         android.graphics.Point a = require(By.clazz(android.widget.TextView.class).desc("a")).getVisibleCenter();
         tap(By.desc("大写"));
         assertTrue(device.click(a.x, a.y));
+        tap(By.desc("B"));
         tap(By.desc("1"));
         tap(By.desc("逗号"));
         tap(By.desc("退格"));
         tap(By.desc("空格"));
-        expect("A1 ");
+        expect("AB1 ");
+        tap(By.desc("大写"));
         android.util.Log.i("RomanDemoTest", "Base keyboard verified, including uppercase English.");
         clear();
         tap(By.desc("切换韩语或英文"));
@@ -123,7 +126,13 @@ public final class KeyboardOnDeviceTest {
         Fixtures.install(store, Fixtures.asset("dictionary-test.zip"), 24);
         clear();
         keys("jingji");
-        tap(By.descStartsWith("경제 · 經濟"));
+        require(By.descStartsWith("경제 · 經濟"));
+        tap(By.desc("展开候选"));
+        int panelHeaderBottom = require(By.text("候选")).getVisibleBounds().bottom;
+        UiObject2 expandedEconomy = device.findObjects(By.descStartsWith("경제 · 經濟")).stream()
+                .filter(view -> view.getVisibleBounds().top >= panelHeaderBottom).findFirst().orElse(null);
+        assertNotNull(expandedEconomy);
+        expandedEconomy.click();
         expect("경제");
         clear();
         keys("jingji");

@@ -25,7 +25,9 @@ import io.github.aetherionnox.koreanroman.dict.DictionaryStore;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.Consumer;
@@ -65,6 +67,7 @@ public final class RomanImeService extends InputMethodService {
 
     @Override public View onCreateInputView() {
         keyboard = new KeyboardView(this, this::action, prefs::setKeyboardOffsetPx);
+        keyboard.setCapsLock(prefs.flag("capsLock", false));
         keyboard.setBottomOffsetPx(prefs.keyboardOffsetPx());
         mode();
         display();
@@ -157,6 +160,12 @@ public final class RomanImeService extends InputMethodService {
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
             case "paste" -> paste();
             case "split" -> showBoundaries();
+            case "caps-lock-on" -> prefs.set("capsLock", true);
+            case "caps-lock-off" -> prefs.set("capsLock", false);
+            case "candidate-panel" -> {
+                panelGeneration++;
+                if (keyboard != null) keyboard.toggleCandidatePanel();
+            }
             case "panel-back" -> dismissPanel();
             case "cancel" -> cancel();
             default -> { }
@@ -279,6 +288,7 @@ public final class RomanImeService extends InputMethodService {
         if (keyboard == null) return;
         List<Candidate> list = new ArrayList<>();
         if (raw.length() > 0) {
+            for (DictionaryStore.Hit hit : hits) if (hit.preferred()) list.add(hit.candidate());
             String plain = plainHeadword(hits);
             Candidate plainCandidate = null;
             if (!plain.isEmpty()) {
@@ -289,13 +299,13 @@ public final class RomanImeService extends InputMethodService {
             }
             for (DictionaryStore.Hit hit : hits) {
                 Candidate candidate = hit.candidate();
-                if (hit.exact() && candidate != plainCandidate) list.add(candidate);
+                if (hit.exact() && !hit.preferred() && candidate != plainCandidate) list.add(candidate);
             }
             if (!mechanical.isEmpty() && list.stream().noneMatch(c -> c.word().equals(mechanical)))
                 list.add(Candidate.plain(mechanical));
             String literal = raw.toString();
             if (list.stream().noneMatch(c -> c.word().equals(literal))) list.add(Candidate.plain(literal));
-            for (DictionaryStore.Hit hit : hits) if (!hit.exact()) list.add(hit.candidate());
+            for (DictionaryStore.Hit hit : hits) if (!hit.exact() && !hit.preferred()) list.add(hit.candidate());
         }
         keyboard.setCandidates(list, c -> commit(c.output(prefs.output()), ""), this::menu);
     }
@@ -471,35 +481,47 @@ public final class RomanImeService extends InputMethodService {
         long revision = hitRevision;
         keyboard.showPanel(item.word(), stack -> keyboard.note(stack, "读取词条…"));
         reads.execute(() -> {
-            DictionaryStore.Detail result;
-            try { result = dictionary.detail(item.entryId(), revision); }
-            catch (RuntimeException unavailable) { result = null; }
-            DictionaryStore.Detail detail = result;
+            List<DictionaryStore.Detail> result;
+            try {
+                if (verbs) {
+                    DictionaryStore.Detail detail = dictionary.detail(item.entryId(), revision);
+                    result = detail == null ? Collections.emptyList() : Collections.singletonList(detail);
+                } else result = dictionary.details(item, revision);
+            } catch (RuntimeException unavailable) {
+                result = Collections.emptyList();
+            }
+            List<DictionaryStore.Detail> details = result;
             main.post(() -> {
                 if (ticket != panelGeneration || raw.length() == 0) return;
-                if (verbs) showForms(item, detail);
-                else showMeaning(item, detail);
+                if (verbs) showForms(item, details.isEmpty() ? null : details.get(0));
+                else showMeaning(item, details);
             });
         });
     }
 
-    private void showMeaning(Candidate item, DictionaryStore.Detail detail) {
+    private void showMeaning(Candidate item, List<DictionaryStore.Detail> details) {
         keyboard.showPanel(item.word(), stack -> {
             keyboard.textAction(stack, "候选操作", () -> menu(item));
-            String label = item.pos();
-            if (!item.homonym().isEmpty()) label += " · 同形词 " + item.homonym();
-            if (!item.targetCode().isEmpty()) label += " · " + item.targetCode();
-            if (!label.isEmpty()) keyboard.note(stack, label);
-            if (detail == null) {
+            if (details.isEmpty()) {
                 if (!item.definition().isEmpty()) keyboard.note(stack, item.definition());
                 return;
             }
-            if (!detail.origin().isEmpty()) keyboard.note(stack, detail.origin());
-            if (!detail.language().isEmpty()) keyboard.note(stack, "词源语言  " + detail.language());
-            if (!detail.nativeStatus().isEmpty()) keyboard.note(stack, detail.nativeStatus());
-            for (DictionaryStore.Sense sense : detail.senses()) {
-                if (sense.definition().isEmpty()) continue;
-                keyboard.note(stack, (sense.number().isEmpty() ? "" : sense.number() + "  ") + sense.definition());
+            Set<String> displayedOrigins = new LinkedHashSet<>();
+            Set<String> displayedSenses = new LinkedHashSet<>();
+            for (DictionaryStore.Detail detail : details) {
+                String label = detail.pos();
+                if (!detail.homonym().isEmpty()) label += " · 同形词 " + detail.homonym();
+                if (!detail.target().isEmpty()) label += " · " + detail.target();
+                if (!label.isEmpty()) keyboard.note(stack, label);
+                if (!detail.origin().isEmpty() && displayedOrigins.add(detail.origin()))
+                    keyboard.note(stack, detail.origin());
+                if (!detail.language().isEmpty()) keyboard.note(stack, "词源语言  " + detail.language());
+                if (!detail.nativeStatus().isEmpty()) keyboard.note(stack, detail.nativeStatus());
+                for (DictionaryStore.Sense sense : detail.senses()) {
+                    if (sense.definition().isEmpty() || !displayedSenses.add(sense.definition().trim())) continue;
+                    String number = details.size() > 1 ? Integer.toString(displayedSenses.size()) : sense.number();
+                    keyboard.note(stack, (number.isEmpty() ? "" : number + "  ") + sense.definition());
+                }
             }
         });
     }

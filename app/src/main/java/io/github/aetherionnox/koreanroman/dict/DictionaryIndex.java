@@ -5,6 +5,7 @@ import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteStatement;
 
 import io.github.aetherionnox.koreanroman.core.Candidate;
+import io.github.aetherionnox.koreanroman.core.Conjugator;
 import io.github.aetherionnox.koreanroman.core.Origin;
 import io.github.aetherionnox.koreanroman.core.PhraseComponents;
 import io.github.aetherionnox.koreanroman.core.Romanizer;
@@ -18,21 +19,30 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 
 final class DictionaryIndex implements AutoCloseable {
     enum Source { RR2000, MOE1959, PINYIN, LOAN, HANJA, HANGUL }
-    record Match(Candidate candidate, boolean exact, int score) {}
+    record Match(Candidate candidate, boolean exact, int score, boolean preferred) {
+        Match(Candidate candidate, boolean exact, int score) { this(candidate, exact, score, false); }
+        Match prefer() { return new Match(candidate, exact, score, true); }
+    }
     record Key(Source source, String text) {}
     record Identity(long word, int variant) {}
+    private record Appearance(String word, List<Origin.Segment> segments) {}
+    private record HanjaHeadword(Identity id, Match match, String spelling) {}
     record Info(String name, int words) {}
     record Detail(String source, String rawOrigin, String language, String nativeStatus,
+                  String pos, String homonym, String target,
                   List<String> forms, List<DictionarySources.Sense> meanings) {}
 
     private static final int VERSION = 1;
     private static final int MAX_MATCHES = 32;
+    private static final int PREFIX_SCORE = 10_000;
     private final SQLiteDatabase db;
     private final boolean hasComponents;
 
@@ -318,15 +328,82 @@ final class DictionaryIndex implements AutoCloseable {
                     ? raw : Romanizer.compose(raw, scheme);
             if (!composed.isEmpty()) findComponents(results, composed);
         }
+        Map<Identity, Match> preferred = Collections.emptyMap();
         if (pinyin) {
-            if (raw.codePoints().anyMatch(Origin::isHanja))
-                find(results, Source.HANJA, Pinyin.koreanKey(raw), 0, exactOnly);
-            else find(results, Source.PINYIN, Pinyin.key(raw), 2, exactOnly);
+            boolean hanja = raw.codePoints().anyMatch(Origin::isHanja);
+            preferred = findOrigins(results, hanja ? Source.HANJA : Source.PINYIN,
+                    hanja ? Pinyin.koreanKey(raw) : Pinyin.key(raw), exactOnly);
         }
         if (loan) find(results, Source.LOAN, roman, 3, exactOnly);
+        preferred.keySet().forEach(results::remove);
         List<Match> sorted = new ArrayList<>(results.values());
         sorted.sort(Comparator.comparingInt(Match::score));
-        return sorted.size() <= MAX_MATCHES ? sorted : new ArrayList<>(sorted.subList(0, MAX_MATCHES));
+        sorted.addAll(0, preferred.values());
+        Map<Appearance, Match> unique = new LinkedHashMap<>();
+        for (Match match : sorted) {
+            Candidate candidate = match.candidate();
+            unique.merge(new Appearance(candidate.word(), candidate.segments()), match, (first, next) -> {
+                Candidate a = first.candidate(), b = next.candidate();
+                Candidate representative = !Conjugator.supports(a.word(), a.pos())
+                        && Conjugator.supports(b.word(), b.pos()) ? b : a;
+                return new Match(representative, first.exact() || next.exact(), first.score(), first.preferred());
+            });
+        }
+        List<Match> visible = new ArrayList<>(unique.values());
+        return visible.size() <= MAX_MATCHES ? visible : new ArrayList<>(visible.subList(0, MAX_MATCHES));
+    }
+
+    private Map<Identity, Match> findOrigins(Map<Identity, Match> results, Source source,
+                                             String key, boolean exactOnly) {
+        if (key.isEmpty()) return Collections.emptyMap();
+        int priority = source == Source.HANJA ? 0 : 2;
+        Map<Identity, Match> exact = new LinkedHashMap<>();
+        query(exact, source, key, priority, true);
+        exact.forEach((id, match) -> results.merge(id, match,
+                (old, item) -> old.score() <= item.score() ? old : item));
+        if (!exactOnly) query(results, source, key, priority, false);
+
+        List<HanjaHeadword> headwords = new ArrayList<>();
+        exact.forEach((id, item) -> {
+            String spelling = Pinyin.koreanKey(item.candidate().origin());
+            if (!spelling.isEmpty() && spelling.codePoints().allMatch(Origin::isHanja))
+                headwords.add(new HanjaHeadword(id, item, spelling));
+        });
+        if (headwords.isEmpty()) return Collections.emptyMap();
+        headwords.sort(Comparator.comparingInt((HanjaHeadword word) -> charCount(word.spelling()))
+                .thenComparingInt(word -> word.match().score()));
+
+        Map<Identity, Match> ordered = new LinkedHashMap<>();
+        for (HanjaHeadword word : headwords) ordered.put(word.id(), word.match().prefer());
+        if (exactOnly) return ordered;
+
+        Set<String> grouped = new LinkedHashSet<>();
+        for (HanjaHeadword word : headwords) {
+            if (!grouped.add(word.spelling())) continue;
+            Map<Identity, Match> phrases = new LinkedHashMap<>();
+            query(phrases, Source.HANJA, word.spelling(), priority, false);
+            // A mixed word may have indexed only its opening Hanja segment as an exact key.
+            exact.forEach(phrases::putIfAbsent);
+            List<Map.Entry<Identity, Match>> related = new ArrayList<>(phrases.entrySet());
+            related.removeIf(entry -> {
+                String origin = Pinyin.koreanKey(entry.getValue().candidate().origin());
+                return origin.length() <= word.spelling().length() || !origin.startsWith(word.spelling());
+            });
+            related.sort(Comparator.comparingInt((Map.Entry<Identity, Match> entry) ->
+                            charCount(Pinyin.koreanKey(entry.getValue().candidate().word())))
+                    .thenComparingInt(entry -> entry.getValue().score()));
+            for (Map.Entry<Identity, Match> phrase : related) {
+                Match old = results.get(phrase.getKey());
+                Match hit = phrase.getValue();
+                ordered.putIfAbsent(phrase.getKey(), new Match(hit.candidate(),
+                        hit.exact() || (old != null && old.exact()), hit.score(), true));
+            }
+        }
+        return ordered;
+    }
+
+    private static int charCount(String text) {
+        return text.codePointCount(0, text.length());
     }
 
     private void findComponents(Map<Identity, Match> out, String word) {
@@ -372,7 +449,7 @@ final class DictionaryIndex implements AutoCloseable {
             while (c.moveToNext()) {
                 Identity identity = new Identity(c.getLong(0), c.getInt(1));
                 int count = out.size();
-                int score = (exact ? 0 : 10000) + c.getInt(10) * 100 + priority * 10;
+                int score = (exact ? 0 : PREFIX_SCORE) + c.getInt(10) * 100 + priority * 10;
                 Match existing = out.get(identity);
                 if (existing != null && existing.score <= score) continue;
                 List<Origin.Segment> segments = decodeSegments(c.getString(9));
@@ -400,7 +477,8 @@ final class DictionaryIndex implements AutoCloseable {
     }
 
     Detail detail(long id) {
-        try (Cursor c = db.rawQuery("SELECT source_key,raw_origin,language,native_status,forms,senses FROM words WHERE id=?",
+        try (Cursor c = db.rawQuery("SELECT source_key,raw_origin,language,native_status,forms,senses,"
+                        + "pos,homonym,target FROM words WHERE id=?",
                 new String[]{Long.toString(id)})) {
             if (!c.moveToFirst()) return null;
             List<String> forms = new ArrayList<>();
@@ -412,10 +490,36 @@ final class DictionaryIndex implements AutoCloseable {
                 JSONArray sense = senseJson.getJSONArray(i);
                 senses.add(new DictionarySources.Sense(sense.getString(0), sense.getString(1)));
             }
-            return new Detail(c.getString(0), c.getString(1), c.getString(2), c.getString(3), forms, senses);
+            return new Detail(c.getString(0), c.getString(1), c.getString(2), c.getString(3),
+                    c.getString(6), c.getString(7), c.getString(8), forms, senses);
         } catch (JSONException e) {
             throw new IllegalStateException("词典索引的词条数据损坏", e);
         }
+    }
+
+    List<Detail> details(Candidate candidate) {
+        Set<Long> entries = new LinkedHashSet<>();
+        entries.add(candidate.entryId());
+        boolean component = candidate.variant() < 0;
+        String query = component
+                ? "SELECT entry,segments FROM components WHERE word=? ORDER BY entry,part"
+                : "SELECT k.entry,v.segments FROM lookup k JOIN words w ON w.id=k.entry"
+                        + " JOIN variants v ON v.entry=k.entry AND v.variant=k.variant"
+                        + " WHERE k.kind=? AND k.key=? AND w.word=? ORDER BY k.weight,k.entry,k.variant";
+        String[] args = component ? new String[]{candidate.word()}
+                : new String[]{Integer.toString(Source.HANGUL.ordinal()), Pinyin.koreanKey(candidate.word()),
+                        candidate.word()};
+        try (Cursor c = db.rawQuery(query, args)) {
+            while (c.moveToNext()) {
+                if (candidate.segments().equals(decodeSegments(c.getString(1)))) entries.add(c.getLong(0));
+            }
+        }
+        List<Detail> details = new ArrayList<>();
+        for (long id : entries) {
+            Detail item = detail(id);
+            if (item != null) details.add(item);
+        }
+        return details;
     }
 
     @Override public void close() { db.close(); }
