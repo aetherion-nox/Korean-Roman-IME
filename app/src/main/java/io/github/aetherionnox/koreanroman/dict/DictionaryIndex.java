@@ -81,46 +81,70 @@ final class DictionaryIndex implements AutoCloseable {
 
     interface Progress { void update(String phase, int rows, int percent); }
 
+    static void prepareBase(File index, String name, boolean preview) {
+        try (SQLiteDatabase db = openWriter(index)) {
+            if (db.getVersion() == VERSION) return;
+            db.beginTransactionNonExclusive();
+            try {
+                db.execSQL("CREATE TABLE metadata (name TEXT NOT NULL, words INTEGER NOT NULL)");
+                db.execSQL("CREATE TABLE words (id INTEGER PRIMARY KEY, word TEXT NOT NULL, pos TEXT NOT NULL,"
+                        + " homonym TEXT NOT NULL, target TEXT NOT NULL, language TEXT NOT NULL,"
+                        + " definition TEXT NOT NULL, native_status TEXT NOT NULL, source_key TEXT NOT NULL,"
+                        + " raw_origin TEXT NOT NULL, senses TEXT NOT NULL, forms TEXT NOT NULL)");
+                db.execSQL("CREATE TABLE variants (entry INTEGER NOT NULL, variant INTEGER NOT NULL,"
+                        + " segments TEXT NOT NULL, PRIMARY KEY(entry,variant)) WITHOUT ROWID");
+                db.execSQL("CREATE TABLE components (entry INTEGER NOT NULL, part INTEGER NOT NULL,"
+                        + " word TEXT NOT NULL, segments TEXT NOT NULL, evidence TEXT NOT NULL)");
+                db.execSQL("CREATE TABLE lookup (kind INTEGER NOT NULL, key TEXT NOT NULL, weight INTEGER NOT NULL,"
+                        + " entry INTEGER NOT NULL, variant INTEGER NOT NULL)");
+                FuzzyLookup.prepare(db);
+                db.execSQL("INSERT INTO metadata VALUES (?,0)", new Object[]{name});
+                db.setVersion(VERSION);
+                db.execSQL("CREATE TABLE base_progress (member INTEGER NOT NULL, row_position INTEGER NOT NULL)");
+                db.execSQL("INSERT INTO base_progress VALUES (0,?)", new Object[]{Long.MIN_VALUE});
+                if (preview) createLookupIndexes(db);
+                db.setTransactionSuccessful();
+            } finally {
+                db.endTransaction();
+            }
+        }
+    }
+
     static int build(File index, File source, boolean zip, String name, Pinyin pinyin,
                      Progress progress, java.util.function.IntConsumer preview) throws IOException {
+        prepareBase(index, name, preview != null);
         try (SQLiteDatabase db = openWriter(index)) {
             db.execSQL("PRAGMA temp_store=FILE");
             db.execSQL("PRAGMA cache_size=-8000");
-            db.execSQL("CREATE TABLE metadata (name TEXT NOT NULL, words INTEGER NOT NULL)");
-            db.execSQL("CREATE TABLE words (id INTEGER PRIMARY KEY, word TEXT NOT NULL, pos TEXT NOT NULL,"
-                    + " homonym TEXT NOT NULL, target TEXT NOT NULL, language TEXT NOT NULL,"
-                    + " definition TEXT NOT NULL, native_status TEXT NOT NULL, source_key TEXT NOT NULL,"
-                    + " raw_origin TEXT NOT NULL, senses TEXT NOT NULL, forms TEXT NOT NULL)");
-            db.execSQL("CREATE TABLE variants (entry INTEGER NOT NULL, variant INTEGER NOT NULL,"
-                    + " segments TEXT NOT NULL, PRIMARY KEY(entry,variant)) WITHOUT ROWID");
-            db.execSQL("CREATE TABLE components (entry INTEGER NOT NULL, part INTEGER NOT NULL,"
-                    + " word TEXT NOT NULL, segments TEXT NOT NULL, evidence TEXT NOT NULL)");
-            db.execSQL("CREATE TABLE lookup (kind INTEGER NOT NULL, key TEXT NOT NULL, weight INTEGER NOT NULL,"
-                    + " entry INTEGER NOT NULL, variant INTEGER NOT NULL)");
-            FuzzyLookup.prepare(db);
-            db.execSQL("INSERT INTO metadata VALUES (?,0)", new Object[]{name});
-            db.setVersion(VERSION);
-            if (preview != null) createLookupIndexes(db);
+            int committed = (int) android.database.DatabaseUtils.longForQuery(db, "SELECT words FROM metadata", null);
+            DictionarySources.Position resume;
+            try (Cursor c = db.rawQuery("SELECT member,row_position FROM base_progress", null)) {
+                if (!c.moveToFirst()) return committed;
+                resume = new DictionarySources.Position(c.getInt(0), c.getLong(1));
+            }
+            progress.update("处理词条", committed, -1);
+            if (preview != null && committed > 0) preview.accept(committed);
             db.beginTransactionNonExclusive();
             try (SQLiteStatement words = db.compileStatement("INSERT INTO words VALUES (?,?,?,?,?,?,?,?,?,?,?,?)");
                  SQLiteStatement variants = db.compileStatement("INSERT INTO variants VALUES (?,?,?)");
                  LookupBatch keys = new LookupBatch(db);
                  SQLiteStatement components = db.compileStatement("INSERT INTO components VALUES (?,?,?,?,?)")) {
-                int[] count = {0};
-                int[] checkpoint = {2048};
+                int[] count = {committed};
+                int[] checkpoint = {committed + Math.min(Math.max(committed, 2048), 32768)};
                 long[] work = {0, 0};
-                progress.update("处理词条", 0, 0);
-                java.util.function.Consumer<DictionarySources.Word> onEntry = row -> {
+                java.util.function.BiConsumer<DictionarySources.Word, DictionarySources.Position> onEntry = (row, position) -> {
                     int id = ++count[0];
                     putWord(row, id, pinyin, words, variants, keys);
                     putComponents(row, id, components);
-                    if (preview != null && id == checkpoint[0]) {
+                    if (id == checkpoint[0]) {
                         keys.flush();
                         updateCount(db, id);
+                        db.execSQL("UPDATE base_progress SET member=?, row_position=?",
+                                new Object[]{position.member(), position.row()});
                         db.setTransactionSuccessful();
                         db.endTransaction();
                         db.beginTransactionNonExclusive();
-                        preview.accept(id);
+                        if (preview != null) preview.accept(id);
                         checkpoint[0] += Math.min(checkpoint[0], 32768);
                     }
                     if ((id & 255) == 0) {
@@ -129,16 +153,17 @@ final class DictionaryIndex implements AutoCloseable {
                         progress.update("处理词条", id, percent);
                     }
                 };
-                if (zip) DictionarySources.zip(source, onEntry, (done, total) -> {
+                if (zip) DictionarySources.zip(source, resume, onEntry, (done, total) -> {
                     work[0] = done;
                     work[1] = total;
                 });
-                else DictionarySources.sqlite(source, onEntry, total -> work[1] = total);
+                else DictionarySources.sqlite(source, resume, onEntry, total -> work[1] = total);
                 keys.flush();
                 if (count[0] == 0) throw new IOException("词典为空");
                 progress.update("完成基础查询索引", count[0], -1);
-                if (preview == null) createLookupIndexes(db);
+                createLookupIndexes(db);
                 updateCount(db, count[0]);
+                db.execSQL("DELETE FROM base_progress");
                 db.setTransactionSuccessful();
                 return count[0];
             } finally {
@@ -153,8 +178,8 @@ final class DictionaryIndex implements AutoCloseable {
     }
 
     private static void createLookupIndexes(SQLiteDatabase db) {
-        db.execSQL("CREATE INDEX component_word ON components (word,entry,part)");
-        db.execSQL("CREATE INDEX lookup_prefix ON lookup (kind,key,weight,entry,variant)");
+        db.execSQL("CREATE INDEX IF NOT EXISTS component_word ON components (word,entry,part)");
+        db.execSQL("CREATE INDEX IF NOT EXISTS lookup_prefix ON lookup (kind,key,weight,entry,variant)");
     }
 
     private static void updateCount(SQLiteDatabase db, int count) {

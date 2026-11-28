@@ -55,7 +55,8 @@ public final class DictionaryStore {
     private final Application context;
     private final File root;
     private final AtomicFile pointer;
-    private final AtomicBoolean busy = new AtomicBoolean();
+    private final AtomicFile pending;
+    private final AtomicBoolean busy = new AtomicBoolean(true);
     private final ExecutorService writer = Executors.newSingleThreadExecutor();
     private final Object access = new Object();
     private final List<Runnable> searchObservers = new CopyOnWriteArrayList<>();
@@ -64,10 +65,15 @@ public final class DictionaryStore {
     private DictionaryIndex index;
 
     private DictionaryStore(Application context) {
+        this(context, new File(context.getNoBackupFilesDir(), "dictionaries"));
+    }
+
+    DictionaryStore(Application context, File root) {
         this.context = context;
-        root = new File(context.getNoBackupFilesDir(), "dictionaries");
+        this.root = root;
         pointer = new AtomicFile(new File(root, "active"));
-        writer.execute(this::load);
+        pending = new AtomicFile(new File(root, "pending"));
+        writer.execute(() -> runJob(this::load));
     }
 
     public State state() { return status; }
@@ -166,6 +172,7 @@ public final class DictionaryStore {
         return submit(() -> {
             synchronized (access) {
                 setPointer("");
+                pending.delete();
                 if (index != null) index.close();
                 index = null;
                 version = null;
@@ -200,50 +207,60 @@ public final class DictionaryStore {
         }
     }
 
-    private void load() {
-        try {
-            ensureRoot();
-            String active;
+    private void load() throws IOException {
+        File active = readPointer(pointer);
+        File target = readPointer(pending);
+        DictionaryIndex.Info info = null;
+        if (active != null) {
+            DictionaryIndex loaded = new DictionaryIndex(new File(active, "index.db"));
             try {
-                active = new String(pointer.readFully(), StandardCharsets.UTF_8);
-            } catch (FileNotFoundException missing) {
-                active = "";
-            }
-            if (active.isEmpty()) {
-                status = new State("", 0, "", 0, "", status.revision + 1);
-                clearPrevious(null);
-                return;
-            }
-            if (!GENERATION.matcher(active).matches()) throw new IOException("词典状态损坏，请重新导入");
-            File folder = new File(root, active);
-            DictionaryIndex loaded = new DictionaryIndex(new File(folder, "index.db"));
-            try {
-                DictionaryIndex.Info info = loaded.info();
-                synchronized (access) {
-                    index = loaded;
-                    version = folder;
-                    status = new State(info.name(), info.words(), "", 0, "", status.revision + 1,
-                            loaded.spellingPending() ? -1 : 100, loaded.spellingPending());
-                }
-                notifySearchable();
-                clearPrevious(version);
-                if (loaded.spellingPending() && busy.compareAndSet(false, true)) {
-                    File database = new File(version, "index.db");
-                    runJob(() -> finishSpelling(database, info.name(), info.words()));
-                }
+                info = loaded.info();
             } catch (RuntimeException e) {
                 loaded.close();
                 throw e;
             }
-        } catch (IOException | RuntimeException e) {
-            status = new State("", 0, "", 0, "读取词典失败 · " + e.getLocalizedMessage(), status.revision + 1);
+            boolean incomplete = loaded.spellingPending();
+            synchronized (access) {
+                index = loaded;
+                version = active;
+                status = new State(info.name(), info.words(), incomplete ? "准备模糊索引" : "",
+                        0, "", status.revision + 1, incomplete ? -1 : 100, incomplete);
+            }
+            notifySearchable();
+        } else {
+            status = new State("", 0, target == null ? "" : "恢复词典导入", 0, "", status.revision + 1);
         }
+        if (target != null && !target.equals(active)) {
+            String name;
+            try (DictionaryIndex partial = new DictionaryIndex(new File(target, "index.db"))) {
+                name = partial.info().name();
+            }
+            finishInstall(target, name);
+            return;
+        }
+        pending.delete();
+        clearPrevious(active);
+        if (info != null && index.spellingPending()) {
+            finishSpelling(new File(active, "index.db"), info.name(), info.words());
+        }
+    }
+
+    private File readPointer(AtomicFile file) throws IOException {
+        String name;
+        try {
+            name = new String(file.readFully(), StandardCharsets.UTF_8);
+        } catch (FileNotFoundException missing) {
+            return null;
+        }
+        if (name.isEmpty()) return null;
+        if (!GENERATION.matcher(name).matches()) throw new IOException("词典状态损坏，请重新导入");
+        return new File(root, name);
     }
 
     private void install(String name, Uri input, boolean fromExisting) throws IOException {
         File target = new File(root, "dictionary-" + UUID.randomUUID());
         if (!target.mkdir()) throw new IOException("无法创建词典目录");
-        boolean activated = false;
+        boolean prepared = false;
         try {
             File original = new File(target, "source");
             stage("复制词典", 0, -1);
@@ -262,8 +279,21 @@ public final class DictionaryStore {
             }
             boolean zip = isZip(original);
             stage(zip ? "读取官方 JSON" : "检查 SQLite", 0, -1);
+            DictionaryIndex.prepareBase(new File(target, "index.db"), name, index == null);
+            setPointer(pending, target.getName());
+            prepared = true;
+        } finally {
+            if (!prepared) clear(target);
+        }
+        finishInstall(target, name);
+    }
+
+    private void finishInstall(File target, String name) throws IOException {
+        boolean activated = false;
+        try {
+            File original = new File(target, "source");
             File database = new File(target, "index.db");
-            int count = DictionaryIndex.build(database, original, zip, name, new Pinyin(context),
+            int count = DictionaryIndex.build(database, original, isZip(original), name, new Pinyin(context),
                     this::stage, index == null ? rows -> preview(database, name, rows) : null);
             DictionaryIndex built = new DictionaryIndex(database);
             try {
@@ -278,6 +308,7 @@ public final class DictionaryStore {
             } finally {
                 if (!activated) built.close();
             }
+            pending.delete();
             notifySearchable();
             clearPrevious(target);
             finishSpelling(database, name, count);
@@ -292,6 +323,7 @@ public final class DictionaryStore {
                         discardedPreview = true;
                     }
                 }
+                pending.delete();
                 if (discardedPreview) notifySearchable();
                 clear(target);
             }
@@ -331,6 +363,10 @@ public final class DictionaryStore {
     }
 
     private void setPointer(String name) throws IOException {
+        setPointer(pointer, name);
+    }
+
+    private static void setPointer(AtomicFile pointer, String name) throws IOException {
         FileOutputStream handle = pointer.startWrite();
         try {
             handle.write(name.getBytes(StandardCharsets.UTF_8));

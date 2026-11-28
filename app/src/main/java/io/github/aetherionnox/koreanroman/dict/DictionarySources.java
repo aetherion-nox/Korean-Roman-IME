@@ -19,11 +19,13 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
-import java.util.function.Consumer;
+import java.util.function.BiConsumer;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 final class DictionarySources {
+    record Position(int member, long row) {}
+
     record Sense(String number, String definition) {}
     record Word(String key, String target, String headword, String variant, String pos,
                 String homonym, List<String> origins, String language, String nativeStatus,
@@ -35,7 +37,7 @@ final class DictionarySources {
 
     private DictionarySources() {}
 
-    static void zip(File file, Consumer<Word> insert, java.util.function.BiConsumer<Long, Long> reportBytes) throws IOException {
+    static void zip(File file, Position resume, BiConsumer<Word, Position> insert, BiConsumer<Long, Long> reportBytes) throws IOException {
         try (ZipFile zip = new ZipFile(file)) {
             List<ZipEntry> members = new ArrayList<>();
             Enumeration<? extends ZipEntry> all = zip.entries();
@@ -47,8 +49,13 @@ final class DictionarySources {
             members.sort(Comparator.comparing(ZipEntry::getName));
             long total = members.stream().mapToLong(ZipEntry::getSize).sum();
             long completed = 0;
-            for (ZipEntry member : members) {
+            for (int i = 0; i < members.size(); i++) {
+                ZipEntry member = members.get(i);
                 long base = completed;
+                completed += member.getSize();
+                if (i < resume.member()) continue;
+                int memberIndex = i;
+                long skip = i == resume.member() ? resume.row() : 0;
                 try (InputStream bytes = new java.io.FilterInputStream(zip.getInputStream(member)) {
                          private long position = base;
                          @Override public int read(byte[] buffer, int start, int length) throws IOException {
@@ -66,12 +73,15 @@ final class DictionarySources {
                     int[] count = {0};
                     readField(reader, "LexicalResource", resource -> readField(resource, "Lexicon",
                             lexicon -> readField(lexicon, "LexicalEntry",
-                                    entries -> many(entries, item -> insert.accept(readWord(item,
-                                            member.getName() + "#" + ++count[0]))))));
+                                    entries -> many(entries, item -> {
+                                        int row = ++count[0];
+                                        if (row <= skip) item.skipValue();
+                                        else insert.accept(readWord(item, member.getName() + "#" + row),
+                                                new Position(memberIndex, row));
+                                    }))));
                     if (count[0] == 0) throw new IOException(member.getName() + " 缺少 LexicalEntry");
                     if (reader.peek() != JsonToken.END_DOCUMENT) throw new IOException("JSON 存在多余内容");
                 }
-                completed += member.getSize();
             }
         }
     }
@@ -150,13 +160,15 @@ final class DictionarySources {
         }
     }
 
-    static void sqlite(File file, Consumer<Word> insert, java.util.function.LongConsumer reportTotal) throws IOException {
+    static void sqlite(File file, Position resume, BiConsumer<Word, Position> insert, java.util.function.LongConsumer reportTotal) throws IOException {
         try (SQLiteDatabase source = SQLiteDatabase.openDatabase(file.getPath(), null,
                 SQLiteDatabase.OPEN_READONLY | SQLiteDatabase.NO_LOCALIZED_COLLATORS)) {
             if (source.getVersion() > 1) throw new IOException("此词典数据库版本高于标注器 v1 格式");
-            try (Cursor c = source.rawQuery("PRAGMA quick_check", null)) {
-                if (!c.moveToFirst() || !"ok".equals(c.getString(0)) || c.moveToNext())
-                    throw new IOException("词典数据库完整性检查失败");
+            if (resume.row() == Long.MIN_VALUE) {
+                try (Cursor c = source.rawQuery("PRAGMA quick_check", null)) {
+                    if (!c.moveToFirst() || !"ok".equals(c.getString(0)) || c.moveToNext())
+                        throw new IOException("词典数据库完整性检查失败");
+                }
             }
             long total;
             try (Cursor c = source.rawQuery("SELECT sha256,total_entries FROM import_metadata LIMIT 1", null)) {
@@ -167,7 +179,7 @@ final class DictionarySources {
 
             reportTotal.accept(total);
             // Keyset pages keep CursorWindow use bounded and avoid repeated OFFSET scans.
-            long before = Long.MIN_VALUE;
+            long before = resume.row();
             while (true) {
                 List<DbWord> rows = new ArrayList<>();
                 String[] lowerBound = {Long.toString(before)};
@@ -224,7 +236,7 @@ final class DictionarySources {
                         }
                     }
                 }
-                for (DbWord row : rows) insert.accept(row.word());
+                for (DbWord row : rows) insert.accept(row.word(), new Position(0, row.id));
                 before = last;
             }
         }
