@@ -1,4 +1,4 @@
-name: Package and publish v0.1.12
+name: Package and publish v0.1.13
 on:
   push:
     branches: [verify-dictionary-import]
@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
-      RELEASE_COMMIT: 51684a822c09fc24bf9aae88fe30b9ab47f59ca1
+      RELEASE_COMMIT: f872366215ebc77b36df1202122550f0f487e9be
     steps:
       - uses: actions/checkout@v4
         with:
@@ -27,29 +27,29 @@ jobs:
           sed -i "s@        mavenCentral()@        maven { url = uri('https://maven-central.storage-download.googleapis.com/maven2') }@" settings.gradle
           bash gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug --no-daemon
           mkdir -p dist
-          app=Korean-Roman-IME-v0.1.12
+          app=Korean-Roman-IME-v0.1.13
           cp app/build/outputs/apk/debug/app-debug.apk "dist/$app-debug.apk"
           git archive --format=zip --prefix="$app/" "$RELEASE_COMMIT" > "dist/$app-source.zip"
           sha256sum dist/*
           signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
           "$signer" verify --print-certs "dist/$app-debug.apk"
-          curl --fail --location --retry 3 --output "$RUNNER_TEMP/previous.apk" 'https://github.com/aetherion-nox/Korean-Roman-IME/releases/download/v0.1.11/Korean-Roman-IME-v0.1.11-debug.apk'
-          echo '84b4d42fde2adcb24a7875578604d47a4f12103693a7099becc8007436ab05fd  '"$RUNNER_TEMP/previous.apk" | sha256sum -c -
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/previous.apk" 'https://github.com/aetherion-nox/Korean-Roman-IME/releases/download/v0.1.12/Korean-Roman-IME-v0.1.12-debug.apk'
+          echo 'cb346ceba39d0aac08881950cc768f64efc9066a173e6d58caf76c43f105192e  '"$RUNNER_TEMP/previous.apk" | sha256sum -c -
           "$signer" verify --print-certs "$RUNNER_TEMP/previous.apk"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "dist/$app-debug.apk" | head -n 2
       - name: Publish prerelease on the tested main commit
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag=v0.1.12
+          tag=v0.1.13
           test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq '.commit.sha')" = "$RELEASE_COMMIT"
           cat > "$RUNNER_TEMP/release-notes.md" <<'EOF'
-          - 首次导入时，已入库的词条可以先进行完整匹配和词首匹配。替换词典时，旧词典用到新基础索引准备好为止。
-          - 模糊索引按实际处理的拼写数量更新进度，分批写入，可在中断后继续。完整模糊检索及词中、词尾匹配在后台索引完成后启用。
+          - 源文件复制完成后，处理词条和模糊索引阶段都可保存断点。重新打开应用会继续原导入任务，无需再次选择文件。
+          - SQLite 按已提交的源行号继续。ZIP 跳过已完成文件，并跳读当前文件中已经入库的词条。
 
-          [测试记录](https://github.com/aetherion-nox/Korean-Roman-IME/blob/v0.1.12/docs/TEST_RESULTS.md)
+          [测试记录](https://github.com/aetherion-nox/Korean-Roman-IME/blob/v0.1.13/docs/TEST_RESULTS.md)
 
           本预发布版使用调试签名。若 Android 报签名冲突，需要先卸载旧版，再安装和导入词典。
           EOF
           gh release create "$tag" dist/* --target "$RELEASE_COMMIT" --prerelease \
-            --title 'v0.1.12 · 渐进式词典导入' --notes-file "$RUNNER_TEMP/release-notes.md"
+            --title 'v0.1.13 · 处理词条断点续建' --notes-file "$RUNNER_TEMP/release-notes.md"
