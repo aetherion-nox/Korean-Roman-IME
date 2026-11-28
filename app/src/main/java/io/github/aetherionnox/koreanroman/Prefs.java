@@ -9,9 +9,9 @@ import io.github.aetherionnox.koreanroman.core.Romanizer;
 
 public final class Prefs {
     public static final String KEYBOARD_OFFSET = "keyboard_offset_px";
-    public static final int DEFAULT_KEYBOARD_OFFSET_PX = 100;
+    public static final int DEFAULT_KEYBOARD_OFFSET_PX = 160;
     private static final String LEGACY_KEYBOARD_OFFSET = "keyboard_offset_dp";
-    public static final int MAX_KEYBOARD_OFFSET_PX = 160;
+    public static final int MAX_KEYBOARD_OFFSET_PX = 240;
 
     private final SharedPreferences data;
     private final float density;

@@ -112,28 +112,28 @@ public final class RubyOnDeviceTest {
             int previous = prefs.keyboardOffsetPx();
             KeyboardView keyboard = new KeyboardView(context, action -> {}, prefs::setKeyboardOffsetPx);
             try {
-                prefs.setKeyboardOffsetPx(100);
+                prefs.setKeyboardOffsetPx(160);
                 keyboard.setBottomOffsetPx(prefs.keyboardOffsetPx());
                 int padding = Ui.dp(context, 4);
                 View handle = key(keyboard, "上下拖动键盘");
                 touch(handle, MotionEvent.ACTION_DOWN, 80);
                 touch(handle, MotionEvent.ACTION_MOVE, 56);
-                assertEquals(padding + 124, keyboard.getPaddingBottom());
-                assertEquals(100, prefs.keyboardOffsetPx());
+                assertEquals(padding + 184, keyboard.getPaddingBottom());
+                assertEquals(160, prefs.keyboardOffsetPx());
                 touch(handle, MotionEvent.ACTION_UP, 56);
-                assertEquals(124, new Prefs(context).keyboardOffsetPx());
+                assertEquals(184, new Prefs(context).keyboardOffsetPx());
 
-                touch(handle, MotionEvent.ACTION_DOWN, 80);
+                touch(handle, MotionEvent.ACTION_DOWN, 100);
                 touch(handle, MotionEvent.ACTION_MOVE, 20);
                 touch(handle, MotionEvent.ACTION_UP, 20);
-                assertEquals(padding + 160, keyboard.getPaddingBottom());
-                assertEquals(160, new Prefs(context).keyboardOffsetPx());
+                assertEquals(padding + 240, keyboard.getPaddingBottom());
+                assertEquals(240, new Prefs(context).keyboardOffsetPx());
 
                 touch(handle, MotionEvent.ACTION_DOWN, 60);
                 touch(handle, MotionEvent.ACTION_MOVE, 100);
                 touch(handle, MotionEvent.ACTION_CANCEL, 100);
-                assertEquals(padding + 160, keyboard.getPaddingBottom());
-                assertEquals(160, prefs.keyboardOffsetPx());
+                assertEquals(padding + 240, keyboard.getPaddingBottom());
+                assertEquals(240, prefs.keyboardOffsetPx());
             } finally {
                 prefs.setKeyboardOffsetPx(previous);
             }

@@ -157,6 +157,40 @@ public final class CoreTest {
                 Conjugator.Style.FORMAL, false).stream().anyMatch(f -> f.label().equals("共动形")));
     }
 
+    @Test public void tableFormsUseTheEndingSpecificIrregularRules() {
+        String[][] rows = {
+                {"가다", "동사", "간다", "갔다", "갈 수 있다", "감", "가라"},
+                {"배우다", "동사", "배운다", "배웠다", "배울 수 있다", "배움", "배워라"},
+                {"읽다", "동사", "읽는다", "읽었다", "읽을 수 있다", "읽음", "읽어라"},
+                {"살다", "동사", "산다", "살았다", "살 수 있다", "삶", "살아라"},
+                {"하다", "동사", "한다", "했다", "할 수 있다", "함", "해라"},
+                {"듣다", "동사", "듣는다", "들었다", "들을 수 있다", "들음", "들어라"},
+                {"춥다", "형용사", "춥다", "추웠다", "추울 수 있다", "추움", ""},
+                {"짓다", "동사", "짓는다", "지었다", "지을 수 있다", "지음", "지어라"},
+                {"모르다", "동사", "모른다", "몰랐다", "모를 수 있다", "모름", "몰라라"},
+                {"그렇다", "형용사", "그렇다", "그랬다", "그럴 수 있다", "그럼", ""},
+                {"쓰다", "동사", "쓴다", "썼다", "쓸 수 있다", "씀", "써라"}
+        };
+        String[] labels = {"现在形", "过去形", "可能形", "名词化 · -(으)ㅁ", "命令形"};
+        for (String[] row : rows) {
+            List<Conjugator.Form> forms = Conjugator.forms(row[0], row[1],
+                    Collections.emptyList(), Conjugator.Style.PLAIN, false);
+            for (int i = 0; i < labels.length; i++) {
+                if (row[i + 2].isEmpty())
+                    assertFalse(forms.stream().anyMatch(f -> f.label().equals("命令形")));
+                else assertEquals(row[0] + " " + labels[i], row[i + 2], select(forms, labels[i]));
+            }
+        }
+        assertEquals("읽히다", form("읽다", "동사", "被动形"));
+        assertEquals("살리다", form("살다", "동사", "使役形 · 派生"));
+        assertEquals("그렇게 하다", form("그렇다", "형용사", "使役形 · -게 하다"));
+        assertEquals("듣지 마세요", form("듣다", "동사", "禁止形"));
+        assertEquals("듣고 있다", form("듣다", "동사", "进行形"));
+        assertEquals("추웠던", form("춥다", "형용사", "定语形 · 过去"));
+        assertEquals("들읍시다", select(Conjugator.forms("듣다", "동사",
+                Collections.emptyList(), Conjugator.Style.FORMAL, false), "共动形"));
+    }
+
     private static String form(String word, String pos, String label, String... attested) {
         return select(Conjugator.forms(word, pos, Arrays.asList(attested), Conjugator.Style.POLITE, false), label);
     }

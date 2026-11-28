@@ -6,7 +6,7 @@ import java.util.List;
 
 public final class Conjugator {
     public enum Style {
-        CASUAL("해体"), POLITE("해요体"), FORMAL("합니다体");
+        CASUAL("해体"), POLITE("해요体"), FORMAL("합니다体"), PLAIN("해라体");
         public final String label;
         Style(String label) { this.label = label; }
     }
@@ -41,7 +41,9 @@ public final class Conjugator {
         if (!honorific && negativeCopula) past = "아니었";
 
         add(forms, "基本形", lemma);
-        String present = finite(honorStem, ae, style);
+        boolean existence = lemma.endsWith("있다") || lemma.endsWith("없다");
+        String present = style == Style.PLAIN ? plainPresent(honorStem, verb && !existence)
+                : finite(honorStem, ae, style);
         if (!honorific && style == Style.POLITE && (copula || negativeCopula)) present = bare + "에요";
         if (!honorific && style == Style.CASUAL && (copula || negativeCopula)) present = bare + "야";
         if (honorific && style == Style.POLITE) present = Hangul.withoutLast(honorStem) + "세요";
@@ -49,14 +51,20 @@ public final class Conjugator {
         add(forms, "过去形", finite(past, past + "어", style));
         if (copula) {
             String negativeStem = honorific ? "아니시" : "아니";
-            add(forms, "否定形", honorific ? finite(negativeStem, "아니셔", style)
-                    : (style == Style.FORMAL ? "아닙니다" : style == Style.POLITE ? "아니에요" : "아니야"));
+            String negative = switch (style) {
+                case FORMAL -> "아닙니다";
+                case POLITE -> "아니에요";
+                case CASUAL -> "아니야";
+                case PLAIN -> "아니다";
+            };
+            add(forms, "否定形", honorific ? finite(negativeStem, "아니셔", style) : negative);
             String negativePast = honorific ? "아니셨" : "아니었";
             add(forms, "过去否定形", finite(negativePast, negativePast + "어", style));
         } else {
             String negative = honorStem + "지 않";
             String pastNegative = honorStem + "지 않았";
-            add(forms, "否定形", finite(negative, negative + "아", style));
+            add(forms, "否定形", style == Style.PLAIN && verb && !existence ? negative + "는다"
+                    : finite(negative, negative + "아", style));
             add(forms, "过去否定形", finite(pastNegative, pastNegative + "어", style));
         }
         add(forms, "连接形 · -고", honorStem + "고");
@@ -64,11 +72,15 @@ public final class Conjugator {
         String vowelStem = beforeEu(honorStem, applied);
         add(forms, "条件形", vowelStem + (takesEu(honorStem, applied) ? "으면" : "면"));
 
-        boolean existence = lemma.endsWith("있다") || lemma.endsWith("없다");
+        if (verb && !existence && !ends(bare, "모르", "알")) add(forms, "进行形", honorStem + "고 있다");
+        add(forms, "可能形", adnominal(honorStem, applied, 'ㄹ') + " 수 있다");
         String presentAdnominal = verb || existence ? dropL(honorStem) + "는" : adnominal(honorStem, applied, 'ㄴ');
         add(forms, "定语形 · 现在", presentAdnominal);
-        if (verb) add(forms, "定语形 · 过去", adnominal(honorStem, applied, 'ㄴ'));
+        add(forms, "定语形 · 过去", verb ? adnominal(honorStem, applied, 'ㄴ') : past + "던");
+        if (verb) add(forms, "定语形 · 回顾", past + "던");
         add(forms, "定语形 · 将来", adnominal(honorStem, applied, 'ㄹ'));
+        add(forms, "名词化 · -기", honorStem + "기");
+        add(forms, "名词化 · -(으)ㅁ", nominalM(honorStem, applied));
 
         if (verb) {
             String commandStem = honorific ? honorStem : honorificStem(bare, pattern);
@@ -77,16 +89,38 @@ public final class Conjugator {
                         Hangul.withCoda(Hangul.last(commandStem), 'ㅂ')) + "시오";
                 case POLITE -> Hangul.withoutLast(commandStem) + "세요";
                 case CASUAL -> ae;
+                case PLAIN -> ae + "라";
             };
             add(forms, "命令形", imperative);
             String proposal = switch (style) {
-                case CASUAL -> honorStem + "자";
+                case CASUAL, PLAIN -> honorStem + "자";
                 case POLITE -> honorStem + "지요";
-                case FORMAL -> (takesEu(honorStem, applied) ? honorStem + "읍" : Hangul.replaceLast(
-                        dropL(honorStem), Hangul.withCoda(Hangul.last(dropL(honorStem)), 'ㅂ'))) + "시다";
+                case FORMAL -> takesEu(honorStem, applied) ? vowelStem + "읍시다"
+                        : Hangul.replaceLast(dropL(vowelStem),
+                                Hangul.withCoda(Hangul.last(dropL(vowelStem)), 'ㅂ')) + "시다";
             };
             add(forms, "共动形", proposal);
+            String prohibitive = switch (style) {
+                case CASUAL -> "마";
+                case POLITE -> "마세요";
+                case FORMAL -> "마십시오";
+                case PLAIN -> "마라";
+            };
+            add(forms, "禁止形", honorStem + "지 " + prohibitive);
+            String passive = switch (lemma) {
+                case "읽다" -> "읽히다";
+                case "듣다" -> "들리다";
+                case "쓰다" -> "쓰이다";
+                default -> "";
+            };
+            if (!passive.isEmpty()) add(forms, "被动形", passive);
+            switch (lemma) {
+                case "읽다" -> add(forms, "使役形 · 派生", "읽히다");
+                case "살다" -> add(forms, "使役形 · 派生", "살리다");
+                default -> { }
+            }
         }
+        if (!copula && !negativeCopula) add(forms, "使役形 · -게 하다", honorStem + "게 하다");
         String guess = honorStem + "겠";
         add(forms, "推测／意志形", finite(guess, guess + "어", style));
         return forms;
@@ -143,11 +177,30 @@ public final class Conjugator {
     }
 
     private static String finite(String stem, String ae, Style style) {
+        if (style == Style.PLAIN) return stem + "다";
         if (style == Style.CASUAL) return ae;
         if (style == Style.POLITE) return ae + "요";
         char tail = Hangul.finalLetter(stem);
         if (tail != ' ' && tail != 'ㄹ') return stem + "습니다";
         return Hangul.replaceLast(stem, Hangul.withCoda(Hangul.last(stem), 'ㅂ')) + "니다";
+    }
+
+    private static String plainPresent(String stem, boolean verb) {
+        if (!verb) return stem + "다";
+        String base = dropL(stem);
+        return Hangul.finalLetter(base) == ' '
+                ? Hangul.replaceLast(base, Hangul.withCoda(Hangul.last(base), 'ㄴ')) + "다"
+                : base + "는다";
+    }
+
+    private static String nominalM(String stem, Pattern pattern) {
+        String base = beforeEu(stem, pattern);
+        char coda = Hangul.finalLetter(base);
+        if (Hangul.finalLetter(stem) == 'ㄹ')
+            return Hangul.replaceLast(base, Hangul.withCoda(Hangul.last(base), 'ㄻ'));
+        if (coda == ' ' && pattern != Pattern.S)
+            return Hangul.replaceLast(base, Hangul.withCoda(Hangul.last(base), 'ㅁ'));
+        return base + "음";
     }
 
     private static String honorificStem(String stem, Pattern pattern) {

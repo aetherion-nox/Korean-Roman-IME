@@ -28,13 +28,13 @@ public final class KeyboardPositionOnDeviceTest {
         Prefs prefs = new Prefs(context);
         context.getSharedPreferences("keyboard_settings", Context.MODE_PRIVATE)
                 .edit().remove(Prefs.KEYBOARD_OFFSET).remove("keyboard_offset_dp").commit();
-        assertEquals(100, prefs.keyboardOffsetPx());
+        assertEquals(160, prefs.keyboardOffsetPx());
         SettingsActivity activity = (SettingsActivity) instrumentation.startActivitySync(
                 new Intent(context, SettingsActivity.class)
                         .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
         SeekBar slider = activity.findViewById(SettingsActivity.KEYBOARD_POSITION_ID);
         UiDevice device = testDevice(instrumentation);
-        instrumentation.runOnMainSync(() -> assertEquals(100, slider.getProgress()));
+        instrumentation.runOnMainSync(() -> assertEquals(160, slider.getProgress()));
         UiObject2 editor = device.wait(Until.findObject(By.clazz(EditText.class.getName())), 20000);
         assertNotNull(editor);
         editor.click();
@@ -42,24 +42,24 @@ public final class KeyboardPositionOnDeviceTest {
         assertNotNull(schemeKey);
         int defaultY = schemeKey.getVisibleCenter().y;
         instrumentation.runOnMainSync(() -> prefs.setKeyboardOffsetPx(0));
-        Fixtures.await("original keyboard position", 5000, () -> keyY(device) == defaultY + 100);
+        Fixtures.await("original keyboard position", 5000, () -> keyY(device) == defaultY + 160);
         assertEquals(0, new Prefs(context).keyboardOffsetPx());
-        instrumentation.runOnMainSync(() -> prefs.setKeyboardOffsetPx(100));
+        instrumentation.runOnMainSync(() -> prefs.setKeyboardOffsetPx(160));
         Fixtures.await("default keyboard position", 5000, () -> keyY(device) == defaultY);
 
         Point grip = findKey(device, "上下拖动键盘").getVisibleCenter();
         device.swipe(grip.x, grip.y, grip.x, grip.y - 24, 20);
         Fixtures.await("dragged keyboard position", 5000, () -> keyY(device) == defaultY - 24);
-        assertEquals(124, new Prefs(context).keyboardOffsetPx());
-        instrumentation.runOnMainSync(() -> assertEquals(124, slider.getProgress()));
+        assertEquals(184, new Prefs(context).keyboardOffsetPx());
+        instrumentation.runOnMainSync(() -> assertEquals(184, slider.getProgress()));
 
         grip = findKey(device, "上下拖动键盘").getVisibleCenter();
-        device.swipe(grip.x, grip.y, grip.x, grip.y - 80, 20);
-        Fixtures.await("maximum keyboard position", 5000, () -> keyY(device) == defaultY - 60);
-        assertEquals(160, new Prefs(context).keyboardOffsetPx());
+        device.swipe(grip.x, grip.y, grip.x, grip.y - 100, 20);
+        Fixtures.await("maximum keyboard position", 5000, () -> keyY(device) == defaultY - 80);
+        assertEquals(240, new Prefs(context).keyboardOffsetPx());
         findKeyByText(device, "恢复默认").click();
         Fixtures.await("restored default keyboard position", 5000, () -> keyY(device) == defaultY);
-        assertEquals(100, new Prefs(context).keyboardOffsetPx());
+        assertEquals(160, new Prefs(context).keyboardOffsetPx());
     }
 
     @Test public void symbolsCommitWhileKoreanTextIsComposing() {

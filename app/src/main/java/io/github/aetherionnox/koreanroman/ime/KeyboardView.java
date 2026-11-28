@@ -38,7 +38,7 @@ final class KeyboardView extends LinearLayout {
     private final LinearLayout keyboard;
     private final TextView scheme, language, jamo, paste;
     private final List<TextView> letterKeys = new ArrayList<>();
-    private final int letterHeight, numberHeight;
+    private final int letterHeight, numberHeight, availableOffsetPx;
     private boolean shift;
     private int bottomOffsetPx;
 
@@ -56,8 +56,13 @@ final class KeyboardView extends LinearLayout {
         setPadding(dp(3), dp(3), dp(3), dp(4));
         setClipToPadding(false);
         boolean landscape = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
-        letterHeight = dp(landscape ? 34 : 45);
-        numberHeight = dp(landscape ? 28 : 32);
+        letterHeight = dp(landscape ? 38 : 51);
+        numberHeight = dp(landscape ? 34 : 42);
+        int screenHeight = getResources().getConfiguration().screenHeightDp;
+        int keyboardHeight = numberHeight + 4 * letterHeight + RubyView.rowHeight(context) + dp(50);
+        availableOffsetPx = screenHeight > 0
+                ? Prefs.clampKeyboardOffsetPx(dp(screenHeight - 72) - keyboardHeight)
+                : Prefs.MAX_KEYBOARD_OFFSET_PX;
 
         LinearLayout toolbar = row();
         scheme = key(toolbar, "2000", "scheme", "切换罗马字方案", 1.15f, Ui.LIGHT, 13);
@@ -102,7 +107,7 @@ final class KeyboardView extends LinearLayout {
         String shiftedDigits = "!@#$%^&*()";
         for (int i = 0; i < digits.length(); i++) {
             String digit = digits.substring(i, i + 1);
-            key(numbers, digit, "text:" + digit, digit, 1, Ui.WHITE, 14,
+            key(numbers, digit, "text:" + digit, digit, 1, Ui.WHITE, 18,
                     letters ? shiftedDigits.substring(i, i + 1) : "");
         }
         keyboard.addView(numbers, new LayoutParams(LayoutParams.MATCH_PARENT, numberHeight));
@@ -138,7 +143,7 @@ final class KeyboardView extends LinearLayout {
     }
 
     void setBottomOffsetPx(int offsetPx) {
-        bottomOffsetPx = Prefs.clampKeyboardOffsetPx(offsetPx);
+        bottomOffsetPx = Math.min(Prefs.clampKeyboardOffsetPx(offsetPx), availableOffsetPx);
         int bottom = dp(4) + bottomOffsetPx;
         if (getPaddingBottom() != bottom) {
             setPadding(getPaddingLeft(), getPaddingTop(), getPaddingRight(), bottom);
@@ -188,11 +193,11 @@ final class KeyboardView extends LinearLayout {
 
     private void letterRow(String letters, String alternates, boolean withShift, boolean padded) {
         LinearLayout row = row();
-        if (padded) row.setPadding(dp(13), 0, dp(13), 0);
+        if (padded) row.setPadding(dp(11), 0, dp(11), 0);
         if (withShift) key(row, "⇧", "shift", "大写", 1.2f, Ui.MUTED, 18);
         for (int i = 0; i < letters.length(); i++) {
             String letter = letters.substring(i, i + 1);
-            TextView key = key(row, letter, "letter:" + letter, letter, 1, Ui.WHITE, 19,
+            TextView key = key(row, letter, "letter:" + letter, letter, 1, Ui.WHITE, 21,
                     alternates.substring(i, i + 1));
             key.setTag(letter);
             letterKeys.add(key);
@@ -203,10 +208,10 @@ final class KeyboardView extends LinearLayout {
 
     private void symbolRow(String symbols, boolean padded, boolean withBackspace) {
         LinearLayout row = row();
-        if (padded) row.setPadding(dp(13), 0, dp(13), 0);
+        if (padded) row.setPadding(dp(11), 0, dp(11), 0);
         for (int i = 0; i < symbols.length(); i++) {
             String symbol = symbols.substring(i, i + 1);
-            TextView key = key(row, symbol, "text:" + symbol, symbol, 1, Ui.WHITE, 19);
+            TextView key = key(row, symbol, "text:" + symbol, symbol, 1, Ui.WHITE, 21);
             if (symbol.equals("'")) {
                 key.setOnLongClickListener(v -> { action.accept("boundary:'"); return true; });
             }
@@ -255,7 +260,8 @@ final class KeyboardView extends LinearLayout {
             });
         }
         LayoutParams p = new LayoutParams(0, LayoutParams.MATCH_PARENT, weight);
-        p.setMargins(dp(2), dp(2), dp(2), dp(2));
+        int gap = code.startsWith("letter:") || code.startsWith("text:") ? dp(1.5f) : dp(2);
+        p.setMargins(gap, dp(2), gap, dp(2));
         parent.addView(key, p);
         return key;
     }
