@@ -1,4 +1,4 @@
-name: Package and publish v0.1.11
+name: Package and publish v0.1.12
 on:
   push:
     branches: [verify-dictionary-import]
@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
-      RELEASE_COMMIT: e93cb1efdd9d59e38545e22e2c80e99de696bfd3
+      RELEASE_COMMIT: 51684a822c09fc24bf9aae88fe30b9ab47f59ca1
     steps:
       - uses: actions/checkout@v4
         with:
@@ -25,29 +25,29 @@ jobs:
         run: |
           bash gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug --no-daemon
           mkdir -p dist
-          app=Korean-Roman-IME-v0.1.11
+          app=Korean-Roman-IME-v0.1.12
           cp app/build/outputs/apk/debug/app-debug.apk "dist/$app-debug.apk"
           git archive --format=zip --prefix="$app/" "$RELEASE_COMMIT" > "dist/$app-source.zip"
           sha256sum dist/*
           signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
           "$signer" verify --print-certs "dist/$app-debug.apk"
-          curl --fail --location --retry 3 --output "$RUNNER_TEMP/previous.apk" 'https://github.com/aetherion-nox/Korean-Roman-IME/releases/download/v0.1.10/Korean-Roman-IME-v0.1.10-debug.apk'
-          echo '6e2ab995c71af2e400fe8ed423a466e1cb456184cac77aaa16abe34712b098b6  '"$RUNNER_TEMP/previous.apk" | sha256sum -c -
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/previous.apk" 'https://github.com/aetherion-nox/Korean-Roman-IME/releases/download/v0.1.11/Korean-Roman-IME-v0.1.11-debug.apk'
+          echo '84b4d42fde2adcb24a7875578604d47a4f12103693a7099becc8007436ab05fd  '"$RUNNER_TEMP/previous.apk" | sha256sum -c -
           "$signer" verify --print-certs "$RUNNER_TEMP/previous.apk"
           "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "dist/$app-debug.apk" | head -n 2
       - name: Publish prerelease on the tested main commit
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag=v0.1.11
+          tag=v0.1.12
           test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq '.commit.sha')" = "$RELEASE_COMMIT"
           cat > "$RUNNER_TEMP/release-notes.md" <<'EOF'
-          - 在活用面板语体列表末尾新增「하소서体」，也可将它设为默认活用语体。
-          - 支持「하나이다」「하나이까」「하소서」等形式，可独立切换主语敬语。
+          - 首次导入时，已入库的词条可以先进行完整匹配和词首匹配。替换词典时，旧词典用到新基础索引准备好为止。
+          - 模糊索引按实际处理的拼写数量更新进度，分批写入，可在中断后继续。完整模糊检索及词中、词尾匹配在后台索引完成后启用。
 
-          [测试记录](https://github.com/aetherion-nox/Korean-Roman-IME/blob/v0.1.11/docs/TEST_RESULTS.md)
+          [测试记录](https://github.com/aetherion-nox/Korean-Roman-IME/blob/v0.1.12/docs/TEST_RESULTS.md)
 
           本预发布版使用调试签名。若 Android 报签名冲突，需要先卸载旧版，再安装和导入词典。
           EOF
           gh release create "$tag" dist/* --target "$RELEASE_COMMIT" --prerelease \
-            --title 'v0.1.11 · 新增 하소서体' --notes-file "$RUNNER_TEMP/release-notes.md"
+            --title 'v0.1.12 · 渐进式词典导入' --notes-file "$RUNNER_TEMP/release-notes.md"
