@@ -121,6 +121,35 @@ public final class CustomDictionaryOnDeviceTest {
         assertEquals(2, store.importCustom(new ByteArrayInputStream(backup.toByteArray()), false).duplicates());
     }
 
+    @Test public void matchesMixedHanjaThroughJapaneseWithCorrectBadgeAndPosition() throws Exception {
+        File file = File.createTempFile("personal-japanese", ".db", context.getCacheDir());
+        File exact = File.createTempFile("personal-jp-exact", ".tsv", context.getCacheDir());
+        File folded = File.createTempFile("personal-jp-folded", ".tsv", context.getCacheDir());
+        try (CustomDictionary dictionary = new CustomDictionary(context, file)) {
+            assertTrue(dictionary.save(0, "인터넷은행", "Internet銀行", "", false,
+                    CustomDictionary::conservativePos).saved());
+            assertTrue(dictionary.save(0, "시청", "市廳", "", false,
+                    CustomDictionary::conservativePos).saved());
+            try (java.io.FileOutputStream out = new java.io.FileOutputStream(exact)) {
+                out.write("ginkou\t銀行\nshichou\t市廳\n".getBytes(StandardCharsets.UTF_8));
+            }
+            JapaneseReadings japanese = new JapaneseReadings(exact, folded);
+            var mixed = dictionary.index.search("ginkou", Romanizer.Scheme.RR2000, false, false, false,
+                    false, FuzzyConfig.OFF, japanese, null).get(0);
+            assertEquals("인터넷은행", mixed.candidate().word());
+            assertEquals(3, mixed.quality().position());
+            assertEquals(DictionaryStore.JAPANESE_BADGE, mixed.badges());
+            var alias = dictionary.index.search("sityou", Romanizer.Scheme.RR2000, false, false, false,
+                    true, FuzzyConfig.OFF, japanese, null).get(0);
+            assertEquals(0, alias.quality().tier());
+            assertEquals(DictionaryStore.JAPANESE_BADGE, alias.badges());
+        } finally {
+            exact.delete();
+            folded.delete();
+            SQLiteDatabase.deleteDatabase(file);
+        }
+    }
+
     private static boolean hasFuzzy(CustomDictionary dictionary, String query) {
         return !dictionary.index.searchFuzzy(query, Romanizer.Scheme.RR2000, false, false, true,
                 FuzzyConfig.DEFAULT, Collections.emptyList(), null, null).isEmpty();

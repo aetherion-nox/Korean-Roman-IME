@@ -26,15 +26,15 @@ public class JapaneseReadingsTest {
         java.io.File folded = java.io.File.createTempFile("readings-folded", ".tsv");
         try {
             try (java.io.OutputStream out = new java.io.FileOutputStream(exact)) {
-                out.write(("fuji\t富士\nshichigatsu\t七月\ntakken\t宅建\n"
-                        + "tatchi\t立地\ntsuugaku\t通學\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
+                out.write(("fuji\t富士\nritchi\t立地\nshichigatsu\t七月\n"
+                        + "takken\t宅建\ntsuugaku\t通學\n").getBytes(java.nio.charset.StandardCharsets.UTF_8));
             }
             JapaneseReadings readings = new JapaneseReadings(exact, folded);
             assertEquals(Integer.valueOf(0), readings.find("sitigatu", false, true,
                     FuzzyConfig.OFF, null).get("七月"));
             assertEquals(Integer.valueOf(1), readings.find("tuu", false, false,
                     FuzzyConfig.OFF, null).get("通學"));
-            assertEquals(Integer.valueOf(0), readings.find("tatti", false, true,
+            assertEquals(Integer.valueOf(0), readings.find("ritti", false, true,
                     FuzzyConfig.OFF, null).get("立地"));
             assertEquals(Integer.valueOf(0), readings.find("huzi", false, true,
                     FuzzyConfig.OFF, null).get("富士"));

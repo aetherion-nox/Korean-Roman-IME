@@ -28,22 +28,23 @@ final class CustomDictionary implements AutoCloseable {
     // Bump the second component when a shared key generator or validation rule changes.
     private static final int INDEX_VERSION = DictionaryIndex.VERSION * 1000 + 1;
     private final SQLiteDatabase db;
-    private final Pinyin pinyin;
+    private final Context context;
+    private final int indexVersion;
+    private Pinyin pinyin;
+    private boolean pinyinLoaded;
+    private SparseArray<String> readings;
     private final CustomEntryValidator validator;
     final DictionaryIndex index;
     volatile int count;
 
     CustomDictionary(Context context, File file) throws IOException {
-        SparseArray<String> readings = readKoreanReadings(context);
-        validator = new CustomEntryValidator(readings::get);
-        Pinyin available;
-        try {
-            available = new Pinyin(context);
-        } catch (IOException missing) {
-            android.util.Log.w("RomanIME", "Could not load pinyin data", missing);
-            available = null;
-        }
-        pinyin = available;
+        this.context = context.getApplicationContext();
+        indexVersion = INDEX_VERSION * 4 + (hasAsset("unihan-pinyin.tsv") ? 1 : 0)
+                + (hasAsset("unihan-korean.tsv") ? 2 : 0);
+        validator = new CustomEntryValidator(cp -> {
+            if (readings == null) readings = readKoreanReadings(this.context);
+            return readings.get(cp);
+        });
         db = DictionaryIndex.openWriter(file);
         try {
             prepare();
@@ -52,6 +53,26 @@ final class CustomDictionary implements AutoCloseable {
             db.close();
             throw failure;
         }
+    }
+
+    private boolean hasAsset(String name) {
+        try (var ignored = context.getAssets().open(name)) {
+            return true;
+        } catch (IOException missing) {
+            return false;
+        }
+    }
+
+    private Pinyin pinyin() {
+        if (!pinyinLoaded) {
+            try {
+                pinyin = new Pinyin(context);
+            } catch (IOException missing) {
+                android.util.Log.w("RomanIME", "Could not load pinyin data", missing);
+            }
+            pinyinLoaded = true;
+        }
+        return pinyin;
     }
 
     private static SparseArray<String> readKoreanReadings(Context context) {
@@ -77,7 +98,7 @@ final class CustomDictionary implements AutoCloseable {
                     + " pos TEXT NOT NULL, UNIQUE(prototype,origin,definition))");
             db.execSQL("CREATE TABLE IF NOT EXISTS personal_version (version INTEGER NOT NULL)");
             long version = DatabaseUtils.longForQuery(db, "SELECT coalesce(max(version),0) FROM personal_version", null);
-            if (version != INDEX_VERSION || db.getVersion() != DictionaryIndex.VERSION) {
+            if (version != indexVersion || db.getVersion() != DictionaryIndex.VERSION) {
                 DictionaryIndex.dropDerivedSchema(db);
                 DictionaryIndex.createBaseSchema(db, "personal", true);
                 db.execSQL("CREATE INDEX lookup_entry ON lookup (entry)");
@@ -98,7 +119,7 @@ final class CustomDictionary implements AutoCloseable {
                     }
                 }
                 db.execSQL("DELETE FROM personal_version");
-                db.execSQL("INSERT INTO personal_version VALUES (?)", new Object[]{INDEX_VERSION});
+                db.execSQL("INSERT INTO personal_version VALUES (?)", new Object[]{indexVersion});
             }
             count = (int) DatabaseUtils.longForQuery(db, "SELECT count(*) FROM personal_entries", null);
             db.setTransactionSuccessful();
@@ -215,7 +236,7 @@ final class CustomDictionary implements AutoCloseable {
         DictionarySources.Word row = new DictionarySources.Word("personal:" + id, "", checked.prototype(),
                 "", pos, "", Collections.singletonList(checked.origin()), "", nativeWord ? "고유어" : "",
                 senses, Collections.emptyList(), Collections.emptyList());
-        DictionaryIndex.putCustom(db, row, indexId(id), pinyin, checked);
+        DictionaryIndex.putCustom(db, row, indexId(id), checked.segments().isEmpty() ? null : pinyin(), checked);
         FuzzyLookup.addCustomKeys(db, indexId(id));
     }
 

@@ -74,8 +74,8 @@ final class CustomEntryValidator {
             }
         }
 
-        if (surface.equals(spelling))
-            return new Checked(prototype, origin, definition, spelling, java.util.Collections.emptyList(), "", "");
+        if (surface.equals(DictionaryIndex.surface(spelling)))
+            return new Checked(prototype, origin, definition, surface, java.util.Collections.emptyList(), "", "");
         Predicate<Origin.Segment> plausible = segment -> pronunciation(surface, segment) != -1;
         List<List<Origin.Segment>> aligned = Origin.variants(surface, spelling, plausible).stream()
                 .filter(parts -> parts.stream().allMatch(plausible)).collect(java.util.stream.Collectors.toList());

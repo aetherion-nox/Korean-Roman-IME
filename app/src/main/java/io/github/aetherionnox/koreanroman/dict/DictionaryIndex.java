@@ -505,7 +505,7 @@ final class DictionaryIndex implements AutoCloseable {
         for (DictionaryIndex index : indexes) {
             if (index == null) continue;
             if (!inputs.isEmpty()) index.query(ranked, inputs, exactOnly, signal);
-            index.queryJapanese(ranked, readings, signal);
+            index.queryJapanese(ranked, readings, exactOnly, signal);
             if (!composed.isEmpty()) index.findComponents(ranked, composed, signal);
         }
         return ranked.matches();
@@ -536,7 +536,7 @@ final class DictionaryIndex implements AutoCloseable {
         for (DictionaryIndex index : indexes) {
             if (index == null) continue;
             index.queryFuzzy(ranked, raw, scheme, roman, pinyin, loan, options, signal);
-            index.queryJapanese(ranked, readings, signal);
+            index.queryJapanese(ranked, readings, false, signal);
         }
         List<Match> combined = new ArrayList<>();
         for (DictionaryStore.Hit hit : normal) combined.add(ranked.forCandidate(hit.candidate()));
@@ -678,7 +678,8 @@ final class DictionaryIndex implements AutoCloseable {
             + "w.definition,w.native_status,v.segments,m.quality,m.kind FROM matched m"
             + " JOIN words w ON w.id=m.entry JOIN variants v ON v.entry=m.entry AND v.variant=m.variant";
 
-    private void queryJapanese(RankedMatches out, Map<String, Integer> readings, CancellationSignal signal) {
+    private void queryJapanese(RankedMatches out, Map<String, Integer> readings, boolean exactOnly,
+                               CancellationSignal signal) {
         if (readings.isEmpty()) return;
         List<String> args = new ArrayList<>();
         readings.forEach((key, quality) -> {
@@ -686,9 +687,15 @@ final class DictionaryIndex implements AutoCloseable {
             args.add(Integer.toString(quality));
         });
         String rows = android.text.TextUtils.join(",", Collections.nCopies(readings.size(), "(?,?)"));
+        String keyCondition = exactOnly ? "k.key=i.key"
+                : "k.key IN (i.key,i.key||char(57344),char(57344)||i.key,char(57344)||i.key||char(57344))";
+        String quality = "CAST(i.quality AS INTEGER)";
+        if (!exactOnly) quality = "(" + quality + "/4)*4+max(" + quality + "%4,"
+                + "CASE WHEN k.key=i.key THEN 0 WHEN substr(k.key,1,1)<>char(57344) THEN 1"
+                + " WHEN substr(k.key,-1)=char(57344) THEN 2 ELSE 3 END)";
         String sql = "WITH inputs(key,quality) AS (VALUES " + rows + "), matched AS (SELECT k.entry,k.variant,"
-                + Source.JAPANESE.ordinal() + " AS kind, MIN(CAST(i.quality AS INTEGER)) AS quality"
-                + " FROM inputs i CROSS JOIN lookup k ON k.kind=" + Source.HANJA.ordinal() + " AND k.key=i.key"
+                + Source.JAPANESE.ordinal() + " AS kind, MIN(" + quality + ") AS quality"
+                + " FROM inputs i CROSS JOIN lookup k ON k.kind=" + Source.HANJA.ordinal() + " AND " + keyCondition
                 + " GROUP BY k.entry,k.variant) " + MATCH_COLUMNS;
         readMatches(out, sql, args, signal);
     }
