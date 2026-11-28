@@ -23,3 +23,84 @@ jobs:
           name: dictionary-import-debug
           path: app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
+
+  benchmark:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+      - name: Prepare the Android emulator
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          sdkmanager --install 'system-images;android-28;google_apis;x86_64' 'emulator'
+          echo no | avdmanager create avd --name perf-api28 --package 'system-images;android-28;google_apis;x86_64'
+          nohup emulator -avd perf-api28 -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect </dev/null >"$RUNNER_TEMP/emulator.log" 2>&1 &
+          echo "Emulator started"
+      - name: Build both APK pairs
+        run: |
+          git worktree add --detach "$RUNNER_TEMP/baseline" 8a826f9dd403242fa20769c98c9ec15f0edf1c57
+          bash gradlew :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon
+          cd "$RUNNER_TEMP/baseline"
+          bash gradlew :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon
+      - name: Benchmark the same published SQLite dictionary
+        run: |
+          set -o pipefail
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/upstream.zip" 'https://github.com/aetherion-nox/korean-web-annotator/releases/download/v1.1.18/hanja_dict.zip'
+          echo 'd41b9ac1fb9119d9fe5cd2db7c7e6bf77a4563240e75c2f5ea0ccf85c490fb6d  '"$RUNNER_TEMP/upstream.zip" | sha256sum -c -
+          unzip -p "$RUNNER_TEMP/upstream.zip" '*hanja_dict.db' > "$RUNNER_TEMP/input.db"
+          test -s "$RUNNER_TEMP/input.db"
+          adb wait-for-device
+          for attempt in $(seq 1 120); do
+            if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then break; fi
+            sleep 2
+          done
+          [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
+          adb shell input keyevent 82
+          adb shell cmd connectivity airplane-mode enable
+          adb shell svc wifi disable
+          adb shell svc data disable
+          pkg=io.github.aetherionnox.koreanroman
+          runner="$pkg.test/androidx.test.runner.AndroidJUnitRunner"
+
+          run_import() {
+            local variant=$1 folder=$2 output
+            adb install -r "$folder/app/build/outputs/apk/debug/app-debug.apk"
+            adb install -r "$folder/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
+            adb shell pm clear "$pkg"
+            adb shell "run-as $pkg mkdir -p files"
+            adb shell -T "run-as $pkg sh -c 'cat > files/upstream.db'" < "$RUNNER_TEMP/input.db"
+            adb logcat -c
+            output=$(adb shell am instrument -w -e class "$pkg.DictionaryOnDeviceTest#fullPublishedInputs" -e fullFile upstream.db -e entries 56555 "$runner")
+            printf '%s\n' "$output"
+            [[ "$output" == *"OK ("* && "$output" != *"FAILURES"* ]]
+            adb logcat -d -s RomanDemoTest:I | grep -F 'entries=56555' | sed "s/^/$variant /" | tee -a "$RUNNER_TEMP/benchmark.txt"
+          }
+
+          run_import v0.1.5 "$RUNNER_TEMP/baseline"
+          run_import optimized "$GITHUB_WORKSPACE"
+          run_import optimized "$GITHUB_WORKSPACE"
+          run_import v0.1.5 "$RUNNER_TEMP/baseline"
+      - name: Verify dictionary device regressions
+        run: |
+          pkg=io.github.aetherionnox.koreanroman
+          adb install -r app/build/outputs/apk/debug/app-debug.apk
+          adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          adb shell pm clear "$pkg"
+          output=$(adb shell am instrument -w -e class "$pkg.DictionaryOnDeviceTest" "$pkg.test/androidx.test.runner.AndroidJUnitRunner")
+          printf '%s\n' "$output"
+          [[ "$output" == *"OK ("* && "$output" != *"FAILURES"* ]]
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: dictionary-import-benchmark
+          path: |
+            ${{ runner.temp }}/benchmark.txt
+            ${{ runner.temp }}/emulator.log
