@@ -1,4 +1,4 @@
-name: Verify and publish v0.1.15
+name: Verify and publish v1.0.0
 on:
   push:
     branches: [verify-dictionary-import]
@@ -9,10 +9,9 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 15
     env:
-      RELEASE_COMMIT: d3f22cf3ee7c0428d55079ca2e0ae8c2d4525670
-      APK_SHA256: 78c003a49060a27f28a173d092546ec9674b6144deb1e1123221256cc8dbb85b
+      RELEASE_COMMIT: ffd338a76c9305b4d4a3764adce55de83b40bcdc
       CERT_SHA256: 015d1b1617ad05efbc0cc3c2d8b9bc922790581ac712a8c55c577eadcedfa983
     steps:
       - uses: actions/checkout@v4
@@ -25,34 +24,55 @@ jobs:
           ref: ${{ env.RELEASE_COMMIT }}
           path: project
           persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
-      - name: Verify the published APK and package source
+      - name: Reproduce and verify the two signed APKs
         run: |
+          bash project/scripts/fetch-release-dictionaries.sh data
+          sha256sum -c <<'EOF'
+          45e045e0a36c521d7b084acd2f277f32b65faa2d8a1d41dd183df81c6b62bfc5  data/japanese/japanese-exact.tsv
+          6a80ca94b20da8e84c6f8ac9e0e5fb1830263d95e229539910c3fdc71187a68a  data/japanese/japanese-folded.tsv
+          EOF
           mkdir -p dist
-          app=Korean-Roman-IME-v0.1.15
-          cp release-input/.github/release-input/Korean-Roman-IME-debug.apk "dist/$app-debug.apk"
-          echo "$APK_SHA256  dist/$app-debug.apk" | sha256sum -c -
-          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
-          cert=$("$signer" verify --print-certs "dist/$app-debug.apk" | awk '/certificate SHA-256 digest:/ {print $NF}')
-          test "$cert" = "$CERT_SHA256"
-          package=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "dist/$app-debug.apk" | sed -n '1p')
-          [[ "$package" == *"name='io.github.aetherionnox.koreanroman' versionCode='16' versionName='0.1.15'"* ]]
-          git -C project archive --format=zip --prefix="$app/" "$RELEASE_COMMIT" > "dist/$app-source.zip"
-          sha256sum dist/*
-      - name: Publish prerelease on the tested main commit
+          buildtools="$ANDROID_HOME/build-tools/35.0.0"
+          input=release-input/.github/release-input
+          for variant in with-dictionary without-dictionary; do
+            original=-
+            [ "$variant" != with-dictionary ] || original=data/hanja_dict.zip
+            python3 project/scripts/package-dictionaries.py "$input/Korean-Roman-IME-debug.apk" "$original" data/japanese "$RUNNER_TEMP/unaligned.apk"
+            "$buildtools/zipalign" -P 16 -f 4 "$RUNNER_TEMP/unaligned.apk" "$RUNNER_TEMP/unsigned.apk"
+            apk="dist/Korean-Roman-IME-v1.0.0-$variant.apk"
+            python3 project/scripts/apk-signing-block.py apply "$RUNNER_TEMP/unsigned.apk" "$input/$variant-signing.bin" "$apk"
+            cert=$("$buildtools/apksigner" verify --print-certs "$apk" | awk '/certificate SHA-256 digest:/ {print $NF}')
+            test "$cert" = "$CERT_SHA256"
+            package=$("$buildtools/aapt" dump badging "$apk" | sed -n '1p')
+            [[ "$package" == *"name='io.github.aetherionnox.koreanroman' versionCode='17' versionName='1.0.0'"* ]]
+          done
+          sha256sum -c <<'EOF'
+          67557603731d961847dc5966d865f953cbd12d46e4550191344e5604f0618422  dist/Korean-Roman-IME-v1.0.0-with-dictionary.apk
+          f2f0477eb89b3a2190b1fc3135440791db9e1f60c1b62399a4bbfbb0773ee6ef  dist/Korean-Roman-IME-v1.0.0-without-dictionary.apk
+          EOF
+          unzip -Z1 dist/Korean-Roman-IME-v1.0.0-with-dictionary.apk | grep -Fx 'assets/builtin-hanja.zip'
+          ! unzip -Z1 dist/Korean-Roman-IME-v1.0.0-without-dictionary.apk | grep -Fx 'assets/builtin-hanja.zip'
+          git -C project archive --format=zip --prefix=Korean-Roman-IME-v1.0.0/ "$RELEASE_COMMIT" > dist/Korean-Roman-IME-v1.0.0-source.zip
+      - name: Publish 1.0.0
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag=v0.1.15
+          tag=v1.0.0
           test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq '.commit.sha')" = "$RELEASE_COMMIT"
           cat > "$RUNNER_TEMP/release-notes.md" <<'EOF'
-          - 「分字」仅显示当前谚文及其音节切法。拼音和外来语结果可以在普通候选栏选择。
-          - 使用与 v0.1.14 相同的固定发布签名，支持覆盖安装。
+          - 附两个同签名 APK。带词典版预装网页标注器 v1.1.24 词典（56,555 条），首次在本机分批建索引，可替换或恢复。无词典版可自行导入韩语词典，包含日语读音索引。
+          - 设置和键盘 UI 菜单提供 **简体中文 · 繁體中文 · English · 日本語 · 한국어**，README 可切换这五种语言。
+          - 支持日语汉字音检索，候选标「日」。拼音、日语、拉丁词源各有独立联想和模糊音开关，默认开启。
+          - 使用既有发布签名，覆盖安装可保留词典和设置。
 
-          [测试记录](https://github.com/aetherion-nox/Korean-Roman-IME/blob/v0.1.15/docs/TEST_RESULTS.md)
+          [README 与数据许可](https://github.com/aetherion-nox/Korean-Roman-IME/blob/v1.0.0/README.md) · [测试](https://github.com/aetherion-nox/Korean-Roman-IME/blob/v1.0.0/docs/TEST_RESULTS.md)
           EOF
-          gh release create "$tag" dist/* --repo "$GITHUB_REPOSITORY" --target "$RELEASE_COMMIT" --prerelease \
-            --title 'v0.1.15 · 分字仅显示谚文' --notes-file "$RUNNER_TEMP/release-notes.md"
+          gh release create "$tag" dist/* --repo "$GITHUB_REPOSITORY" --target "$RELEASE_COMMIT" \
+            --title 'v1.0.0 · 五语界面、日语读音和可替换词典' --notes-file "$RUNNER_TEMP/release-notes.md"
