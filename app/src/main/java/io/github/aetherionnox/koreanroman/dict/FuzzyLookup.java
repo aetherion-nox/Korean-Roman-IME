@@ -37,36 +37,89 @@ final class FuzzyLookup {
         }
     }
 
-    static void build(SQLiteDatabase db) {
-        db.execSQL("CREATE TABLE spelling_keys (id INTEGER PRIMARY KEY, kind INTEGER NOT NULL, key TEXT NOT NULL)");
-        db.execSQL("CREATE VIRTUAL TABLE spelling_grams USING fts4(grams,content='',matchinfo=fts3)");
-        try (Cursor keys = db.rawQuery("SELECT DISTINCT kind,key FROM lookup ORDER BY kind,key", null);
-             SQLiteStatement put = db.compileStatement("INSERT INTO spelling_keys VALUES (?,?,?)");
+    // Each checkpoint commits the FTS postings and its cursor together. An interrupted
+    // build can open the same database for normal lookup and continue from this cursor.
+    private static final int BUILD_PAGE = 4096;
+
+    static void prepare(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE spelling_build (kind INTEGER NOT NULL, last_key TEXT NOT NULL,"
+                + " processed INTEGER NOT NULL)");
+        db.execSQL("INSERT INTO spelling_build VALUES (0,'',0)");
+    }
+
+    static boolean pending(SQLiteDatabase db) {
+        try (Cursor c = db.rawQuery("SELECT 1 FROM sqlite_master WHERE name='spelling_build' AND type='table'", null)) {
+            if (!c.moveToFirst()) return false;
+        }
+        return android.database.DatabaseUtils.longForQuery(db, "SELECT count(*) FROM spelling_build", null) > 0;
+    }
+
+    static void build(SQLiteDatabase db, DictionaryIndex.Progress progress) {
+        int kind;
+        String last;
+        int seen;
+        try (Cursor c = db.rawQuery("SELECT kind,last_key,processed FROM spelling_build", null)) {
+            if (!c.moveToFirst()) return;
+            kind = c.getInt(0);
+            last = c.getString(1);
+            seen = c.getInt(2);
+        }
+        progress.update("统计待索引的拼写", seen, -1);
+        long total = android.database.DatabaseUtils.longForQuery(db,
+                "SELECT count(*) FROM (SELECT DISTINCT kind,key FROM lookup)", null);
+        db.execSQL("CREATE TABLE IF NOT EXISTS spelling_keys"
+                + " (id INTEGER PRIMARY KEY, kind INTEGER NOT NULL, key TEXT NOT NULL)");
+        db.execSQL("CREATE VIRTUAL TABLE IF NOT EXISTS spelling_grams USING fts4(grams,content='',matchinfo=fts3)");
+        try (SQLiteStatement put = db.compileStatement("INSERT INTO spelling_keys VALUES (?,?,?)");
              SQLiteStatement index = db.compileStatement("INSERT INTO spelling_grams(docid,grams) VALUES (?,?)")) {
-            long id = 0;
-            while (keys.moveToNext()) {
-                int kind = keys.getInt(0);
-                String key = keys.getString(1);
-                Set<String> grams = new LinkedHashSet<>();
-                // The final two grams suffice for short searches. Longer searches use a conjunction.
-                for (int size = 2; size <= 3; size++) {
-                    for (int i = 0; i + size <= key.length(); i++)
-                        grams.add(gram(kind, key.substring(i, i + size)));
+            while (kind < DictionaryIndex.Source.values().length) {
+                progress.update("建立模糊检索索引", seen,
+                        (int) Math.min(99, seen * 100L / Math.max(1, total)));
+                db.beginTransactionNonExclusive();
+                try {
+                    int size = 0;
+                    try (Cursor keys = db.rawQuery("SELECT DISTINCT key FROM lookup WHERE kind=? AND key>?"
+                            + " ORDER BY key LIMIT " + BUILD_PAGE, new String[]{Integer.toString(kind), last})) {
+                        while (keys.moveToNext()) {
+                            last = keys.getString(0);
+                            size++;
+                            indexKey(put, index, ++seen, kind, last);
+                        }
+                    }
+                    if (size < BUILD_PAGE) {
+                        kind++;
+                        last = "";
+                    }
+                    db.execSQL("UPDATE spelling_build SET kind=?, last_key=?, processed=?",
+                            new Object[]{kind, last, seen});
+                    db.setTransactionSuccessful();
+                } finally {
+                    db.endTransaction();
                 }
-                if (kind == LOAN.ordinal()) {
-                    String sound = FuzzyRules.englishSound(key.replace("\uE000", ""), FuzzyConfig.DEFAULT);
-                    if (!sound.isEmpty()) grams.add("sound" + sound);
-                }
-                if (grams.isEmpty()) continue;
-                put.bindLong(1, ++id);
-                put.bindLong(2, kind);
-                put.bindString(3, key);
-                put.execute();
-                index.bindLong(1, id);
-                index.bindString(2, android.text.TextUtils.join(" ", grams));
-                index.execute();
             }
         }
+        progress.update("启用模糊检索", seen, -1);
+        db.execSQL("DELETE FROM spelling_build");
+    }
+
+    private static void indexKey(SQLiteStatement put, SQLiteStatement index, long id, int kind, String key) {
+        Set<String> grams = new LinkedHashSet<>();
+        for (int size = 2; size <= 3; size++) {
+            for (int i = 0; i + size <= key.length(); i++)
+                grams.add(gram(kind, key.substring(i, i + size)));
+        }
+        if (kind == LOAN.ordinal()) {
+            String sound = FuzzyRules.englishSound(key.replace("\uE000", ""), FuzzyConfig.DEFAULT);
+            if (!sound.isEmpty()) grams.add("sound" + sound);
+        }
+        if (grams.isEmpty()) return;
+        put.bindLong(1, id);
+        put.bindLong(2, kind);
+        put.bindString(3, key);
+        put.execute();
+        index.bindLong(1, id);
+        index.bindString(2, android.text.TextUtils.join(" ", grams));
+        index.execute();
     }
 
     static String gram(int kind, String value) {

@@ -23,15 +23,16 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
 
 public final class DictionaryStore {
-    public record State(String name, int count, String phase, int processed, String error, long revision, int percent) {
+    public record State(String name, int count, String phase, int processed, String error, long revision, int percent, boolean basicOnly) {
         State(String name, int count, String phase, int processed, String error, long revision) {
-            this(name, count, phase, processed, error, revision, phase.isEmpty() && count > 0 ? 100 : -1);
+            this(name, count, phase, processed, error, revision, phase.isEmpty() && count > 0 ? 100 : -1, false);
         }
     }
     public static final int PINYIN_BADGE = 1;
@@ -57,6 +58,7 @@ public final class DictionaryStore {
     private final AtomicBoolean busy = new AtomicBoolean();
     private final ExecutorService writer = Executors.newSingleThreadExecutor();
     private final Object access = new Object();
+    private final List<Runnable> searchObservers = new CopyOnWriteArrayList<>();
     private volatile State status = new State("", 0, "读取索引", 0, "", 0);
     private File version;
     private DictionaryIndex index;
@@ -69,6 +71,16 @@ public final class DictionaryStore {
     }
 
     public State state() { return status; }
+
+    /** The observer is called on the writer thread when searchable data changes. */
+    public void observeSearchable(Runnable observer) { searchObservers.add(observer); }
+
+    public void stopObservingSearchable(Runnable observer) { searchObservers.remove(observer); }
+
+    private void notifySearchable() {
+        for (Runnable observer : searchObservers) observer.run();
+    }
+
 
     /** Disk access. Invoke on a background thread. */
     public List<Hit> find(String raw, Romanizer.Scheme scheme, boolean korean, boolean pinyin, boolean loan,
@@ -142,7 +154,11 @@ public final class DictionaryStore {
     public boolean rebuild() {
         return submit(() -> {
             if (version == null) throw new IOException("暂无可重新索引的词典");
-            install(status.name.isEmpty() ? "已导入词典" : status.name, null, true);
+            if (index != null && index.spellingPending() && status.basicOnly()) {
+                finishSpelling(new File(version, "index.db"), status.name(), status.count());
+            } else {
+                install(status.name.isEmpty() ? "已导入词典" : status.name, null, true);
+            }
         });
     }
 
@@ -155,6 +171,7 @@ public final class DictionaryStore {
                 version = null;
                 status = new State("", 0, "", 0, "", status.revision + 1);
             }
+            notifySearchable();
             clearPrevious(null);
         });
     }
@@ -163,21 +180,24 @@ public final class DictionaryStore {
 
     private boolean submit(Job job) {
         if (!busy.compareAndSet(false, true)) return false;
-        writer.execute(() -> {
-            try {
-                ensureRoot();
-                job.run();
-            } catch (IOException | RuntimeException e) {
-                State previous = status;
-                String summary = e.getLocalizedMessage();
-                if (summary == null || summary.trim().isEmpty()) summary = e.getClass().getSimpleName();
-                if (summary.length() > 360) summary = summary.substring(0, 360);
-                status = new State(previous.name, previous.count, "", 0, summary, previous.revision);
-            } finally {
-                busy.set(false);
-            }
-        });
+        writer.execute(() -> runJob(job));
         return true;
+    }
+
+    private void runJob(Job job) {
+        try {
+            ensureRoot();
+            job.run();
+        } catch (IOException | RuntimeException e) {
+            State previous = status;
+            String summary = e.getLocalizedMessage();
+            if (summary == null || summary.trim().isEmpty()) summary = e.getClass().getSimpleName();
+            if (summary.length() > 360) summary = summary.substring(0, 360);
+            status = new State(previous.name, previous.count, "", 0, summary, previous.revision,
+                    previous.basicOnly ? -1 : previous.percent, previous.basicOnly);
+        } finally {
+            busy.set(false);
+        }
     }
 
     private void load() {
@@ -195,15 +215,22 @@ public final class DictionaryStore {
                 return;
             }
             if (!GENERATION.matcher(active).matches()) throw new IOException("词典状态损坏，请重新导入");
-            version = new File(root, active);
-            DictionaryIndex loaded = new DictionaryIndex(new File(version, "index.db"));
+            File folder = new File(root, active);
+            DictionaryIndex loaded = new DictionaryIndex(new File(folder, "index.db"));
             try {
                 DictionaryIndex.Info info = loaded.info();
                 synchronized (access) {
                     index = loaded;
-                    status = new State(info.name(), info.words(), "", 0, "", status.revision + 1);
+                    version = folder;
+                    status = new State(info.name(), info.words(), "", 0, "", status.revision + 1,
+                            loaded.spellingPending() ? -1 : 100, loaded.spellingPending());
                 }
+                notifySearchable();
                 clearPrevious(version);
+                if (loaded.spellingPending() && busy.compareAndSet(false, true)) {
+                    File database = new File(version, "index.db");
+                    runJob(() -> finishSpelling(database, info.name(), info.words()));
+                }
             } catch (RuntimeException e) {
                 loaded.close();
                 throw e;
@@ -219,7 +246,7 @@ public final class DictionaryStore {
         boolean activated = false;
         try {
             File original = new File(target, "source");
-            stage("复制词典", 0, 0);
+            stage("复制词典", 0, -1);
             if (fromExisting) {
                 File existing = new File(version, "source");
                 try {
@@ -234,36 +261,69 @@ public final class DictionaryStore {
                 }
             }
             boolean zip = isZip(original);
-            stage(zip ? "读取官方 JSON，建立索引" : "检查 SQLite，建立索引", 0, 0);
+            stage(zip ? "读取官方 JSON" : "检查 SQLite", 0, -1);
             File database = new File(target, "index.db");
             int count = DictionaryIndex.build(database, original, zip, name, new Pinyin(context),
-                    this::stage);
+                    this::stage, index == null ? rows -> preview(database, name, rows) : null);
             DictionaryIndex built = new DictionaryIndex(database);
             try {
+                setPointer(target.getName());
                 synchronized (access) {
-                    setPointer(target.getName());
                     if (index != null) index.close();
                     index = built;
                     version = target;
-                    status = new State(name, count, "", 0, "", status.revision + 1);
+                    status = new State(name, count, "准备模糊索引", 0, "", status.revision + 1, -1, true);
                     activated = true;
                 }
             } finally {
                 if (!activated) built.close();
             }
+            notifySearchable();
             clearPrevious(target);
+            finishSpelling(database, name, count);
         } finally {
-            if (!activated) clear(target);
+            if (!activated) {
+                boolean discardedPreview = false;
+                synchronized (access) {
+                    if (index != null && version == null) {
+                        index.close();
+                        index = null;
+                        status = new State("", 0, "", 0, "", status.revision + 1);
+                        discardedPreview = true;
+                    }
+                }
+                if (discardedPreview) notifySearchable();
+                clear(target);
+            }
         }
     }
 
-    private void stage(String phase, int processed) {
-        stage(phase, processed, -1);
+    private void preview(File database, String name, int rows) {
+        synchronized (access) {
+            State previous = status;
+            boolean first = index == null;
+            if (first) index = new DictionaryIndex(database);
+            status = new State(name, rows, previous.phase, rows, "", previous.revision + (first ? 1 : 0),
+                    previous.percent, true);
+        }
+        notifySearchable();
+    }
+
+    private void finishSpelling(File database, String name, int count) {
+        DictionaryIndex.buildSpelling(database, this::stage);
+        DictionaryIndex ready = new DictionaryIndex(database);
+        synchronized (access) {
+            index.close();
+            index = ready;
+            status = new State(name, count, "", 0, "", status.revision + 1);
+        }
+        notifySearchable();
     }
 
     private void stage(String phase, int processed, int percent) {
         State previous = status;
-        status = new State(previous.name, previous.count, phase, processed, "", previous.revision, percent);
+        status = new State(previous.name, previous.count, phase, processed, "", previous.revision, percent,
+                previous.basicOnly);
     }
 
     private void ensureRoot() throws IOException {

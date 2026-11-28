@@ -487,6 +487,8 @@ final class KeyboardView extends LinearLayout {
         return view;
     }
 
+    boolean hasActionPanel() { return panel != null && !candidatesExpanded; }
+
     boolean closePanel() {
         if (panel == null) return false;
         keys.removeView(panel);

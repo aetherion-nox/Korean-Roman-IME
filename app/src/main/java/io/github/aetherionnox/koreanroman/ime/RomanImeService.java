@@ -56,6 +56,18 @@ public final class RomanImeService extends InputMethodService {
     private long panelGeneration;
     private Runnable lookup;
     private CancellationSignal searchSignal;
+    private final Runnable updateDictionaryCandidates = () -> {
+        if (keyboard == null || keyboard.hasActionPanel() || finishing
+                || raw.length() == 0 || !isInputViewShown()) return;
+        invalidate();
+        display();
+        scheduleLookup();
+    };
+
+    private final Runnable dictionaryChanged = () -> {
+        main.removeCallbacks(updateDictionaryCandidates);
+        main.post(updateDictionaryCandidates);
+    };
     private final SharedPreferences.OnSharedPreferenceChangeListener keyboardPositionChanged =
             (ignored, key) -> {
                 if (Prefs.KEYBOARD_OFFSET.equals(key) && keyboard != null) {
@@ -77,6 +89,7 @@ public final class RomanImeService extends InputMethodService {
         fuzzyConfig = prefs.fuzzyConfig();
         prefs.observe(keyboardPositionChanged);
         dictionary = DictionaryStore.get(this);
+        dictionary.observeSearchable(dictionaryChanged);
     }
 
     @Override public View onCreateInputView() {
@@ -116,7 +129,10 @@ public final class RomanImeService extends InputMethodService {
 
     @Override public void onDestroy() {
         prefs.stopObserving(keyboardPositionChanged);
+        dictionary.stopObservingSearchable(dictionaryChanged);
+        main.removeCallbacks(updateDictionaryCandidates);
         invalidate();
+        keyboard = null;
         reads.shutdownNow();
         super.onDestroy();
     }
@@ -262,6 +278,10 @@ public final class RomanImeService extends InputMethodService {
         InputConnection input = getCurrentInputConnection();
         if (input != null) input.setComposingText(mechanical.isEmpty() ? spelling : mechanical, 1);
         display();
+        scheduleLookup();
+    }
+
+    private void scheduleLookup() {
         Request request = request();
         if (request == null) return;
         lookup = () -> search(request, false, found -> {

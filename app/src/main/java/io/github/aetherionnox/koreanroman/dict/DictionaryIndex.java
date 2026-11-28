@@ -62,10 +62,12 @@ final class DictionaryIndex implements AutoCloseable {
     private final SQLiteDatabase db;
     private final boolean hasComponents;
     private final boolean hasSpellingIndex;
+    private final boolean spellingPending;
 
     DictionaryIndex(File index) {
         db = SQLiteDatabase.openDatabase(index.getPath(), null,
-                SQLiteDatabase.OPEN_READONLY | SQLiteDatabase.NO_LOCALIZED_COLLATORS);
+                SQLiteDatabase.OPEN_READWRITE | SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING
+                        | SQLiteDatabase.NO_LOCALIZED_COLLATORS);
         if (db.getVersion() != VERSION) {
             db.close();
             throw new IllegalStateException("词典索引版本已更改，请重新建立索引");
@@ -73,14 +75,15 @@ final class DictionaryIndex implements AutoCloseable {
         try (Cursor table = db.rawQuery("SELECT 1 FROM sqlite_master WHERE type='table' AND name='components'", null)) {
             hasComponents = table.moveToFirst();
         }
-        hasSpellingIndex = FuzzyLookup.available(db);
+        spellingPending = FuzzyLookup.pending(db);
+        hasSpellingIndex = !spellingPending && FuzzyLookup.available(db);
     }
 
     interface Progress { void update(String phase, int rows, int percent); }
 
     static int build(File index, File source, boolean zip, String name, Pinyin pinyin,
-                     Progress progress) throws IOException {
-        try (SQLiteDatabase db = SQLiteDatabase.openOrCreateDatabase(index, null)) {
+                     Progress progress, java.util.function.IntConsumer preview) throws IOException {
+        try (SQLiteDatabase db = openWriter(index)) {
             db.execSQL("PRAGMA temp_store=FILE");
             db.execSQL("PRAGMA cache_size=-8000");
             db.execSQL("CREATE TABLE metadata (name TEXT NOT NULL, words INTEGER NOT NULL)");
@@ -94,18 +97,32 @@ final class DictionaryIndex implements AutoCloseable {
                     + " word TEXT NOT NULL, segments TEXT NOT NULL, evidence TEXT NOT NULL)");
             db.execSQL("CREATE TABLE lookup (kind INTEGER NOT NULL, key TEXT NOT NULL, weight INTEGER NOT NULL,"
                     + " entry INTEGER NOT NULL, variant INTEGER NOT NULL)");
-            db.beginTransaction();
+            FuzzyLookup.prepare(db);
+            db.execSQL("INSERT INTO metadata VALUES (?,0)", new Object[]{name});
+            db.setVersion(VERSION);
+            if (preview != null) createLookupIndexes(db);
+            db.beginTransactionNonExclusive();
             try (SQLiteStatement words = db.compileStatement("INSERT INTO words VALUES (?,?,?,?,?,?,?,?,?,?,?,?)");
                  SQLiteStatement variants = db.compileStatement("INSERT INTO variants VALUES (?,?,?)");
                  LookupBatch keys = new LookupBatch(db);
                  SQLiteStatement components = db.compileStatement("INSERT INTO components VALUES (?,?,?,?,?)")) {
                 int[] count = {0};
+                int[] checkpoint = {2048};
                 long[] work = {0, 0};
                 progress.update("处理词条", 0, 0);
                 java.util.function.Consumer<DictionarySources.Word> onEntry = row -> {
                     int id = ++count[0];
                     putWord(row, id, pinyin, words, variants, keys);
                     putComponents(row, id, components);
+                    if (preview != null && id == checkpoint[0]) {
+                        keys.flush();
+                        updateCount(db, id);
+                        db.setTransactionSuccessful();
+                        db.endTransaction();
+                        db.beginTransactionNonExclusive();
+                        preview.accept(id);
+                        checkpoint[0] += Math.min(checkpoint[0], 32768);
+                    }
                     if ((id & 255) == 0) {
                         long done = zip ? work[0] : id;
                         int percent = work[1] > 0 ? (int) Math.min(98, (double) done / work[1] * 98) : 0;
@@ -119,13 +136,9 @@ final class DictionaryIndex implements AutoCloseable {
                 else DictionarySources.sqlite(source, onEntry, total -> work[1] = total);
                 keys.flush();
                 if (count[0] == 0) throw new IOException("词典为空");
-                progress.update("建立查询索引", count[0], 99);
-                db.execSQL("CREATE INDEX component_word ON components (word,entry,part)");
-                db.execSQL("CREATE INDEX lookup_prefix ON lookup (kind,key,weight,entry,variant)");
-                progress.update("建立模糊检索索引", count[0], 99);
-                FuzzyLookup.build(db);
-                db.execSQL("INSERT INTO metadata VALUES (?,?)", new Object[]{name, count[0]});
-                db.setVersion(VERSION);
+                progress.update("完成基础查询索引", count[0], -1);
+                if (preview == null) createLookupIndexes(db);
+                updateCount(db, count[0]);
                 db.setTransactionSuccessful();
                 return count[0];
             } finally {
@@ -133,6 +146,28 @@ final class DictionaryIndex implements AutoCloseable {
             }
         }
     }
+
+    private static SQLiteDatabase openWriter(File file) {
+        return SQLiteDatabase.openDatabase(file.getPath(), null, SQLiteDatabase.CREATE_IF_NECESSARY
+                | SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING | SQLiteDatabase.NO_LOCALIZED_COLLATORS);
+    }
+
+    private static void createLookupIndexes(SQLiteDatabase db) {
+        db.execSQL("CREATE INDEX component_word ON components (word,entry,part)");
+        db.execSQL("CREATE INDEX lookup_prefix ON lookup (kind,key,weight,entry,variant)");
+    }
+
+    private static void updateCount(SQLiteDatabase db, int count) {
+        db.execSQL("UPDATE metadata SET words=?", new Object[]{count});
+    }
+
+    static void buildSpelling(File file, Progress progress) {
+        try (SQLiteDatabase db = openWriter(file)) {
+            FuzzyLookup.build(db, progress);
+        }
+    }
+
+    boolean spellingPending() { return spellingPending; }
 
     private static void putWord(DictionarySources.Word row, int id, Pinyin pinyin,
                                 SQLiteStatement words, SQLiteStatement variants, LookupBatch keys) {
@@ -545,7 +580,12 @@ final class DictionaryIndex implements AutoCloseable {
         for (Key input : inputs) {
             String kind = Integer.toString(input.source().ordinal()), needle = input.text();
             String terms = hasSpellingIndex && !exactOnly ? FuzzyLookup.containsTerms(input.source().ordinal(), needle) : "";
-            if (terms.isEmpty()) {
+            if (spellingPending && !exactOnly) {
+                // Background import serves indexed prefixes without running an infix scan.
+                sources.add("SELECT k.entry,k.variant,k.kind,k.key,? AS needle FROM lookup k"
+                        + " WHERE k.kind=? AND k.key>=? AND k.key<? AND instr(k.key,?)=1");
+                Collections.addAll(args, needle, kind, needle, prefixEnd(needle), needle);
+            } else if (terms.isEmpty()) {
                 sources.add("SELECT k.entry,k.variant,k.kind,k.key,? AS needle FROM lookup k WHERE k.kind=? AND "
                         + (exactOnly ? "k.key=?" : "instr(k.key,?)>0"));
                 Collections.addAll(args, needle, kind, needle);
@@ -564,6 +604,13 @@ final class DictionaryIndex implements AutoCloseable {
                 + "), matched AS (SELECT entry,variant,kind,MIN(" + positions + ") AS quality"
                 + " FROM probes GROUP BY entry,variant,kind) " + MATCH_COLUMNS;
         readMatches(out, sql, args, signal);
+    }
+
+    private static String prefixEnd(String prefix) {
+        int last = prefix.codePointBefore(prefix.length());
+        if (last == Character.MAX_CODE_POINT) return prefix + "\uFFFF";
+        return prefix.substring(0, prefix.length() - Character.charCount(last))
+                + new String(Character.toChars(last == 0xD7FF ? 0xE000 : last + 1));
     }
 
     private void readMatches(RankedMatches out, String sql, List<String> args, CancellationSignal signal) {

@@ -63,7 +63,7 @@ public final class DictionaryOnDeviceTest {
         assertEquals(first, store.state().revision());
         assertEquals("經濟", candidates("jingji", false, true, false).get(0).origin());
         assertTrue(store.rebuild());
-        Fixtures.await("rebuild", 25_000, () -> store.state().revision() > first);
+        Fixtures.await("rebuild", 25_000, () -> store.state().revision() > first && store.state().phase().isEmpty());
         assertEquals(24, store.state().count());
         long rebuilt = store.state().revision();
         assertTrue(store.remove());
