@@ -19,6 +19,9 @@ import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import android.widget.Switch;
+
+import io.github.aetherionnox.koreanroman.core.Conjugator;
 import android.widget.Toast;
 
 import io.github.aetherionnox.koreanroman.Prefs;
@@ -29,6 +32,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;
 
@@ -482,6 +486,10 @@ final class KeyboardView extends LinearLayout {
     }
 
     void showPanel(String title, Consumer<LinearLayout> contents) {
+        showPanel(title, body -> {}, contents);
+    }
+
+    void showPanel(String title, Consumer<LinearLayout> controls, Consumer<LinearLayout> contents) {
         closePanel();
         LinearLayout body = new LinearLayout(getContext());
         body.setOrientation(VERTICAL);
@@ -495,6 +503,7 @@ final class KeyboardView extends LinearLayout {
         header.addView(label, new LayoutParams(0, LayoutParams.MATCH_PARENT, 3));
         key(header, "返回", "panel-back", "关闭候选菜单", 1, Ui.LIGHT, 13);
         body.addView(header, new LayoutParams(LayoutParams.MATCH_PARENT, dp(38)));
+        controls.accept(body);
         ScrollView scroll = new ScrollView(getContext());
         scroll.setFillViewport(false);
         LinearLayout stack = new LinearLayout(getContext());
@@ -518,6 +527,53 @@ final class KeyboardView extends LinearLayout {
         LayoutParams p = new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT);
         p.bottomMargin = dp(4);
         stack.addView(view, p);
+    }
+
+    void conjugationControls(LinearLayout body, Conjugator.Style current,
+                             BiConsumer<Conjugator.Style, Boolean> render) {
+        HorizontalScrollView strip = new HorizontalScrollView(getContext());
+        strip.setHorizontalScrollBarEnabled(false);
+        LinearLayout styles = row();
+        styles.setBaselineAligned(false);
+        Switch subject = new Switch(getContext());
+        subject.setText("主语敬语 -(으)시");
+        subject.setContentDescription("主语敬语 -(으)시");
+        subject.setTextSize(14);
+        subject.setPadding(dp(4), 0, dp(4), 0);
+        subject.setMinHeight(dp(32));
+
+        Conjugator.Style[] chosen = {current};
+        TextView selected = null;
+        for (Conjugator.Style style : Conjugator.Style.values()) {
+            TextView button = Ui.label(getContext(), style.label, 14);
+            button.setPadding(dp(8), 0, dp(8), 0);
+            button.setFocusable(true);
+            button.setTag(style);
+            if (style == current) selected = button;
+            markStyle(button, style == current);
+            button.setOnClickListener(view -> {
+                chosen[0] = style;
+                for (int i = 0; i < styles.getChildCount(); i++) {
+                    View item = styles.getChildAt(i);
+                    markStyle(item, item.getTag() == style);
+                }
+                render.accept(style, subject.isChecked());
+            });
+            LayoutParams item = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT);
+            item.rightMargin = dp(4);
+            styles.addView(button, item);
+        }
+        strip.addView(styles, new FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT));
+        body.addView(strip, new LayoutParams(LayoutParams.MATCH_PARENT, dp(32)));
+        TextView choice = selected;
+        if (choice != null) strip.post(() -> strip.scrollTo(Math.max(0, choice.getRight() - strip.getWidth()), 0));
+        subject.setOnCheckedChangeListener((button, checked) -> render.accept(chosen[0], checked));
+        body.addView(subject, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
+    }
+
+    private void markStyle(View item, boolean selected) {
+        item.setSelected(selected);
+        item.setBackground(Ui.tile(getContext(), selected ? Ui.ACTIVE : Ui.LIGHT, 6));
     }
 
     void conjugationRow(LinearLayout stack, String label, Candidate candidate, String surface, Runnable select) {

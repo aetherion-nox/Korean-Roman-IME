@@ -6,6 +6,7 @@ import android.content.Intent;
 import android.content.SharedPreferences;
 import android.inputmethodservice.InputMethodService;
 import android.os.Handler;
+import android.os.CancellationSignal;
 import android.os.Looper;
 import android.text.InputType;
 import android.view.KeyEvent;
@@ -13,6 +14,7 @@ import android.view.View;
 import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.InputConnection;
 import android.view.inputmethod.InputMethodManager;
+import android.widget.LinearLayout;
 
 import io.github.aetherionnox.koreanroman.Prefs;
 import io.github.aetherionnox.koreanroman.SettingsActivity;
@@ -30,6 +32,7 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 
 public final class RomanImeService extends InputMethodService {
@@ -48,6 +51,7 @@ public final class RomanImeService extends InputMethodService {
     private volatile long generation;
     private long panelGeneration;
     private Runnable lookup;
+    private CancellationSignal searchSignal;
     private final SharedPreferences.OnSharedPreferenceChangeListener keyboardPositionChanged =
             (ignored, key) -> {
                 if (Prefs.KEYBOARD_OFFSET.equals(key) && keyboard != null) {
@@ -267,18 +271,21 @@ public final class RomanImeService extends InputMethodService {
     }
 
     private void search(Request request, boolean exactOnly, Consumer<List<DictionaryStore.Hit>> apply) {
+        if (searchSignal != null) searchSignal.cancel();
+        CancellationSignal signal = new CancellationSignal();
+        searchSignal = signal;
         reads.execute(() -> {
             if (request.generation != generation) return;
             List<DictionaryStore.Hit> result;
             try {
                 result = dictionary.find(request.text, request.scheme, request.roman, request.pinyin,
-                        request.loan, exactOnly, request.revision);
+                        request.loan, exactOnly, request.revision, signal);
             } catch (RuntimeException unavailable) {
                 result = Collections.emptyList();
             }
             List<DictionaryStore.Hit> found = result;
             main.post(() -> {
-                if (request.generation == generation)
+                if (request.generation == generation && !signal.isCanceled())
                     apply.accept(dictionary.state().revision() == request.revision ? found : Collections.emptyList());
             });
         });
@@ -288,26 +295,25 @@ public final class RomanImeService extends InputMethodService {
         if (keyboard == null) return;
         List<Candidate> list = new ArrayList<>();
         if (raw.length() > 0) {
-            for (DictionaryStore.Hit hit : hits) if (hit.preferred()) list.add(hit.candidate());
-            String plain = plainHeadword(hits);
-            Candidate plainCandidate = null;
-            if (!plain.isEmpty()) {
-                plainCandidate = hits.stream().filter(DictionaryStore.Hit::exact).map(DictionaryStore.Hit::candidate)
-                        .filter(c -> c.word().equals(plain) && c.segments().isEmpty())
-                        .findFirst().orElseGet(() -> Candidate.plain(plain));
-                list.add(plainCandidate);
-            }
-            for (DictionaryStore.Hit hit : hits) {
-                Candidate candidate = hit.candidate();
-                if (hit.exact() && !hit.preferred() && candidate != plainCandidate) list.add(candidate);
-            }
-            if (!mechanical.isEmpty() && list.stream().noneMatch(c -> c.word().equals(mechanical)))
-                list.add(Candidate.plain(mechanical));
             String literal = raw.toString();
-            if (list.stream().noneMatch(c -> c.word().equals(literal))) list.add(Candidate.plain(literal));
-            for (DictionaryStore.Hit hit : hits) if (!hit.exact() && !hit.preferred()) list.add(hit.candidate());
+            if (!mechanical.isEmpty()) list.add(plainCandidate(mechanical));
+            if (!literal.equals(mechanical)) list.add(plainCandidate(literal));
+            for (DictionaryStore.Hit hit : hits) {
+                Candidate item = hit.candidate();
+                boolean pinned = item.segments().isEmpty()
+                        && (item.word().equals(mechanical) || item.word().equals(literal));
+                if (!pinned) list.add(item);
+            }
         }
         keyboard.setCandidates(list, c -> commit(c.output(prefs.output()), ""), this::menu);
+    }
+
+    private Candidate plainCandidate(String word) {
+        for (DictionaryStore.Hit hit : hits) {
+            Candidate item = hit.candidate();
+            if (item.segments().isEmpty() && item.word().equals(word)) return item;
+        }
+        return Candidate.plain(word);
     }
 
     private void finishWord(String suffix) { finishWith(value -> commit(value, suffix)); }
@@ -396,6 +402,7 @@ public final class RomanImeService extends InputMethodService {
 
     private void invalidate() {
         generation++;
+        if (searchSignal != null) searchSignal.cancel();
         if (lookup != null) main.removeCallbacks(lookup);
         hits = Collections.emptyList();
         hitRevision = -1;
@@ -482,18 +489,12 @@ public final class RomanImeService extends InputMethodService {
         keyboard.showPanel(item.word(), stack -> keyboard.note(stack, "读取词条…"));
         reads.execute(() -> {
             List<DictionaryStore.Detail> result;
-            try {
-                if (verbs) {
-                    DictionaryStore.Detail detail = dictionary.detail(item.entryId(), revision);
-                    result = detail == null ? Collections.emptyList() : Collections.singletonList(detail);
-                } else result = dictionary.details(item, revision);
-            } catch (RuntimeException unavailable) {
-                result = Collections.emptyList();
-            }
+            try { result = dictionary.details(item, revision); }
+            catch (RuntimeException unavailable) { result = Collections.emptyList(); }
             List<DictionaryStore.Detail> details = result;
             main.post(() -> {
                 if (ticket != panelGeneration || raw.length() == 0) return;
-                if (verbs) showForms(item, details.isEmpty() ? null : details.get(0));
+                if (verbs) showForms(item, details);
                 else showMeaning(item, details);
             });
         });
@@ -526,32 +527,23 @@ public final class RomanImeService extends InputMethodService {
         });
     }
 
-    private void showForms(Candidate item, DictionaryStore.Detail detail) {
-        Conjugator.Style style = prefs.style();
-        boolean honorific = prefs.flag("honorific", false);
-        List<String> attested = detail == null ? Collections.emptyList() : detail.forms();
-        List<Conjugator.Form> forms = Conjugator.forms(item.word(), item.pos(), attested, style, honorific);
-        keyboard.showPanel(item.word() + " · 活用", stack -> {
-            keyboard.textAction(stack, "语体  " + style.label + (honorific ? " · 主语敬语" : ""),
-                    () -> showStyles(item, detail));
+    private void showForms(Candidate item, List<DictionaryStore.Detail> details) {
+        Conjugator.Style defaultStyle = prefs.style();
+        LinearLayout rows = new LinearLayout(this);
+        rows.setOrientation(LinearLayout.VERTICAL);
+        BiConsumer<Conjugator.Style, Boolean> render = (style, honorific) -> {
+            Set<Conjugator.Form> forms = new LinkedHashSet<>();
+            if (details.isEmpty()) forms.addAll(Conjugator.forms(item.word(), item.pos(),
+                    Collections.emptyList(), style, honorific));
+            for (DictionaryStore.Detail detail : details)
+                forms.addAll(Conjugator.forms(item.word(), detail.pos(), detail.forms(), style, honorific));
+            rows.removeAllViews();
             for (Conjugator.Form form : forms)
-                keyboard.conjugationRow(stack, form.label(), item, form.text(),
+                keyboard.conjugationRow(rows, form.label(), item, form.text(),
                         () -> commit(item.output(form.text(), prefs.output()), ""));
-        });
-    }
-
-    private void showStyles(Candidate item, DictionaryStore.Detail detail) {
-        keyboard.showPanel("活用语体", stack -> {
-            for (Conjugator.Style style : Conjugator.Style.values())
-                keyboard.textAction(stack, style.label, () -> {
-                    prefs.set("style", style);
-                    showForms(item, detail);
-                });
-            boolean honorific = prefs.flag("honorific", false);
-            keyboard.textAction(stack, honorific ? "关闭主语敬语 -(으)시" : "启用主语敬语 -(으)시", () -> {
-                prefs.set("honorific", !honorific);
-                showForms(item, detail);
-            });
-        });
+        };
+        keyboard.showPanel(item.word() + " · 活用",
+                controls -> keyboard.conjugationControls(controls, defaultStyle, render), stack -> stack.addView(rows));
+        render.accept(defaultStyle, false);
     }
 }

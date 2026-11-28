@@ -12,12 +12,14 @@ import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Switch;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 
 import io.github.aetherionnox.koreanroman.Prefs;
 import io.github.aetherionnox.koreanroman.core.Candidate;
+import io.github.aetherionnox.koreanroman.core.Conjugator;
 import io.github.aetherionnox.koreanroman.core.Origin;
 import io.github.aetherionnox.koreanroman.core.Romanizer;
 
@@ -167,6 +169,32 @@ public final class RubyOnDeviceTest {
         assertTrue("plain candidates have an empty top line", bounds(plain, 0xFF345887)[1] == -1);
         assertTrue("base text is fully visible", base[1] < ruby.getHeight() - 1);
         assertTrue("base glyphs align across candidates", Math.abs(base[1] - plainBase[1]) <= 3);
+    }
+
+    @Test public void conjugationControlsKeepLocalStyleAndHonorificIndependent() {
+        android.app.Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
+        instrumentation.runOnMainSync(() -> {
+            Context context = instrumentation.getTargetContext();
+            Prefs prefs = new Prefs(context);
+            Conjugator.Style saved = prefs.style();
+            KeyboardView keyboard = new KeyboardView(context, action -> {}, offset -> {});
+            LinearLayout body = new LinearLayout(context);
+            List<String> updates = new ArrayList<>();
+            keyboard.conjugationControls(body, saved, (style, honorific) -> updates.add(style.name() + ":" + honorific));
+            LinearLayout styles = (LinearLayout) ((HorizontalScrollView) body.getChildAt(0)).getChildAt(0);
+            Switch honorific = (Switch) body.getChildAt(1);
+            assertEquals(6, styles.getChildCount());
+            assertTrue(styles.getChildAt(saved.ordinal()).isSelected());
+            assertTrue(!honorific.isChecked());
+            honorific.setChecked(true);
+            Conjugator.Style changed = saved == Conjugator.Style.HAO ? Conjugator.Style.HAGE : Conjugator.Style.HAO;
+            styles.getChildAt(changed.ordinal()).performClick();
+            assertTrue(styles.getChildAt(changed.ordinal()).isSelected());
+            assertTrue(honorific.isChecked());
+            honorific.setChecked(false);
+            assertEquals(Arrays.asList(saved.name() + ":true", changed.name() + ":true", changed.name() + ":false"), updates);
+            assertEquals(saved, prefs.style());
+        });
     }
 
     @Test public void capsCyclesThroughLowercaseOnceAndLocked() {

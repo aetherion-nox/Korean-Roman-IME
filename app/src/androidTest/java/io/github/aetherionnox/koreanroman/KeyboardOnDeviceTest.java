@@ -130,7 +130,7 @@ public final class KeyboardOnDeviceTest {
         Fixtures.install(store, Fixtures.asset("dictionary-test.zip"), 24);
         clear();
         keys("jingji");
-        require(By.descStartsWith("경제 · 經濟"));
+        require(By.descStartsWith("jingji"));
         tap(By.desc("展开候选"));
         int panelHeaderBottom = require(By.text("候选")).getVisibleBounds().bottom;
         UiObject2 expandedEconomy = device.findObjects(By.descStartsWith("경제 · 經濟")).stream()
@@ -140,52 +140,63 @@ public final class KeyboardOnDeviceTest {
         expect("경제");
         clear();
         keys("jingji");
-        require(By.descStartsWith("경제 · 經濟")).longClick();
+        dictionaryCandidate("경제 · 經濟").longClick();
         tap(By.text("输出词源  經濟"));
         expect("經濟");
         clear();
         keys("computer");
-        require(By.descStartsWith("컴퓨터 · computer")).longClick();
+        dictionaryCandidate("컴퓨터 · computer").longClick();
         tap(By.text("输出词源  computer"));
         expect("computer");
         clear();
         keys("gas");
-        require(By.descStartsWith("가스관 · gas管")).longClick();
+        dictionaryCandidate("가스관 · gas管").longClick();
         tap(By.text("输出词源  gas管"));
         expect("gas管");
         clear();
         keys("gongbuhada");
-        require(By.descStartsWith("공부하다 · 工夫하다")).longClick();
+        dictionaryCandidate("공부하다 · 工夫하다").longClick();
         assertNotNull(require(By.text("输出词源  工夫하다")));
         tap(By.text("活用"));
-        tap(By.text("语体  해요体"));
-        tap(By.text("합니다体"));
+        tap(By.text("합쇼体"));
+        tap(By.desc("主语敬语 -(으)시"));
+        require(By.desc("现在形 · 공부하십니다"));
+        assertEquals(Conjugator.Style.POLITE, prefs.style());
+        tap(By.desc("主语敬语 -(으)시"));
         tap(By.desc("现在形 · 공부합니다"));
         expect("공부합니다");
 
         prefs.set("mixedHanja", true);
         clear();
         keys("jingji");
-        tap(By.descStartsWith("경제 · 經濟"));
+        dictionaryCandidate("경제 · 經濟").click();
         expect("經濟");
         clear();
         keys("computer");
-        tap(By.descStartsWith("컴퓨터 · computer"));
+        dictionaryCandidate("컴퓨터 · computer").click();
         expect("컴퓨터");
         clear();
         keys("computer");
-        require(By.descStartsWith("컴퓨터 · computer")).longClick();
+        dictionaryCandidate("컴퓨터 · computer").longClick();
         tap(By.text("输出词源  computer"));
         expect("computer");
         clear();
         keys("gas");
-        tap(By.descStartsWith("가스관 · gas管"));
+        dictionaryCandidate("가스관 · gas管").click();
         expect("가스管");
         clear();
         keys("gas");
-        require(By.descStartsWith("가스관 · gas管")).longClick();
+        dictionaryCandidate("가스관 · gas管").longClick();
         tap(By.text("输出外来语原文  gas"));
         expect("gas");
+    }
+
+    private UiObject2 dictionaryCandidate(String description) {
+        BySelector selector = By.descStartsWith(description);
+        UiObject2 visible = device.wait(Until.findObject(selector), 2_000);
+        if (visible != null) return visible;
+        tap(By.desc("展开候选"));
+        return require(selector);
     }
 
     private UiObject2 require(BySelector selector) {

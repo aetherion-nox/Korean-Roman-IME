@@ -209,6 +209,40 @@ public final class CoreTest {
         return select(Conjugator.forms(word, pos, Arrays.asList(attested), Conjugator.Style.POLITE, false), label);
     }
 
+    @Test public void conjugationStyleAndSubjectHonorificAreIndependent() {
+        String[][] rows = {{"가", "가셔"}, {"가요", "가세요"}, {"갑니다", "가십니다"}, {"간다", "가신다"},
+                {"가네", "가시네"}, {"가오", "가시오"}};
+        Conjugator.Style[] styles = Conjugator.Style.values();
+        for (int i = 0; i < styles.length; i++) {
+            for (int h = 0; h < 2; h++) {
+                boolean honorific = h == 1;
+                var forms = Conjugator.forms("가다", "동사", Collections.emptyList(), styles[i], honorific);
+                assertEquals(rows[i][h], select(forms, "现在形"));
+                assertEquals(honorific ? "가시고" : "가고", select(forms, "连接形 · -고"));
+                assertEquals(honorific ? "가실" : "갈", select(forms, "定语形 · 将来"));
+            }
+        }
+        var politeHonor = Conjugator.forms("가다", "동사", Collections.emptyList(), Conjugator.Style.POLITE, true);
+        assertEquals("가셨어요", select(politeHonor, "过去形"));
+        assertEquals("가실 거예요", select(politeHonor, "将来形 · -(으)ㄹ 것이다"));
+        for (String[] row : new String[][]{{"듣다","동사","들으세요"}, {"짓다","동사","지으세요"},
+                {"춥다","형용사","추우세요"}, {"살다","동사","사세요"}, {"모르다","동사","모르세요"},
+                {"그렇다","형용사","그러세요"}}) {
+            assertEquals(row[2], select(Conjugator.forms(row[0], row[1], Collections.emptyList(),
+                    Conjugator.Style.POLITE, true), "现在形"));
+        }
+    }
+
+    @Test public void markedHeadwordAliasesRespectDictionaryBoundaries() {
+        assertEquals("라면", PhraseComponents.edgeHeadword("-라면"));
+        assertEquals("라면", PhraseComponents.edgeHeadword("라면·"));
+        assertEquals("일산화탄소", PhraseComponents.edgeHeadword("·일산화-탄소^"));
+        assertEquals("국", PhraseComponents.edgeHeadword("·국·"));
+        assertEquals("", PhraseComponents.edgeHeadword("--라면"));
+        assertEquals("", PhraseComponents.edgeHeadword("-라1면"));
+        assertEquals("", PhraseComponents.edgeHeadword("-라--면"));
+    }
+
     private static String select(List<Conjugator.Form> forms, String label) {
         return forms.stream().filter(f -> f.label().equals(label)).findFirst().get().text();
     }

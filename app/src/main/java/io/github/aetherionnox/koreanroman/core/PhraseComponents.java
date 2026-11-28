@@ -72,6 +72,30 @@ public final class PhraseComponents {
         }
         return result;
     }
+    /** The web annotator's edge alias rule: one marker per edge and single internal boundaries. */
+    public static String edgeHeadword(String title) {
+        if (title == null || title.length() < 2 || title.length() > 21) return "";
+        int first = title.codePointAt(0), last = title.codePointBefore(title.length());
+        int start = separator(first) ? Character.charCount(first) : 0;
+        int end = title.length() - (separator(last) ? Character.charCount(last) : 0);
+        if (start >= end || start == 0 && end == title.length()) return "";
+        StringBuilder word = new StringBuilder();
+        boolean previousSyllable = false;
+        int boundaries = 0;
+        for (int i = start; i < end;) {
+            int cp = title.codePointAt(i);
+            i += Character.charCount(cp);
+            if (Hangul.isSyllable(cp)) {
+                word.appendCodePoint(cp);
+                previousSyllable = true;
+            } else {
+                if (!previousSyllable || !separator(cp) || ++boundaries > 3) return "";
+                previousSyllable = false;
+            }
+        }
+        return previousSyllable && word.length() <= 16 ? word.toString() : "";
+    }
+
     private static boolean separator(int cp) {
         return cp == '^' || switch (Character.getType(cp)) {
             case Character.SPACE_SEPARATOR, Character.CONNECTOR_PUNCTUATION,

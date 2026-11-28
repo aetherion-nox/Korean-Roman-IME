@@ -47,7 +47,7 @@ public final class SettingsActivity extends Activity {
     private LinearLayout content;
     private TextView indexState;
     private Button importButton, rebuildButton, deleteButton;
-    private Switch jamo, honorific;
+    private Switch jamo;
     private Spinner schemeSelection, styleSelection;
     private SeekBar keyboardOffsetSlider;
     private final SharedPreferences.OnSharedPreferenceChangeListener syncKeyboardSettings = (ignored, key) -> {
@@ -56,7 +56,6 @@ public final class SettingsActivity extends Activity {
                 case "scheme" -> schemeSelection.setSelection(prefs.scheme().ordinal());
                 case "jamo" -> jamo.setChecked(prefs.flag("jamo", false));
                 case "style" -> styleSelection.setSelection(prefs.style().ordinal());
-                case "honorific" -> honorific.setChecked(prefs.flag("honorific", false));
                 case Prefs.KEYBOARD_OFFSET -> keyboardOffsetSlider.setProgress(prefs.keyboardOffsetPx());
                 default -> { }
             }
@@ -97,7 +96,7 @@ public final class SettingsActivity extends Activity {
         TextView title = text("韩语罗马字输入法", 27);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         content.addView(title);
-        TextView version = text("Android 输入法 · v0.1.8", 13);
+        TextView version = text("Android 输入法 · v0.1.9", 13);
         version.setTextColor(0xFF47576E);
         content.addView(version);
 
@@ -144,9 +143,8 @@ public final class SettingsActivity extends Activity {
         content.addView(outputHelp);
         toggle("长按词源功能", "origins", true);
         toggle("长按活用功能", "conjugation", true);
-        styleSelection = choice("活用语体", Arrays.stream(Conjugator.Style.values()).map(s -> s.label).toArray(String[]::new),
+        styleSelection = choice("默认活用语体", Arrays.stream(Conjugator.Style.values()).map(s -> s.label).toArray(String[]::new),
                 prefs.style().ordinal(), i -> prefs.set("style", Conjugator.Style.values()[i]));
-        honorific = toggle("活用主语敬语 -(으)시", "honorific", false);
 
         section("词典");
         indexState = text("", 15);
@@ -171,7 +169,6 @@ public final class SettingsActivity extends Activity {
         jamo.setChecked(prefs.flag("jamo", false));
         schemeSelection.setSelection(prefs.scheme().ordinal());
         styleSelection.setSelection(prefs.style().ordinal());
-        honorific.setChecked(prefs.flag("honorific", false));
         keyboardOffsetSlider.setProgress(prefs.keyboardOffsetPx());
         prefs.observe(syncKeyboardSettings);
         main.post(update);

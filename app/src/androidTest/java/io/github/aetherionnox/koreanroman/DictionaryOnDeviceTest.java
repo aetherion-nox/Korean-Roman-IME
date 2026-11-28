@@ -87,37 +87,42 @@ public final class DictionaryOnDeviceTest {
         assertEquals("炭素", standalone.get(0).origin());
     }
 
-    @Test public void exactPinyinKeepsSameHanjaPrefixesTogether() throws Exception {
-        String[][] rows = {{"리벤", ""}, {"일본", "日本"}, {"일본어", "日本語"}, {"일본식", "日本式"},
-                {"일본인이다", "日本人이다"}, {"일본사람", "日本사람"}, {"일분", "日笨"}, {"일분어", "日笨語"},
-                {"경제", "經濟", "第一条释义"}, {"경제", "經濟", "第二条释义"},
-                {"경제학원", "經濟學院"}, {"경제학", "經濟學"},
-                {"경적", "經籍"}, {"경적학", "經籍學"}};
-        long version = Fixtures.install(store, makeDictionary("origin-prefix.zip", rows), rows.length).revision();
-        List<DictionaryStore.Hit> japan = store.find("rìběn", Romanizer.Scheme.RR2000, true,
-                true, true, false, version);
-        assertEquals(Arrays.asList("日本", "日笨", "日本式", "日本語", "日本사람", "日本人이다", "日笨語"),
-                japan.stream().filter(DictionaryStore.Hit::preferred).map(hit -> hit.candidate().origin())
-                        .collect(Collectors.toList()));
-        assertTrue(japan.stream().anyMatch(hit -> hit.candidate().word().equals("리벤") && !hit.preferred()));
-
-        List<DictionaryStore.Hit> economy = store.find("jingji", Romanizer.Scheme.RR2000, false,
-                true, false, false, version);
-        assertEquals(Arrays.asList("經濟", "經籍", "經濟學", "經濟學院", "經籍學"),
-                economy.stream().filter(DictionaryStore.Hit::preferred).map(hit -> hit.candidate().origin())
-                        .collect(Collectors.toList()));
-        assertEquals(1L, economy.stream().filter(hit -> hit.candidate().origin().equals("經濟")).count());
-        assertEquals(Arrays.asList("第一条释义", "第二条释义"), store.details(economy.get(0).candidate(), version)
+    @Test public void globalRankingUsesLengthPositionAndAdjacentSpellings() throws Exception {
+        String[][] rows = {{"담궐두통", "痰厥頭痛"}, {"두통치료", "頭痛治療"}, {"담두통고", "痰頭痛膏"},
+                {"편두통", "偏頭痛"}, {"두통약", "頭痛藥"}, {"두통고", "頭痛膏"},
+                {"두통", "頭痛", "第一条释义"}, {"두통", "頭痛", "第二条释义"},
+                {"가람가람", "toutong"}, {"가나", "touch"}, {"두통식", "頭痛式"}, {"로마", "toutong"},
+                {"·국·", "國"}, {"가스관", "gas管"}, {"한", "韓"}, {"한국", "韓國"}};
+        long version = Fixtures.install(store, makeDictionary("global-ranking.zip", rows), rows.length).revision();
+        List<DictionaryStore.Hit> hits = store.find("toutong", Romanizer.Scheme.RR2000, true, true, true, false, version);
+        assertEquals(Arrays.asList("toutong", "頭痛", "頭痛式", "頭痛膏", "頭痛藥", "偏頭痛",
+                        "toutong", "頭痛治療", "痰頭痛膏", "痰厥頭痛"),
+                hits.stream().map(hit -> hit.candidate().origin()).collect(Collectors.toList()));
+        assertTrue(hits.get(0).exact());
+        assertTrue(hits.get(1).exact());
+        assertFalse(hits.get(2).exact());
+        assertEquals(Arrays.asList("第一条释义", "第二条释义"), store.details(hits.get(1).candidate(), version)
                 .stream().flatMap(detail -> detail.senses().stream()).map(DictionaryStore.Sense::definition)
                 .collect(Collectors.toList()));
+        assertEquals("국", candidates("國", false, true, false).get(0).word());
+        List<DictionaryStore.Hit> mixed = store.find("gas", Romanizer.Scheme.RR2000, false, false, true, false, version);
+        assertEquals("gas管", mixed.get(0).candidate().origin());
+        assertFalse(mixed.get(0).exact());
+        List<DictionaryStore.Hit> han = store.find("han", Romanizer.Scheme.RR2000, true, true, false, false, version);
+        assertEquals("韓", han.get(0).candidate().origin());
+        assertEquals(1L, han.stream().filter(hit -> hit.candidate().origin().equals("韓")).count());
+        assertEquals("한국", candidates("hangug", true, false, false).get(0).word());
+    }
 
-        List<DictionaryStore.Hit> exact = store.find("riben", Romanizer.Scheme.RR2000, true,
-                true, false, true, version);
-        assertEquals("日本", exact.get(0).candidate().origin());
-        assertTrue(exact.stream().allMatch(DictionaryStore.Hit::exact));
-        List<DictionaryStore.Hit> roman = store.find("riben", Romanizer.Scheme.RR2000, true,
-                false, false, false, version);
-        assertEquals("리벤", roman.get(0).candidate().word());
+    @Test public void earlierSqlOrderCannotHideShorterMatches() throws Exception {
+        String[][] rows = new String[41][];
+        for (int i = 0; i < rows.length - 1; i++)
+            rows[i] = new String[]{"가가가" + (char) ('가' + i), "tokaaaa" + i};
+        rows[40] = new String[]{"토큰", "tokzz"};
+        long version = Fixtures.install(store, makeDictionary("rank-limit.zip", rows), rows.length).revision();
+        List<DictionaryStore.Hit> hits = store.find("tok", Romanizer.Scheme.RR2000, false, false, true, false, version);
+        assertEquals(32, hits.size());
+        assertEquals("토큰", hits.get(0).candidate().word());
     }
 
     private File makeDictionary(String name, String[][] rows) throws Exception {
@@ -210,7 +215,8 @@ public final class DictionaryOnDeviceTest {
         assertTrue(candidates("yinhang", false, true, false).stream().anyMatch(c -> c.origin().equals("銀行")));
         assertTrue(candidates("yinxing", false, true, false).stream().anyMatch(c -> c.origin().equals("銀杏")));
         assertEquals("個人taxi", candidates("gerentaxi", false, true, false).get(0).origin());
-        assertEquals("gas管", candidates("gas", false, false, true).get(0).origin());
+        assertEquals("gas管", store.find("gas", Romanizer.Scheme.RR2000, false, false, true,
+                false, store.state().revision()).get(0).candidate().origin());
         Candidate verb = candidates("gongbuhada", true, false, false).get(0);
         assertEquals("工夫하다", verb.origin());
         DictionaryStore.Detail detail = store.detail(verb.entryId(), store.state().revision());

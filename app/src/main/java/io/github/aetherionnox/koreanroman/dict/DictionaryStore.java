@@ -3,6 +3,7 @@ package io.github.aetherionnox.koreanroman.dict;
 import android.content.Context;
 import android.app.Application;
 import android.net.Uri;
+import android.os.CancellationSignal;
 import android.system.ErrnoException;
 import android.system.Os;
 import android.util.AtomicFile;
@@ -32,7 +33,7 @@ public final class DictionaryStore {
             this(name, count, phase, processed, error, revision, phase.isEmpty() && count > 0 ? 100 : -1);
         }
     }
-    public record Hit(Candidate candidate, boolean exact, boolean preferred) {}
+    public record Hit(Candidate candidate, boolean exact) {}
     public record Sense(String number, String definition) {}
     public record Detail(String record, String origin, String language, String nativeStatus,
                          String pos, String homonym, String target,
@@ -68,11 +69,16 @@ public final class DictionaryStore {
     /** Disk access. Invoke on a background thread. */
     public List<Hit> find(String raw, Romanizer.Scheme scheme, boolean korean, boolean pinyin, boolean loan,
                           boolean exactOnly, long revision) {
+        return find(raw, scheme, korean, pinyin, loan, exactOnly, revision, null);
+    }
+
+    public List<Hit> find(String raw, Romanizer.Scheme scheme, boolean korean, boolean pinyin, boolean loan,
+                          boolean exactOnly, long revision, CancellationSignal signal) {
         synchronized (access) {
             if (index == null || status.revision != revision) return Collections.emptyList();
             List<Hit> results = new ArrayList<>();
-            for (DictionaryIndex.Match match : index.search(raw, scheme, korean, pinyin, loan, exactOnly))
-                results.add(new Hit(match.candidate(), match.exact(), match.preferred()));
+            for (DictionaryIndex.Match match : index.search(raw, scheme, korean, pinyin, loan, exactOnly, signal))
+                results.add(new Hit(match.candidate(), match.exact()));
             return results;
         }
     }

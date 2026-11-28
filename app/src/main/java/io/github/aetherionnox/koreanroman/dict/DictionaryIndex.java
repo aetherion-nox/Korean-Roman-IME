@@ -21,20 +21,22 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
+
+import android.os.CancellationSignal;
+import io.github.aetherionnox.koreanroman.core.Hangul;
 
 
 final class DictionaryIndex implements AutoCloseable {
     enum Source { RR2000, MOE1959, PINYIN, LOAN, HANJA, HANGUL }
-    record Match(Candidate candidate, boolean exact, int score, boolean preferred) {
-        Match(Candidate candidate, boolean exact, int score) { this(candidate, exact, score, false); }
-        Match prefer() { return new Match(candidate, exact, score, true); }
+    record Match(Candidate candidate, int position) {
+        boolean exact() { return position == 0; }
     }
     record Key(Source source, String text) {}
-    record Identity(long word, int variant) {}
     private record Appearance(String word, List<Origin.Segment> segments) {}
-    private record HanjaHeadword(Identity id, Match match, String spelling) {}
     record Info(String name, int words) {}
     record Detail(String source, String rawOrigin, String language, String nativeStatus,
                   String pos, String homonym, String target,
@@ -42,7 +44,6 @@ final class DictionaryIndex implements AutoCloseable {
 
     private static final int VERSION = 1;
     private static final int MAX_MATCHES = 32;
-    private static final int PREFIX_SCORE = 10_000;
     private final SQLiteDatabase db;
     private final boolean hasComponents;
 
@@ -116,7 +117,8 @@ final class DictionaryIndex implements AutoCloseable {
 
     private static void putWord(DictionarySources.Word row, int id, Pinyin pinyin,
                                 SQLiteStatement words, SQLiteStatement variants, LookupBatch keys) {
-        String surface = row.headword().trim().replace("^", " ").replace("-", "");
+        String surface = PhraseComponents.edgeHeadword(row.headword());
+        if (surface.isEmpty()) surface = row.headword().trim().replace("^", " ").replace("-", "");
         if (surface.isEmpty()) surface = row.headword().trim();
         JSONArray senses = new JSONArray();
         String definition = "";
@@ -155,7 +157,7 @@ final class DictionaryIndex implements AutoCloseable {
             variants.executeInsert();
 
             Map<Key, Integer> aliases = origins.size() == 1 ? common : new LinkedHashMap<>(common);
-            putOrigins(aliases, pinyin, pieces);
+            putOrigins(aliases, pinyin, surface, pieces);
             for (Map.Entry<Key, Integer> alias : aliases.entrySet()) {
                 keys.add(alias.getKey(), alias.getValue(), id, i);
             }
@@ -244,41 +246,47 @@ final class DictionaryIndex implements AutoCloseable {
         for (String roman : Romanizer.spellings(word, scheme)) put(aliases, kind, roman, weight++);
     }
 
-    private static void putOrigins(Map<Key, Integer> aliases, Pinyin pinyin, List<Origin.Segment> pieces) {
+    private static void putOrigins(Map<Key, Integer> aliases, Pinyin pinyin, String surface, List<Origin.Segment> pieces) {
         if (pieces.isEmpty()) return;
         if (pieces.size() == 1) {
             Origin.Segment piece = pieces.get(0);
+            KeyScope scope = scope(surface, piece.start(), piece.end());
             if (piece.kind() == Origin.Kind.LOAN) {
-                put(aliases, Source.LOAN, Pinyin.latinKey(piece.spelling()), 0);
+                put(aliases, Source.LOAN, scope.apply(Pinyin.latinKey(piece.spelling())), 0);
             } else {
-                putHanja(aliases, pinyin, piece.spelling(), 0);
-                putPinyin(aliases, pinyin.readings(piece.spelling()), 0);
+                putHanja(aliases, pinyin, piece.spelling(), 0, scope);
+                putPinyin(aliases, pinyin.readings(piece.spelling()), 0, scope);
             }
             return;
         }
         List<List<String>> pinyinParts = new ArrayList<>();
-        StringBuilder combinedHanja = new StringBuilder();
         StringBuilder fullSpelling = new StringBuilder();
         boolean hasHan = false;
+        int previousEnd = 0;
         for (Origin.Segment piece : pieces) {
+            KeyScope scope = scope(surface, piece.start(), piece.end());
             String spelling = piece.spelling();
+            if (syllables(surface.substring(previousEnd, piece.start())) > 0 && previousEnd != 0) {
+                fullSpelling.append('\uE000');
+                pinyinParts.add(Collections.singletonList("\uE000"));
+            }
+            previousEnd = piece.end();
             fullSpelling.append(spelling);
             if (piece.kind() == Origin.Kind.LOAN) {
                 String foreign = Pinyin.latinKey(spelling);
-                put(aliases, Source.LOAN, foreign, 5);
+                put(aliases, Source.LOAN, scope.apply(foreign), 5);
                 pinyinParts.add(Collections.singletonList(foreign));
                 continue;
             }
             hasHan = true;
-            combinedHanja.append(spelling);
-            putHanja(aliases, pinyin, spelling, 5);
+            putHanja(aliases, pinyin, spelling, 5, scope);
             List<String> readings = pinyin.readings(spelling);
             pinyinParts.add(readings);
-            putPinyin(aliases, readings, 5);
+            putPinyin(aliases, readings, 5, scope);
         }
         if (!hasHan) return;
-        putHanja(aliases, pinyin, combinedHanja.toString(), 3);
-        putHanja(aliases, pinyin, fullSpelling.toString(), 0);
+        KeyScope whole = scope(surface, pieces.get(0).start(), pieces.get(pieces.size() - 1).end());
+        putHanja(aliases, pinyin, fullSpelling.toString(), 0, whole);
         List<String> combinations = new ArrayList<>();
         combinations.add("");
         for (List<String> part : pinyinParts) {
@@ -292,15 +300,32 @@ final class DictionaryIndex implements AutoCloseable {
             }
             combinations = merged;
         }
-        for (int i = 0; i < combinations.size(); i++) put(aliases, Source.PINYIN, combinations.get(i), i);
+        for (int i = 0; i < combinations.size(); i++) put(aliases, Source.PINYIN, whole.apply(combinations.get(i)), i);
     }
 
-    private static void putPinyin(Map<Key, Integer> aliases, List<String> readings, int weight) {
-        for (String reading : readings) put(aliases, Source.PINYIN, reading, weight++);
+    // The private-use character marks material outside a partial origin alias. Normalizers
+    // never produce it in a search key, and the existing table can store either format.
+    private record KeyScope(boolean before, boolean after) {
+        String apply(String key) {
+            if (key.isEmpty() || !before && !after) return key;
+            return (before ? "\uE000" : "") + key + (after ? "\uE000" : "");
+        }
     }
 
-    private static void putHanja(Map<Key, Integer> aliases, Pinyin pinyin, String origin, int weight) {
-        for (String form : pinyin.hanjaKeys(origin)) put(aliases, Source.HANJA, Pinyin.koreanKey(form), weight++);
+    private static KeyScope scope(String surface, int start, int end) {
+        boolean before = false, after = false;
+        for (int i = 0; i < start; i++) before |= Hangul.isSyllable(surface.charAt(i));
+        for (int i = end; i < surface.length(); i++) after |= Hangul.isSyllable(surface.charAt(i));
+        return new KeyScope(before, after);
+    }
+
+    private static void putPinyin(Map<Key, Integer> aliases, List<String> readings, int weight, KeyScope scope) {
+        for (String reading : readings) put(aliases, Source.PINYIN, scope.apply(reading), weight++);
+    }
+
+    private static void putHanja(Map<Key, Integer> aliases, Pinyin pinyin, String origin, int weight, KeyScope scope) {
+        for (String form : pinyin.hanjaKeys(origin))
+            put(aliases, Source.HANJA, scope.apply(Pinyin.koreanKey(form)), weight++);
     }
 
     private static void put(Map<Key, Integer> aliases, Source source, String key, int weight) {
@@ -315,148 +340,143 @@ final class DictionaryIndex implements AutoCloseable {
     }
 
     List<Match> search(String raw, Romanizer.Scheme scheme, boolean korean, boolean pinyin, boolean loan,
-                       boolean exactOnly) {
-        Map<Identity, Match> results = new LinkedHashMap<>();
+                       boolean exactOnly, CancellationSignal signal) {
+        List<Key> inputs = new ArrayList<>();
         String roman = Pinyin.latinKey(raw);
-        if (korean && !roman.isEmpty()) {
-            find(results, scheme == Romanizer.Scheme.RR2000 ? Source.RR2000 : Source.MOE1959, roman, 0, exactOnly);
-            if (raw.codePoints().anyMatch(c -> c >= 0xAC00 && c <= 0xD7A3))
-                find(results, Source.HANGUL, Pinyin.koreanKey(raw), 0, exactOnly);
+        boolean hangul = raw.codePoints().anyMatch(Hangul::isSyllable);
+        if (korean && hangul) addInput(inputs, Source.HANGUL, Pinyin.koreanKey(raw));
+        if (korean && !hangul) {
+            addInput(inputs, Source.RR2000, roman);
+            addInput(inputs, Source.MOE1959, roman);
         }
-        if (korean) {
-            String composed = raw.codePoints().anyMatch(c -> c >= 0xAC00 && c <= 0xD7A3)
-                    ? raw : Romanizer.compose(raw, scheme);
-            if (!composed.isEmpty()) findComponents(results, composed);
-        }
-        Map<Identity, Match> preferred = Collections.emptyMap();
         if (pinyin) {
             boolean hanja = raw.codePoints().anyMatch(Origin::isHanja);
-            preferred = findOrigins(results, hanja ? Source.HANJA : Source.PINYIN,
-                    hanja ? Pinyin.koreanKey(raw) : Pinyin.key(raw), exactOnly);
+            addInput(inputs, hanja ? Source.HANJA : Source.PINYIN,
+                    hanja ? Pinyin.koreanKey(raw) : Pinyin.key(raw));
         }
-        if (loan) find(results, Source.LOAN, roman, 3, exactOnly);
-        preferred.keySet().forEach(results::remove);
-        List<Match> sorted = new ArrayList<>(results.values());
-        sorted.sort(Comparator.comparingInt(Match::score));
-        sorted.addAll(0, preferred.values());
-        Map<Appearance, Match> unique = new LinkedHashMap<>();
-        for (Match match : sorted) {
-            Candidate candidate = match.candidate();
-            unique.merge(new Appearance(candidate.word(), candidate.segments()), match, (first, next) -> {
-                Candidate a = first.candidate(), b = next.candidate();
-                Candidate representative = !Conjugator.supports(a.word(), a.pos())
-                        && Conjugator.supports(b.word(), b.pos()) ? b : a;
-                return new Match(representative, first.exact() || next.exact(), first.score(), first.preferred());
-            });
+        if (loan) addInput(inputs, Source.LOAN, roman);
+
+        RankedMatches ranked = new RankedMatches();
+        if (!inputs.isEmpty()) query(ranked, inputs, exactOnly, signal);
+        if (korean) {
+            String composed = hangul ? raw : Romanizer.compose(raw, scheme);
+            if (!composed.isEmpty()) findComponents(ranked, composed, signal);
         }
-        List<Match> visible = new ArrayList<>(unique.values());
-        return visible.size() <= MAX_MATCHES ? visible : new ArrayList<>(visible.subList(0, MAX_MATCHES));
+        return ranked.matches();
     }
 
-    private Map<Identity, Match> findOrigins(Map<Identity, Match> results, Source source,
-                                             String key, boolean exactOnly) {
-        if (key.isEmpty()) return Collections.emptyMap();
-        int priority = source == Source.HANJA ? 0 : 2;
-        Map<Identity, Match> exact = new LinkedHashMap<>();
-        query(exact, source, key, priority, true);
-        exact.forEach((id, match) -> results.merge(id, match,
-                (old, item) -> old.score() <= item.score() ? old : item));
-        if (!exactOnly) query(results, source, key, priority, false);
+    private static void addInput(List<Key> inputs, Source source, String key) {
+        String needle = key.replace("\uE000", "");
+        if (!needle.isEmpty()) inputs.add(new Key(source, needle));
+    }
 
-        List<HanjaHeadword> headwords = new ArrayList<>();
-        exact.forEach((id, item) -> {
-            String spelling = Pinyin.koreanKey(item.candidate().origin());
-            if (!spelling.isEmpty() && spelling.codePoints().allMatch(Origin::isHanja))
-                headwords.add(new HanjaHeadword(id, item, spelling));
-        });
-        if (headwords.isEmpty()) return Collections.emptyMap();
-        headwords.sort(Comparator.comparingInt((HanjaHeadword word) -> charCount(word.spelling()))
-                .thenComparingInt(word -> word.match().score()));
+    private record Ranked(Match match, int length, String spelling) {
+        private Candidate candidate() { return match.candidate(); }
+    }
 
-        Map<Identity, Match> ordered = new LinkedHashMap<>();
-        for (HanjaHeadword word : headwords) ordered.put(word.id(), word.match().prefer());
-        if (exactOnly) return ordered;
+    private static final Comparator<Ranked> RANK = Comparator.comparingInt(Ranked::length)
+            .thenComparingInt(r -> r.match().position()).thenComparing(Ranked::spelling)
+            .thenComparing(r -> r.candidate().word()).thenComparingLong(r -> r.candidate().entryId())
+            .thenComparingInt(r -> r.candidate().variant());
 
-        Set<String> grouped = new LinkedHashSet<>();
-        for (HanjaHeadword word : headwords) {
-            if (!grouped.add(word.spelling())) continue;
-            Map<Identity, Match> phrases = new LinkedHashMap<>();
-            query(phrases, Source.HANJA, word.spelling(), priority, false);
-            // A mixed word may have indexed only its opening Hanja segment as an exact key.
-            exact.forEach(phrases::putIfAbsent);
-            List<Map.Entry<Identity, Match>> related = new ArrayList<>(phrases.entrySet());
-            related.removeIf(entry -> {
-                String origin = Pinyin.koreanKey(entry.getValue().candidate().origin());
-                return origin.length() <= word.spelling().length() || !origin.startsWith(word.spelling());
-            });
-            related.sort(Comparator.comparingInt((Map.Entry<Identity, Match> entry) ->
-                            charCount(Pinyin.koreanKey(entry.getValue().candidate().word())))
-                    .thenComparingInt(entry -> entry.getValue().score()));
-            for (Map.Entry<Identity, Match> phrase : related) {
-                Match old = results.get(phrase.getKey());
-                Match hit = phrase.getValue();
-                ordered.putIfAbsent(phrase.getKey(), new Match(hit.candidate(),
-                        hit.exact() || (old != null && old.exact()), hit.score(), true));
+    /** A bounded top-K over the merged stream. An alias never consumes a second visible slot. */
+    private static final class RankedMatches {
+        private final TreeSet<Ranked> ordered = new TreeSet<>(RANK);
+        private final Map<Appearance, Ranked> visible = new LinkedHashMap<>();
+
+        boolean canPlace(int length) {
+            return ordered.size() < MAX_MATCHES || length <= ordered.last().length();
+        }
+
+        void add(Candidate candidate, int length, int position) {
+            Appearance appearance = new Appearance(candidate.word(), candidate.segments());
+            Ranked previous = visible.get(appearance);
+            String origin = candidate.origin();
+            String spelling = Pinyin.koreanKey(origin.isEmpty() ? candidate.word() : origin).toLowerCase(Locale.ROOT);
+            Ranked incoming = new Ranked(new Match(candidate, position), length, spelling);
+            if (previous != null) {
+                Ranked first = RANK.compare(previous, incoming) <= 0 ? previous : incoming;
+                Ranked other = first == previous ? incoming : previous;
+                Candidate representative = first.candidate();
+                if (!Conjugator.supports(representative.word(), representative.pos())
+                        && Conjugator.supports(other.candidate().word(), other.candidate().pos()))
+                    representative = other.candidate();
+                incoming = new Ranked(new Match(representative, first.match().position()), length, spelling);
+                ordered.remove(previous);
+            }
+            ordered.add(incoming);
+            visible.put(appearance, incoming);
+            if (ordered.size() > MAX_MATCHES) {
+                Ranked removed = ordered.pollLast();
+                Candidate word = removed.candidate();
+                visible.remove(new Appearance(word.word(), word.segments()));
             }
         }
-        return ordered;
+
+        List<Match> matches() {
+            List<Match> result = new ArrayList<>(ordered.size());
+            for (Ranked ranked : ordered) result.add(ranked.match());
+            return result;
+        }
     }
 
-    private static int charCount(String text) {
-        return text.codePointCount(0, text.length());
+    private static int syllables(String word) {
+        int count = 0;
+        for (int i = 0; i < word.length(); i++) if (Hangul.isSyllable(word.charAt(i))) count++;
+        return count;
     }
 
-    private void findComponents(Map<Identity, Match> out, String word) {
-        // Existing indices remain readable until the user elects to rebuild them.
+    private void findComponents(RankedMatches out, String word, CancellationSignal signal) {
         if (!hasComponents) return;
         String key = Pinyin.koreanKey(word);
         try (Cursor existing = db.rawQuery("SELECT 1 FROM lookup WHERE kind=? AND key=? LIMIT 1",
-                new String[]{Integer.toString(Source.HANGUL.ordinal()), key})) {
+                new String[]{Integer.toString(Source.HANGUL.ordinal()), key}, signal)) {
             if (existing.moveToFirst()) return;
         }
         try (Cursor c = db.rawQuery("SELECT c.entry,c.part,c.word,c.segments,c.evidence,w.homonym,"
                 + "w.target,w.language,w.definition,w.native_status FROM components c JOIN words w ON w.id=c.entry"
-                + " WHERE c.word=? ORDER BY c.entry,c.part LIMIT 24", new String[]{word})) {
+                + " WHERE c.word=?", new String[]{word}, signal)) {
             while (c.moveToNext()) {
-                Identity identity = new Identity(c.getLong(0), -c.getInt(1));
+                String surface = c.getString(2);
+                int length = syllables(surface);
+                if (!out.canPlace(length)) continue;
                 String definition = "来源词条：" + c.getString(4) + " · 词义属于完整词条：" + c.getString(8);
-                Candidate candidate = new Candidate(identity.word, identity.variant, c.getString(2), "",
+                Candidate candidate = new Candidate(c.getLong(0), -c.getInt(1), surface, "",
                         c.getString(5), c.getString(6), c.getString(7), definition, c.getString(9),
                         decodeSegments(c.getString(3)));
-                out.put(identity, new Match(candidate, true, 1000 + out.size()));
+                out.add(candidate, length, 0);
             }
         }
     }
 
-    private void find(Map<Identity, Match> out, Source source, String key, int priority, boolean exactOnly) {
-        if (key.isEmpty()) return;
-        query(out, source, key, priority, true);
-        if (!exactOnly) query(out, source, key, priority, false);
-    }
-
-    private void query(Map<Identity, Match> out, Source source, String key, int priority, boolean exact) {
-        String sql = "SELECT v.entry,v.variant,w.word,w.pos,w.homonym,w.target,w.language,"
-                + "w.definition,w.native_status,v.segments,k.weight FROM (SELECT entry,variant,weight"
-                + " FROM lookup WHERE kind=? AND " + (exact ? "key=?" : "key>? AND key<?")
-                + " ORDER BY key,weight,entry,variant LIMIT 24) k JOIN words w ON w.id=k.entry"
-                + " JOIN variants v ON v.entry=k.entry AND v.variant=k.variant";
-        int last = key.codePointBefore(key.length());
-        String upper = key.substring(0, key.length() - Character.charCount(last))
-                + new String(Character.toChars(last + 1));
-        String kind = Integer.toString(source.ordinal());
-        String[] args = exact ? new String[]{kind, key} : new String[]{kind, key, upper};
-        try (Cursor c = db.rawQuery(sql, args)) {
+    private void query(RankedMatches out, List<Key> inputs, boolean exactOnly, CancellationSignal signal) {
+        List<String> args = new ArrayList<>();
+        for (Key input : inputs) {
+            args.add(Integer.toString(input.source().ordinal()));
+            args.add(input.text());
+        }
+        String positions = exactOnly ? "0" : "CASE WHEN k.key=i.needle THEN 0"
+                + " WHEN instr(k.key,i.needle)=1 THEN 1"
+                + " WHEN instr(k.key,i.needle)+length(i.needle)-1=length(k.key) THEN 3 ELSE 2 END";
+        String sql = "WITH inputs(kind,needle) AS (VALUES "
+                + android.text.TextUtils.join(",", Collections.nCopies(inputs.size(), "(?,?)"))
+                + "), matched AS (SELECT k.entry,k.variant,MIN(" + positions + ") AS position"
+                + " FROM inputs i CROSS JOIN lookup k ON k.kind=CAST(i.kind AS INTEGER) AND "
+                + (exactOnly ? "k.key=i.needle" : "instr(k.key,i.needle)>0")
+                + " GROUP BY k.entry,k.variant)"
+                + " SELECT m.entry,m.variant,w.word,w.pos,w.homonym,w.target,w.language,"
+                + "w.definition,w.native_status,v.segments,m.position FROM matched m"
+                + " JOIN words w ON w.id=m.entry JOIN variants v ON v.entry=m.entry AND v.variant=m.variant";
+        try (Cursor c = db.rawQuery(sql, args.toArray(new String[0]), signal)) {
             while (c.moveToNext()) {
-                Identity identity = new Identity(c.getLong(0), c.getInt(1));
-                int count = out.size();
-                int score = (exact ? 0 : PREFIX_SCORE) + c.getInt(10) * 100 + priority * 10;
-                Match existing = out.get(identity);
-                if (existing != null && existing.score <= score) continue;
-                List<Origin.Segment> segments = decodeSegments(c.getString(9));
-                Candidate candidate = new Candidate(identity.word, identity.variant, c.getString(2),
+                if (signal != null) signal.throwIfCanceled();
+                String word = c.getString(2);
+                int length = syllables(word), position = c.getInt(10);
+                if (!out.canPlace(length)) continue;
+                Candidate candidate = new Candidate(c.getLong(0), c.getInt(1), word,
                         c.getString(3), c.getString(4), c.getString(5), c.getString(6), c.getString(7),
-                        c.getString(8), segments);
-                out.put(identity, new Match(candidate, exact, score + Math.min(9, count)));
+                        c.getString(8), decodeSegments(c.getString(9)));
+                out.add(candidate, length, position);
             }
         }
     }
