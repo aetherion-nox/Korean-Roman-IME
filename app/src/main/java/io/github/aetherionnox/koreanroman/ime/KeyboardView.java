@@ -44,7 +44,8 @@ final class KeyboardView extends LinearLayout {
     private final List<TextView> letterKeys = new ArrayList<>();
     private final int letterHeight, numberHeight, availableOffsetPx;
     private TextView capsKey;
-    private boolean capsLock;
+    private enum Caps { LOWER, ONCE, LOCKED }
+    private Caps caps = Caps.LOWER;
     private int bottomOffsetPx;
 
     private static final String[] COMMON_SYMBOLS = {"@#$%&*()-+", "!?;:'\"/[]", "_=<>，。？"};
@@ -134,7 +135,7 @@ final class KeyboardView extends LinearLayout {
             letterRow("qwertyuiop", COMMON_SYMBOLS[0], false, false);
             letterRow("asdfghjkl", COMMON_SYMBOLS[1], false, true);
             letterRow("zxcvbnm", COMMON_SYMBOLS[2], true, false);
-            if (capsLock) setCapsLock(true);
+            if (caps != Caps.LOWER) setCaps(caps);
         } else {
             String[] symbols = more ? MORE_SYMBOLS : COMMON_SYMBOLS;
             symbolRow(symbols[0], false, false);
@@ -261,11 +262,21 @@ final class KeyboardView extends LinearLayout {
             if (code.equals("symbols") || code.equals("more-symbols") || code.equals("letters")) {
                 buildKeyboard(code);
             } else if (code.equals("shift")) {
-                setCapsLock(!capsLock);
-                action.accept(capsLock ? "caps-lock-on" : "caps-lock-off");
+                switch (caps) {
+                    case LOWER -> setCaps(Caps.ONCE);
+                    case ONCE -> {
+                        setCaps(Caps.LOCKED);
+                        action.accept("caps-lock-on");
+                    }
+                    case LOCKED -> {
+                        setCaps(Caps.LOWER);
+                        action.accept("caps-lock-off");
+                    }
+                }
             } else if (code.startsWith("letter:")) {
                 String letter = code.substring(7);
-                action.accept("text:" + (capsLock ? letter.toUpperCase(Locale.ROOT) : letter));
+                action.accept("text:" + (caps == Caps.LOWER ? letter : letter.toUpperCase(Locale.ROOT)));
+                if (caps == Caps.ONCE) setCaps(Caps.LOWER);
             } else {
                 action.accept(code);
             }
@@ -310,14 +321,24 @@ final class KeyboardView extends LinearLayout {
     }
 
     void setCapsLock(boolean enabled) {
-        capsLock = enabled;
+        setCaps(enabled ? Caps.LOCKED : Caps.LOWER);
+    }
+
+    private void setCaps(Caps state) {
+        caps = state;
         if (capsKey != null) {
-            capsKey.setSelected(enabled);
-            capsKey.setBackground(Ui.tile(getContext(), enabled ? Ui.ACTIVE : Ui.MUTED, 7));
+            capsKey.setSelected(state != Caps.LOWER);
+            capsKey.setText(state == Caps.LOCKED ? "⇪" : "⇧");
+            capsKey.setContentDescription(switch (state) {
+                case LOWER -> "大写";
+                case ONCE -> "单次大写";
+                case LOCKED -> "持续大写";
+            });
+            capsKey.setBackground(Ui.tile(getContext(), state == Caps.LOWER ? Ui.MUTED : Ui.ACTIVE, 7));
         }
         for (TextView key : letterKeys) {
             String letter = (String) key.getTag();
-            if (capsLock) letter = letter.toUpperCase(Locale.ROOT);
+            if (state != Caps.LOWER) letter = letter.toUpperCase(Locale.ROOT);
             key.setText(letter);
             key.setContentDescription(letter);
         }

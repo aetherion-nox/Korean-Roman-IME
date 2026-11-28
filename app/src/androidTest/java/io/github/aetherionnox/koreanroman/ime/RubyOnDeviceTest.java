@@ -169,7 +169,7 @@ public final class RubyOnDeviceTest {
         assertTrue("base glyphs align across candidates", Math.abs(base[1] - plainBase[1]) <= 3);
     }
 
-    @Test public void capsLockStaysOnUntilToggledOff() {
+    @Test public void capsCyclesThroughLowercaseOnceAndLocked() {
         android.app.Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
         instrumentation.runOnMainSync(() -> {
             List<String> actions = new ArrayList<>();
@@ -177,18 +177,24 @@ public final class RubyOnDeviceTest {
             View caps = key(keyboard, "大写");
             caps.performClick();
             assertTrue(caps.isSelected());
+            assertEquals("单次大写", caps.getContentDescription());
             key(keyboard, "A").performClick();
+            assertTrue(!caps.isSelected());
+            key(keyboard, "b").performClick();
+            caps.performClick();
+            caps.performClick();
+            assertEquals("持续大写", caps.getContentDescription());
             key(keyboard, "B").performClick();
             assertTrue(key(keyboard, "Q").performLongClick());
             key(keyboard, "切换数字和标点").performClick();
             key(keyboard, "返回字母键盘").performClick();
             key(keyboard, "C").performClick();
-            caps = key(keyboard, "大写");
+            caps = key(keyboard, "持续大写");
             assertTrue(caps.isSelected());
             caps.performClick();
             assertTrue(!caps.isSelected());
             key(keyboard, "d").performClick();
-            assertEquals(Arrays.asList("caps-lock-on", "text:A", "text:B", "text:@", "text:C",
+            assertEquals(Arrays.asList("text:A", "text:b", "caps-lock-on", "text:B", "text:@", "text:C",
                     "caps-lock-off", "text:d"), actions);
         });
     }
