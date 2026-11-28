@@ -1,0 +1,246 @@
+package io.github.aetherionnox.koreanroman.core;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+
+public final class Conjugator {
+    public enum Style {
+        CASUAL("해体"), POLITE("해요体"), FORMAL("합니다体");
+        public final String label;
+        Style(String label) { this.label = label; }
+    }
+    public record Form(String label, String text) {}
+    private enum Pattern { REGULAR, D, B, B_WA, S, REU, REO, H }
+
+    private Conjugator() {}
+
+    public static boolean supports(String lemma, String pos) {
+        if (lemma.length() < 2 || !lemma.endsWith("다")
+                || !lemma.substring(0, lemma.length() - 1).chars().allMatch(Hangul::isSyllable)) return false;
+        return pos.endsWith("동사") || pos.endsWith("형용사") || pos.equals("지정사")
+                || (lemma.equals("이다") && pos.equals("조사")) || pos.equals("VV") || pos.equals("VA")
+                || pos.equals("VX") || pos.equals("VCP") || pos.equals("VCN");
+    }
+
+    public static List<Form> forms(String lemma, String pos, List<String> attested,
+                                   Style style, boolean honorific) {
+        List<Form> forms = new ArrayList<>();
+        if (!supports(lemma, pos)) return forms;
+        boolean verb = pos.endsWith("동사") || pos.equals("VV") || pos.equals("VX");
+        boolean copula = lemma.equals("이다") && !verb;
+        boolean negativeCopula = lemma.equals("아니다");
+        String bare = lemma.substring(0, lemma.length() - 1);
+        Pattern pattern = classify(bare, attested);
+        String honorStem = honorific ? honorificStem(bare, pattern) : bare;
+        Pattern applied = honorific ? Pattern.REGULAR : pattern;
+        String ae = ae(honorStem, applied);
+        if (!honorific) ae = preferredVowelForm(ae, bare, attested);
+        String past = past(ae);
+        if (!honorific && copula) past = "이었";
+        if (!honorific && negativeCopula) past = "아니었";
+
+        add(forms, "基本形", lemma);
+        String present = finite(honorStem, ae, style);
+        if (!honorific && style == Style.POLITE && (copula || negativeCopula)) present = bare + "에요";
+        if (!honorific && style == Style.CASUAL && (copula || negativeCopula)) present = bare + "야";
+        if (honorific && style == Style.POLITE) present = Hangul.withoutLast(honorStem) + "세요";
+        add(forms, "现在形", present);
+        add(forms, "过去形", finite(past, past + "어", style));
+        if (copula) {
+            String negativeStem = honorific ? "아니시" : "아니";
+            add(forms, "否定形", honorific ? finite(negativeStem, "아니셔", style)
+                    : (style == Style.FORMAL ? "아닙니다" : style == Style.POLITE ? "아니에요" : "아니야"));
+            String negativePast = honorific ? "아니셨" : "아니었";
+            add(forms, "过去否定形", finite(negativePast, negativePast + "어", style));
+        } else {
+            String negative = honorStem + "지 않";
+            String pastNegative = honorStem + "지 않았";
+            add(forms, "否定形", finite(negative, negative + "아", style));
+            add(forms, "过去否定形", finite(pastNegative, pastNegative + "어", style));
+        }
+        add(forms, "连接形 · -고", honorStem + "고");
+        add(forms, "连接形 · -아서/-어서", ae + "서");
+        String vowelStem = beforeEu(honorStem, applied);
+        add(forms, "条件形", vowelStem + (takesEu(honorStem, applied) ? "으면" : "면"));
+
+        boolean existence = lemma.endsWith("있다") || lemma.endsWith("없다");
+        String presentAdnominal = verb || existence ? dropL(honorStem) + "는" : adnominal(honorStem, applied, 'ㄴ');
+        add(forms, "定语形 · 现在", presentAdnominal);
+        if (verb) add(forms, "定语形 · 过去", adnominal(honorStem, applied, 'ㄴ'));
+        add(forms, "定语形 · 将来", adnominal(honorStem, applied, 'ㄹ'));
+
+        if (verb) {
+            String commandStem = honorific ? honorStem : honorificStem(bare, pattern);
+            String imperative = switch (style) {
+                case FORMAL -> Hangul.replaceLast(commandStem,
+                        Hangul.withCoda(Hangul.last(commandStem), 'ㅂ')) + "시오";
+                case POLITE -> Hangul.withoutLast(commandStem) + "세요";
+                case CASUAL -> ae;
+            };
+            add(forms, "命令形", imperative);
+            String proposal = switch (style) {
+                case CASUAL -> honorStem + "자";
+                case POLITE -> honorStem + "지요";
+                case FORMAL -> (takesEu(honorStem, applied) ? honorStem + "읍" : Hangul.replaceLast(
+                        dropL(honorStem), Hangul.withCoda(Hangul.last(dropL(honorStem)), 'ㅂ'))) + "시다";
+            };
+            add(forms, "共动形", proposal);
+        }
+        String guess = honorStem + "겠";
+        add(forms, "推测／意志形", finite(guess, guess + "어", style));
+        return forms;
+    }
+
+    private static void add(List<Form> forms, String label, String value) { forms.add(new Form(label, value)); }
+
+    private static String preferredVowelForm(String predicted, String stem, List<String> attested) {
+        if (attested.contains(predicted)) return predicted;
+        if (stem.endsWith("하") && attested.contains(stem + "여")) return predicted; // The natural contraction.
+        for (Pattern candidate : Pattern.values()) {
+            String form = ae(stem, candidate);
+            if (attested.contains(form)) return form;
+        }
+        return predicted;
+    }
+
+    private static Pattern classify(String stem, List<String> attested) {
+        char finalLetter = Hangul.finalLetter(stem);
+        if (finalLetter == 'ㄷ') {
+            return choose(stem, attested, Pattern.D, ends(stem, "듣", "걷", "묻", "싣", "깨닫", "일컫"));
+        }
+        if (finalLetter == 'ㅂ') {
+            Pattern candidate = ends(stem, "돕", "곱") ? Pattern.B_WA : Pattern.B;
+            return choose(stem, attested, candidate, ends(stem, "돕", "곱", "갑", "겁", "굽", "깝", "눕",
+                    "덥", "렵", "롭", "맙", "볍", "섭", "쉽", "엽", "웁", "줍", "춥", "답", "스럽", "립")
+                    && !ends(stem, "입", "잡", "좁", "뽑", "씹", "접", "업", "곱씹"));
+        }
+        if (finalLetter == 'ㅅ') {
+            return choose(stem, attested, Pattern.S, ends(stem, "짓", "낫", "잇", "붓", "긋", "젓"));
+        }
+        if (finalLetter == 'ㅎ') {
+            return choose(stem, attested, Pattern.H, ends(stem, "렇", "떻", "랗", "맣", "얗", "빨갛", "동그랗"));
+        }
+        if (stem.endsWith("르") && stem.length() > 1) {
+            if (attested.contains(ae(stem, Pattern.REGULAR))) return Pattern.REGULAR;
+            if (attested.contains(ae(stem, Pattern.REO)) || ends(stem, "푸르", "누르") && !attested.contains(ae(stem, Pattern.REU)))
+                return Pattern.REO;
+            if (attested.contains(ae(stem, Pattern.REU))) return Pattern.REU;
+            return ends(stem, "따르", "들르", "치르") ? Pattern.REGULAR : Pattern.REU;
+        }
+        return Pattern.REGULAR;
+    }
+
+    private static Pattern choose(String stem, List<String> forms, Pattern irregular, boolean guessed) {
+        if (forms.contains(ae(stem, irregular)) || forms.contains(beforeEu(stem, irregular)
+                + (takesEu(stem, irregular) ? "으니" : "니"))) return irregular;
+        if (forms.contains(ae(stem, Pattern.REGULAR)) || forms.contains(stem + "으니")) return Pattern.REGULAR;
+        return guessed ? irregular : Pattern.REGULAR;
+    }
+
+    private static boolean ends(String text, String... endings) {
+        return Arrays.stream(endings).anyMatch(text::endsWith);
+    }
+
+    private static String finite(String stem, String ae, Style style) {
+        if (style == Style.CASUAL) return ae;
+        if (style == Style.POLITE) return ae + "요";
+        char tail = Hangul.finalLetter(stem);
+        if (tail != ' ' && tail != 'ㄹ') return stem + "습니다";
+        return Hangul.replaceLast(stem, Hangul.withCoda(Hangul.last(stem), 'ㅂ')) + "니다";
+    }
+
+    private static String honorificStem(String stem, Pattern pattern) {
+        String transformed = beforeEu(stem, pattern);
+        if (Hangul.finalLetter(stem) == 'ㄹ') transformed = dropL(transformed);
+        return transformed + (takesEu(stem, pattern) ? "으시" : "시");
+    }
+
+    private static String dropL(String stem) {
+        return Hangul.finalLetter(stem) == 'ㄹ'
+                ? Hangul.replaceLast(stem, Hangul.withCoda(Hangul.last(stem), ' ')) : stem;
+    }
+
+    private static boolean takesEu(String stem, Pattern pattern) {
+        if (pattern == Pattern.B || pattern == Pattern.B_WA || pattern == Pattern.H) return false;
+        char tail = Hangul.finalLetter(stem);
+        return tail != ' ' && tail != 'ㄹ';
+    }
+
+    private static String beforeEu(String stem, Pattern pattern) {
+        char last = Hangul.last(stem);
+        return switch (pattern) {
+            case B, B_WA -> Hangul.replaceLast(stem, Hangul.withCoda(last, ' ')) + "우";
+            case D -> Hangul.replaceLast(stem, Hangul.withCoda(last, 'ㄹ'));
+            case S, H -> Hangul.replaceLast(stem, Hangul.withCoda(last, ' '));
+            default -> stem;
+        };
+    }
+
+    private static String adnominal(String stem, Pattern pattern, char ending) {
+        String base = beforeEu(stem, pattern);
+        char coda = Hangul.finalLetter(base);
+        if (Hangul.finalLetter(stem) == 'ㄹ' || coda == ' ' && pattern != Pattern.S)
+            return Hangul.replaceLast(base, Hangul.withCoda(Hangul.last(base), ending));
+        return base + (ending == 'ㄴ' ? "은" : "을");
+    }
+
+    private static boolean bright(char vowel) { return vowel == 'ㅏ' || vowel == 'ㅗ'; }
+
+    private static String ae(String stem, Pattern pattern) {
+        char last = Hangul.last(stem);
+        char vowel = Hangul.VOWELS.charAt(Hangul.vowel(last));
+        char finalLetter = Hangul.finalLetter(stem);
+        String prefix = Hangul.withoutLast(stem);
+        String ending = bright(vowel) ? "아" : "어";
+        switch (pattern) {
+            case D:
+                return Hangul.replaceLast(stem, Hangul.withCoda(last, 'ㄹ')) + ending;
+            case B:
+                return Hangul.replaceLast(stem, Hangul.withCoda(last, ' ')) + "워";
+            case B_WA:
+                return Hangul.replaceLast(stem, Hangul.withCoda(last, ' ')) + "와";
+            case S:
+                return Hangul.replaceLast(stem, Hangul.withCoda(last, ' ')) + ending;
+            case H:
+                if (finalLetter == 'ㅎ') {
+                    if (last == '떻') return prefix + "때";
+                    char merged = (vowel == 'ㅑ') ? 'ㅒ' : (vowel == 'ㅕ') ? 'ㅖ' : 'ㅐ';
+                    return prefix + Hangul.withVowel(Hangul.withCoda(last, ' '), merged);
+                }
+                break;
+            case REU:
+                if (last == '르' && !prefix.isEmpty()) {
+                    char previous = Hangul.last(prefix);
+                    char previousVowel = Hangul.VOWELS.charAt(Hangul.vowel(previous));
+                    if (Hangul.coda(previous) == 0)
+                        return Hangul.replaceLast(prefix, Hangul.withCoda(previous, 'ㄹ'))
+                                + (bright(previousVowel) ? "라" : "러");
+                }
+                break;
+            case REO:
+                if (last == '르') return stem + "러";
+                break;
+            default: break;
+        }
+        if (finalLetter != ' ') return stem + ending;
+        if (last == '하') return prefix + "해";
+        if (last == '되') return prefix + "돼";
+        if (last == '푸') return prefix + "퍼";
+        if (last == '시') return prefix + "셔";
+        char contraction = switch (vowel) {
+            case 'ㅏ', 'ㅓ', 'ㅐ', 'ㅔ', 'ㅕ', 'ㅘ', 'ㅙ', 'ㅝ', 'ㅞ' -> vowel;
+            case 'ㅗ' -> 'ㅘ';
+            case 'ㅜ' -> 'ㅝ';
+            case 'ㅣ' -> 'ㅕ';
+            case 'ㅡ' -> !prefix.isEmpty() && bright(Hangul.VOWELS.charAt(Hangul.vowel(Hangul.last(prefix))))
+                    ? 'ㅏ' : 'ㅓ';
+            default -> 0;
+        };
+        return contraction == 0 ? stem + ending : prefix + Hangul.withVowel(last, contraction);
+    }
+
+    private static String past(String ae) {
+        return Hangul.replaceLast(ae, Hangul.withCoda(Hangul.last(ae), 'ㅆ'));
+    }
+}

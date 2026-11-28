@@ -1,0 +1,12 @@
+<resources>
+    <string name="app_name">韩语罗马字输入法</string>
+    <string name="subtype_name">韩语罗马字 · QWERTY</string>
+    <style name="KeyboardBaseTheme" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:fontFamily">sans</item>
+        <item name="android:colorAccent">#2858A1</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:statusBarColor">#F6F8FC</item>
+        <item name="android:navigationBarColor">#19283F</item>
+    </style>
+    <style name="AppTheme" parent="@style/KeyboardBaseTheme" />
+</resources>

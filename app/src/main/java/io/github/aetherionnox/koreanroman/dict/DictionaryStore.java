@@ -1,0 +1,262 @@
+package io.github.aetherionnox.koreanroman.dict;
+
+import android.content.Context;
+import android.app.Application;
+import android.net.Uri;
+import android.system.ErrnoException;
+import android.system.Os;
+import android.util.AtomicFile;
+
+import io.github.aetherionnox.koreanroman.core.Candidate;
+import io.github.aetherionnox.koreanroman.core.Romanizer;
+
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileNotFoundException;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.regex.Pattern;
+
+public final class DictionaryStore {
+    public record State(String name, int count, String phase, int processed, String error, long revision) {}
+    public record Hit(Candidate candidate, boolean exact) {}
+    public record Sense(String number, String definition) {}
+    public record Detail(String record, String origin, String language, String nativeStatus,
+                         List<String> forms, List<Sense> senses) {}
+
+    private static final Pattern GENERATION = Pattern.compile("dictionary-[a-f0-9-]{36}");
+    private static DictionaryStore instance;
+
+    public static synchronized DictionaryStore get(Context context) {
+        if (instance == null) instance = new DictionaryStore((Application) context.getApplicationContext());
+        return instance;
+    }
+
+    private final Application context;
+    private final File root;
+    private final AtomicFile pointer;
+    private final AtomicBoolean busy = new AtomicBoolean();
+    private final ExecutorService writer = Executors.newSingleThreadExecutor();
+    private final Object access = new Object();
+    private volatile State status = new State("", 0, "读取索引", 0, "", 0);
+    private File version;
+    private DictionaryIndex index;
+
+    private DictionaryStore(Application context) {
+        this.context = context;
+        root = new File(context.getNoBackupFilesDir(), "dictionaries");
+        pointer = new AtomicFile(new File(root, "active"));
+        writer.execute(this::load);
+    }
+
+    public State state() { return status; }
+
+    /** Disk access. Invoke on a background thread. */
+    public List<Hit> find(String raw, Romanizer.Scheme scheme, boolean korean, boolean pinyin, boolean loan,
+                          boolean exactOnly, long revision) {
+        synchronized (access) {
+            if (index == null || status.revision != revision) return Collections.emptyList();
+            List<Hit> results = new ArrayList<>();
+            for (DictionaryIndex.Match match : index.search(raw, scheme, korean, pinyin, loan, exactOnly))
+                results.add(new Hit(match.candidate(), match.exact()));
+            return results;
+        }
+    }
+
+    public Detail detail(long entry, long revision) {
+        synchronized (access) {
+            if (index == null || status.revision != revision || entry == 0) return null;
+            DictionaryIndex.Detail detail = index.detail(entry);
+            if (detail == null) return null;
+            List<Sense> senses = new ArrayList<>();
+            for (DictionarySources.Sense sense : detail.meanings())
+                senses.add(new Sense(sense.number(), sense.definition()));
+            return new Detail(detail.source(), detail.rawOrigin(), detail.language(), detail.nativeStatus(),
+                    detail.forms(), senses);
+        }
+    }
+
+    public boolean importFile(Uri uri, String name) {
+        return submit(() -> install(name, uri, false));
+    }
+
+    public boolean rebuild() {
+        return submit(() -> {
+            if (version == null) throw new IOException("暂无可重新索引的词典");
+            install(status.name.isEmpty() ? "已导入词典" : status.name, null, true);
+        });
+    }
+
+    public boolean remove() {
+        return submit(() -> {
+            synchronized (access) {
+                setPointer("");
+                if (index != null) index.close();
+                index = null;
+                version = null;
+                status = new State("", 0, "", 0, "", status.revision + 1);
+            }
+            clearPrevious(null);
+        });
+    }
+
+    private interface Job { void run() throws IOException; }
+
+    private boolean submit(Job job) {
+        if (!busy.compareAndSet(false, true)) return false;
+        writer.execute(() -> {
+            try {
+                ensureRoot();
+                job.run();
+            } catch (IOException | RuntimeException e) {
+                State previous = status;
+                String summary = e.getLocalizedMessage();
+                if (summary == null || summary.trim().isEmpty()) summary = e.getClass().getSimpleName();
+                if (summary.length() > 360) summary = summary.substring(0, 360);
+                status = new State(previous.name, previous.count, "", 0, summary, previous.revision);
+            } finally {
+                busy.set(false);
+            }
+        });
+        return true;
+    }
+
+    private void load() {
+        try {
+            ensureRoot();
+            String active;
+            try {
+                active = new String(pointer.readFully(), StandardCharsets.UTF_8);
+            } catch (FileNotFoundException missing) {
+                active = "";
+            }
+            if (active.isEmpty()) {
+                status = new State("", 0, "", 0, "", status.revision + 1);
+                clearPrevious(null);
+                return;
+            }
+            if (!GENERATION.matcher(active).matches()) throw new IOException("词典状态损坏，请重新导入");
+            version = new File(root, active);
+            DictionaryIndex loaded = new DictionaryIndex(new File(version, "index.db"));
+            try {
+                DictionaryIndex.Info info = loaded.info();
+                synchronized (access) {
+                    index = loaded;
+                    status = new State(info.name(), info.words(), "", 0, "", status.revision + 1);
+                }
+                clearPrevious(version);
+            } catch (RuntimeException e) {
+                loaded.close();
+                throw e;
+            }
+        } catch (IOException | RuntimeException e) {
+            status = new State("", 0, "", 0, "读取词典失败 · " + e.getLocalizedMessage(), status.revision + 1);
+        }
+    }
+
+    private void install(String name, Uri input, boolean fromExisting) throws IOException {
+        File target = new File(root, "dictionary-" + UUID.randomUUID());
+        if (!target.mkdir()) throw new IOException("无法创建词典目录");
+        boolean activated = false;
+        try {
+            File original = new File(target, "source");
+            stage("复制词典", 0);
+            if (fromExisting) {
+                File existing = new File(version, "source");
+                try {
+                    Os.link(existing.getPath(), original.getPath());
+                } catch (ErrnoException unsupported) {
+                    try (InputStream contents = new FileInputStream(existing)) { copy(contents, original); }
+                }
+            } else {
+                try (InputStream contents = context.getContentResolver().openInputStream(input)) {
+                    if (contents == null) throw new IOException("系统文件选择器无法打开词典");
+                    copy(contents, original);
+                }
+            }
+            boolean zip = isZip(original);
+            stage(zip ? "读取官方 JSON，建立索引" : "检查 SQLite，建立索引", 0);
+            File database = new File(target, "index.db");
+            int count = DictionaryIndex.build(database, original, zip, name, new Pinyin(context),
+                    processed -> stage("建立索引", processed));
+            DictionaryIndex built = new DictionaryIndex(database);
+            try {
+                synchronized (access) {
+                    setPointer(target.getName());
+                    if (index != null) index.close();
+                    index = built;
+                    version = target;
+                    status = new State(name, count, "", 0, "", status.revision + 1);
+                    activated = true;
+                }
+            } finally {
+                if (!activated) built.close();
+            }
+            clearPrevious(target);
+        } finally {
+            if (!activated) clear(target);
+        }
+    }
+
+    private void stage(String phase, int processed) {
+        State previous = status;
+        status = new State(previous.name, previous.count, phase, processed, "", previous.revision);
+    }
+
+    private void ensureRoot() throws IOException {
+        if (!root.isDirectory() && !root.mkdirs()) throw new IOException("无法建立词典目录");
+    }
+
+    private void setPointer(String name) throws IOException {
+        FileOutputStream handle = pointer.startWrite();
+        try {
+            handle.write(name.getBytes(StandardCharsets.UTF_8));
+            pointer.finishWrite(handle);
+        } catch (IOException | RuntimeException err) {
+            pointer.failWrite(handle);
+            throw err;
+        }
+    }
+
+    private void clearPrevious(File retain) {
+        File[] folders = root.listFiles();
+        if (folders == null) return;
+        for (File folder : folders)
+            if (!folder.equals(retain) && GENERATION.matcher(folder.getName()).matches()) clear(folder);
+    }
+
+    private static void clear(File directory) {
+        File[] children = directory.listFiles();
+        if (children != null) for (File file : children) file.delete();
+        directory.delete();
+    }
+
+    private static void copy(InputStream in, File to) throws IOException {
+        try (FileOutputStream out = new FileOutputStream(to)) {
+            byte[] buffer = new byte[128 * 1024];
+            int length;
+            while ((length = in.read(buffer)) != -1) out.write(buffer, 0, length);
+            out.getFD().sync();
+        }
+    }
+
+    private static boolean isZip(File file) throws IOException {
+        byte[] header = new byte[16];
+        int count;
+        try (FileInputStream in = new FileInputStream(file)) { count = in.read(header); }
+        if (count == header.length && new String(header, StandardCharsets.US_ASCII).equals("SQLite format 3\0"))
+            return false;
+        if (count >= 4 && header[0] == 'P' && header[1] == 'K' && header[2] == 3 && header[3] == 4)
+            return true;
+        throw new IOException("请选择官方 JSON ZIP 或解压后的 hanja_dict.db");
+    }
+}

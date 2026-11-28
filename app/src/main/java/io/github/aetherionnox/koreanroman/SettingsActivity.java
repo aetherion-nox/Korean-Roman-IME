@@ -1,0 +1,317 @@
+package io.github.aetherionnox.koreanroman;
+
+import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.Intent;
+import android.content.SharedPreferences;
+import android.database.Cursor;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.provider.OpenableColumns;
+import android.provider.Settings;
+import android.text.InputType;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowInsets;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.ArrayAdapter;
+import android.widget.Button;
+import android.widget.EditText;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.Spinner;
+import android.widget.Switch;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import io.github.aetherionnox.koreanroman.core.Conjugator;
+import io.github.aetherionnox.koreanroman.core.Romanizer;
+import io.github.aetherionnox.koreanroman.dict.DictionaryStore;
+
+import java.util.Arrays;
+import java.util.function.IntConsumer;
+
+public final class SettingsActivity extends Activity {
+    public static final int KEYBOARD_POSITION_ID = 0x51300002;
+    public static final int TEST_EDITOR_ID = 0x51300001;
+    public static final int CHOOSE_DICTIONARY = 25;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private Prefs prefs;
+    private DictionaryStore dictionary;
+    private LinearLayout content;
+    private TextView indexState;
+    private Button importButton, rebuildButton, deleteButton;
+    private Switch jamo, honorific;
+    private Spinner schemeSelection, styleSelection;
+    private SeekBar keyboardOffsetSlider;
+    private final SharedPreferences.OnSharedPreferenceChangeListener syncKeyboardSettings = (ignored, key) -> {
+        if (key != null) {
+            switch (key) {
+                case "scheme" -> schemeSelection.setSelection(prefs.scheme().ordinal());
+                case "jamo" -> jamo.setChecked(prefs.flag("jamo", false));
+                case "style" -> styleSelection.setSelection(prefs.style().ordinal());
+                case "honorific" -> honorific.setChecked(prefs.flag("honorific", false));
+                case Prefs.KEYBOARD_OFFSET -> keyboardOffsetSlider.setProgress(prefs.keyboardOffsetPx());
+                default -> { }
+            }
+        }
+    };
+    private final Runnable update = new Runnable() {
+        @Override public void run() {
+            refreshDictionary();
+            main.postDelayed(this, 500);
+        }
+    };
+
+    @Override protected void onCreate(Bundle state) {
+        super.onCreate(state);
+        prefs = new Prefs(this);
+        dictionary = DictionaryStore.get(this);
+        ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(Color.rgb(246, 248, 252));
+        scroll.setClipToPadding(false);
+        scroll.setFillViewport(true);
+        scroll.setOnApplyWindowInsetsListener((view, insets) -> {
+            int top = insets.getSystemWindowInsetTop();
+            int bottom = insets.getSystemWindowInsetBottom();
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                top = insets.getInsets(WindowInsets.Type.systemBars()).top;
+                bottom = insets.getInsets(WindowInsets.Type.systemBars()).bottom;
+            }
+            view.setPadding(0, top, 0, bottom);
+            return insets;
+        });
+        setContentView(scroll);
+        content = new LinearLayout(this);
+        content.setOrientation(LinearLayout.VERTICAL);
+        content.setPadding(dp(18), dp(14), dp(18), dp(36));
+        content.setFocusableInTouchMode(true);
+        scroll.addView(content);
+
+        TextView title = text("韩语罗马字输入法", 27);
+        title.setTypeface(Typeface.DEFAULT_BOLD);
+        content.addView(title);
+        TextView version = text("Android 输入法 · v0.1.3", 13);
+        version.setTextColor(0xFF47576E);
+        content.addView(version);
+
+        LinearLayout system = new LinearLayout(this);
+        Button enable = button("启用输入法", () -> startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)));
+        Button picker = button("切换输入法", () -> ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
+                .showInputMethodPicker());
+        system.addView(enable, new LinearLayout.LayoutParams(0, dp(52), 1));
+        system.addView(picker, new LinearLayout.LayoutParams(0, dp(52), 1));
+        content.addView(system);
+
+        section("键盘测试");
+        EditText test = new EditText(this);
+        test.setId(TEST_EDITOR_ID);
+        test.setTextSize(17);
+        test.setMinLines(2);
+        test.setMaxLines(4);
+        test.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
+        test.setHint("试试 hanguk、jingji 或 computer");
+        test.setPadding(dp(12), dp(9), dp(12), dp(9));
+        GradientDrawable frame = new GradientDrawable();
+        frame.setColor(Color.WHITE);
+        frame.setStroke(dp(1), 0xFFB8C7DC);
+        frame.setCornerRadius(dp(9));
+        test.setBackground(frame);
+        content.addView(test, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        keyboardPosition();
+        section("键盘");
+        schemeSelection = choice("罗马字方案", new String[]{"1959 文教部式", "2000 文化观光部式"},
+                prefs.scheme().ordinal(), i -> prefs.set("scheme", Romanizer.Scheme.values()[i]));
+        choice("输入方式", new String[]{"词典辅助", "严格转写"}, prefs.flag("strict", false) ? 1 : 0,
+                i -> prefs.set("strict", i == 1));
+        toggle("韩语罗马字候选", "roman", true);
+        toggle("汉语拼音与汉字候选", "pinyin", true);
+        toggle("外来语原型候选", "loan", true);
+        jamo = toggle("独立字母模式", "jamo", false);
+
+        section("词源与活用");
+        toggle("汉谚混写", "mixedHanja", false);
+        TextView outputHelp = text("开启时，点选候选直接输出汉字部分。外来语原文可长按输出。", 13);
+        outputHelp.setTextColor(0xFF47576E);
+        content.addView(outputHelp);
+        toggle("长按词源功能", "origins", true);
+        toggle("长按活用功能", "conjugation", true);
+        styleSelection = choice("活用语体", Arrays.stream(Conjugator.Style.values()).map(s -> s.label).toArray(String[]::new),
+                prefs.style().ordinal(), i -> prefs.set("style", Conjugator.Style.values()[i]));
+        honorific = toggle("活用主语敬语 -(으)시", "honorific", false);
+
+        section("词典");
+        indexState = text("", 15);
+        indexState.setPadding(0, dp(5), 0, dp(6));
+        content.addView(indexState);
+        importButton = fullButton("导入或替换词典", this::pickFile);
+        rebuildButton = fullButton("重新建立索引", () -> showBusy(dictionary.rebuild()));
+        deleteButton = fullButton("删除词典", () -> new AlertDialog.Builder(this)
+                .setTitle("删除导入词典")
+                .setMessage("删除后可通过原文件重新导入。")
+                .setNegativeButton("取消", null)
+                .setPositiveButton("删除", (dialog, which) -> showBusy(dictionary.remove())).show());
+        TextView formats = text("支持国立国语院官方 JSON ZIP 和解压后的 hanja_dict.db。", 13);
+        formats.setPadding(0, dp(5), 0, 0);
+        formats.setTextColor(0xFF47576E);
+        content.addView(formats);
+        content.requestFocus();
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        jamo.setChecked(prefs.flag("jamo", false));
+        schemeSelection.setSelection(prefs.scheme().ordinal());
+        styleSelection.setSelection(prefs.style().ordinal());
+        honorific.setChecked(prefs.flag("honorific", false));
+        keyboardOffsetSlider.setProgress(prefs.keyboardOffsetPx());
+        prefs.observe(syncKeyboardSettings);
+        main.post(update);
+    }
+
+    @Override protected void onStop() {
+        prefs.stopObserving(syncKeyboardSettings);
+        main.removeCallbacks(update);
+        super.onStop();
+    }
+
+    private void pickFile() {
+        Intent action = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        action.addCategory(Intent.CATEGORY_OPENABLE);
+        action.setType("*/*");
+        startActivityForResult(action, CHOOSE_DICTIONARY);
+    }
+
+    @Override protected void onActivityResult(int request, int result, Intent intent) {
+        super.onActivityResult(request, result, intent);
+        if (request != CHOOSE_DICTIONARY || result != RESULT_OK || intent == null || intent.getData() == null) return;
+        Uri uri = intent.getData();
+        String name = uri.getLastPathSegment();
+        try (Cursor cursor = getContentResolver().query(uri, new String[]{OpenableColumns.DISPLAY_NAME},
+                null, null, null)) {
+            if (cursor != null && cursor.moveToFirst()) name = cursor.getString(0);
+        } catch (RuntimeException ignored) {
+            // Some document providers only offer a stream.
+        }
+        showBusy(dictionary.importFile(uri, name == null ? "词典" : name));
+    }
+
+    private void showBusy(boolean accepted) {
+        if (!accepted) Toast.makeText(this, "词典任务正在进行", Toast.LENGTH_SHORT).show();
+        else indexState.setText("正在处理词典…");
+    }
+
+    private void refreshDictionary() {
+        DictionaryStore.State state = dictionary.state();
+        boolean busy = !state.phase().isEmpty();
+        String message = state.count() == 0 ? "尚未导入词典" : state.name() + "\n"
+                + String.format(java.util.Locale.CHINA, "%,d 条 · 索引就绪", state.count());
+        if (busy) message += "\n" + state.phase() + (state.processed() == 0 ? "…" : " · " + state.processed() + " 条");
+        if (!state.error().isEmpty()) message += "\n" + state.error();
+        indexState.setText(message);
+        importButton.setEnabled(!busy);
+        rebuildButton.setEnabled(!busy && (state.count() > 0 || !state.error().isEmpty()));
+        deleteButton.setEnabled(!busy && (state.count() > 0 || !state.error().isEmpty()));
+    }
+
+    private void keyboardPosition() {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        TextView position = text(positionLabel(prefs.keyboardOffsetPx()), 15);
+        row.addView(position, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        SeekBar slider = new SeekBar(this);
+        keyboardOffsetSlider = slider;
+        slider.setId(KEYBOARD_POSITION_ID);
+        slider.setSaveEnabled(false);
+        slider.setContentDescription("键盘上移距离");
+        slider.setMax(Prefs.MAX_KEYBOARD_OFFSET_PX);
+        slider.setProgress(prefs.keyboardOffsetPx());
+        row.addView(button("恢复默认", () -> prefs.setKeyboardOffsetPx(Prefs.DEFAULT_KEYBOARD_OFFSET_PX)));
+        content.addView(row);
+        content.addView(slider, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(38)));
+        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override public void onProgressChanged(SeekBar bar, int value, boolean fromUser) {
+                if (fromUser) prefs.setKeyboardOffsetPx(value);
+                position.setText(positionLabel(value));
+            }
+            @Override public void onStartTrackingTouch(SeekBar bar) {}
+            @Override public void onStopTrackingTouch(SeekBar bar) {}
+        });
+    }
+
+    private String positionLabel(int offsetPx) {
+        return offsetPx == 0 ? "键盘位置 · 原位" : "键盘位置 · 上移 " + offsetPx + " px";
+    }
+
+    private void section(String name) {
+        TextView view = text(name, 19);
+        view.setPadding(0, dp(18), 0, dp(6));
+        view.setTypeface(Typeface.DEFAULT_BOLD);
+        content.addView(view);
+    }
+
+    private TextView text(String value, int sp) {
+        TextView view = new TextView(this);
+        view.setText(value);
+        view.setTextSize(sp);
+        view.setTextColor(0xFF19283F);
+        return view;
+    }
+
+    private Button button(String name, Runnable click) {
+        Button control = new Button(this);
+        control.setAllCaps(false);
+        control.setText(name);
+        control.setOnClickListener(view -> click.run());
+        return control;
+    }
+
+    private Button fullButton(String name, Runnable click) {
+        Button control = button(name, click);
+        content.addView(control, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48)));
+        return control;
+    }
+
+    private Switch toggle(String label, String key, boolean fallback) {
+        Switch control = new Switch(this);
+        control.setText(label);
+        control.setTextSize(15);
+        control.setMinHeight(dp(43));
+        control.setChecked(prefs.flag(key, fallback));
+        control.setOnCheckedChangeListener((view, on) -> prefs.set(key, on));
+        content.addView(control, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
+        return control;
+    }
+
+    private Spinner choice(String label, String[] values, int selected, IntConsumer update) {
+        LinearLayout row = new LinearLayout(this);
+        row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        row.addView(text(label, 15), new LinearLayout.LayoutParams(0, dp(30), 1));
+        Spinner spinner = new Spinner(this);
+        spinner.setContentDescription(label);
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, values);
+        adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
+        spinner.setAdapter(adapter);
+        spinner.setSelection(selected);
+        spinner.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+            @Override public void onItemSelected(android.widget.AdapterView<?> parent, View view, int position, long id) {
+                update.accept(position);
+            }
+            @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
+        });
+        row.addView(spinner, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)));
+        content.addView(row);
+        return spinner;
+    }
+
+    private int dp(float size) { return Math.round(size * getResources().getDisplayMetrics().density); }
+}

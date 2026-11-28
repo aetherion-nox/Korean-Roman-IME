@@ -1,0 +1,203 @@
+package io.github.aetherionnox.koreanroman;
+
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotNull;
+import static org.junit.Assert.assertTrue;
+
+import android.app.Instrumentation;
+import android.content.Context;
+import android.content.Intent;
+import android.provider.Settings;
+import android.view.inputmethod.EditorInfo;
+import android.view.inputmethod.InputMethodManager;
+import android.widget.EditText;
+
+import androidx.test.ext.junit.runners.AndroidJUnit4;
+import androidx.test.platform.app.InstrumentationRegistry;
+import androidx.test.uiautomator.By;
+import androidx.test.uiautomator.BySelector;
+import androidx.test.uiautomator.UiDevice;
+import androidx.test.uiautomator.UiObject2;
+import androidx.test.uiautomator.Until;
+
+import io.github.aetherionnox.koreanroman.core.Conjugator;
+import io.github.aetherionnox.koreanroman.core.Romanizer;
+import io.github.aetherionnox.koreanroman.dict.DictionaryStore;
+
+import org.junit.Test;
+import org.junit.runner.RunWith;
+
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+@RunWith(AndroidJUnit4.class)
+public final class KeyboardOnDeviceTest {
+    private final Instrumentation instr = InstrumentationRegistry.getInstrumentation();
+    private final UiDevice device = UiDevice.getInstance(instr);
+    private final Context context = instr.getTargetContext();
+    private final DictionaryStore store = DictionaryStore.get(context);
+    private EditText editor;
+
+    @Test public void actualInputMethodAndCandidateMenusInAirplaneMode() throws Exception {
+        String service = context.getPackageName() + "/.ime.RomanImeService";
+        InputMethodManager imm = (InputMethodManager) context.getSystemService(Context.INPUT_METHOD_SERVICE);
+        assertTrue(imm.getEnabledInputMethodList().stream().anyMatch(info -> service.equals(info.getId())));
+        assertEquals(service, Settings.Secure.getString(context.getContentResolver(), Settings.Secure.DEFAULT_INPUT_METHOD));
+        assertEquals(1, Settings.Global.getInt(context.getContentResolver(), Settings.Global.AIRPLANE_MODE_ON));
+
+        Fixtures.await("initial state", 15_000, () -> store.state().phase().isEmpty());
+        long version = store.state().revision();
+        assertTrue(store.remove());
+        Fixtures.await("empty dictionary", 15_000, () -> store.state().revision() > version);
+        Prefs prefs = new Prefs(context);
+        prefs.set("scheme", Romanizer.Scheme.RR2000);
+        prefs.set("jamo", false);
+        prefs.set("strict", false);
+        prefs.set("roman", true);
+        prefs.set("pinyin", true);
+        prefs.set("loan", true);
+        prefs.set("style", Conjugator.Style.POLITE);
+        prefs.set("mixedHanja", false);
+        prefs.set("origins", true);
+        prefs.set("conjugation", true);
+        SettingsActivity activity = (SettingsActivity) instr.startActivitySync(new Intent(context, SettingsActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+        editor = activity.findViewById(SettingsActivity.TEST_EDITOR_ID);
+        instr.runOnMainSync(() -> {
+            editor.requestFocus();
+            imm.showSoftInput(editor, InputMethodManager.SHOW_IMPLICIT);
+        });
+
+        androidx.test.uiautomator.Configurator.getInstance().setWaitForIdleTimeout(300);
+        require(By.desc("回车"));
+        keys("hanguk");
+        tap(By.desc("回车"));
+        expect("한국");
+        tap(By.desc("回车"));
+        expect("한국\n");
+
+        clear();
+        tap(By.desc("切换罗马字方案"));
+        require(By.text("1959"));
+        keys("ddang");
+        tap(By.desc("回车"));
+        expect("땅");
+        clear();
+        tap(By.desc("切换独立字母模式"));
+        keys("gg");
+        tap(By.desc("回车"));
+        expect("ㄲ");
+        clear();
+        tap(By.desc("切换独立字母模式"));
+        tap(By.desc("切换韩语或英文"));
+        android.graphics.Point a = require(By.clazz(android.widget.TextView.class).desc("a")).getVisibleCenter();
+        tap(By.desc("大写"));
+        assertTrue(device.click(a.x, a.y));
+        tap(By.desc("1"));
+        tap(By.desc("逗号"));
+        tap(By.desc("退格"));
+        tap(By.desc("空格"));
+        expect("A1 ");
+        android.util.Log.i("RomanDemoTest", "Base keyboard verified, including uppercase English.");
+        clear();
+        tap(By.desc("切换韩语或英文"));
+        tap(By.desc("切换罗马字方案"));
+
+        AtomicInteger searches = new AtomicInteger();
+        instr.runOnMainSync(() -> {
+            editor.setSingleLine(true);
+            editor.setImeOptions(EditorInfo.IME_ACTION_SEARCH);
+            editor.setOnEditorActionListener((v, action, event) -> {
+                if (action == EditorInfo.IME_ACTION_SEARCH) searches.incrementAndGet();
+                return true;
+            });
+            imm.restartInput(editor);
+        });
+        keys("hanguk");
+        tap(By.desc("回车"));
+        expect("한국");
+        assertEquals(0, searches.get());
+        tap(By.desc("回车"));
+        Fixtures.await("editor search action", 10_000, () -> searches.get() == 1);
+
+        Fixtures.install(store, Fixtures.asset("dictionary-test.zip"), 24);
+        clear();
+        keys("jingji");
+        tap(By.descStartsWith("경제 · 經濟"));
+        expect("경제");
+        clear();
+        keys("jingji");
+        require(By.descStartsWith("경제 · 經濟")).longClick();
+        tap(By.text("输出词源  經濟"));
+        expect("經濟");
+        clear();
+        keys("computer");
+        require(By.descStartsWith("컴퓨터 · computer")).longClick();
+        tap(By.text("输出词源  computer"));
+        expect("computer");
+        clear();
+        keys("gas");
+        require(By.descStartsWith("가스관 · gas管")).longClick();
+        tap(By.text("输出词源  gas管"));
+        expect("gas管");
+        clear();
+        keys("gongbuhada");
+        require(By.descStartsWith("공부하다 · 工夫하다")).longClick();
+        assertNotNull(require(By.text("输出词源  工夫하다")));
+        tap(By.text("活用"));
+        tap(By.text("语体  해요体"));
+        tap(By.text("합니다体"));
+        tap(By.desc("现在形 · 공부합니다"));
+        expect("공부합니다");
+
+        prefs.set("mixedHanja", true);
+        clear();
+        keys("jingji");
+        tap(By.descStartsWith("경제 · 經濟"));
+        expect("經濟");
+        clear();
+        keys("computer");
+        tap(By.descStartsWith("컴퓨터 · computer"));
+        expect("컴퓨터");
+        clear();
+        keys("computer");
+        require(By.descStartsWith("컴퓨터 · computer")).longClick();
+        tap(By.text("输出词源  computer"));
+        expect("computer");
+        clear();
+        keys("gas");
+        tap(By.descStartsWith("가스관 · gas管"));
+        expect("가스管");
+        clear();
+        keys("gas");
+        require(By.descStartsWith("가스관 · gas管")).longClick();
+        tap(By.text("输出外来语原文  gas"));
+        expect("gas");
+    }
+
+    private UiObject2 require(BySelector selector) {
+        UiObject2 value = device.wait(Until.findObject(selector), 15_000);
+        if (value == null) {
+            try { device.dumpWindowHierarchy(new java.io.File(context.getFilesDir(), "ime-test-failed.xml")); }
+            catch (java.io.IOException ignored) { }
+        }
+        assertNotNull(selector.toString(), value);
+        return value;
+    }
+
+    private void tap(BySelector selector) { require(selector).click(); }
+    private void keys(String value) {
+        for (int i = 0; i < value.length(); i++) tap(By.clazz(android.widget.TextView.class).desc(value.substring(i, i + 1)));
+    }
+    private void clear() { instr.runOnMainSync(() -> editor.setText("")); }
+    private void expect(String value) {
+        AtomicReference<String> shown = new AtomicReference<>();
+        long until = android.os.SystemClock.elapsedRealtime() + 10_000;
+        do {
+            instr.runOnMainSync(() -> shown.set(editor.getText().toString()));
+            if (value.equals(shown.get())) return;
+            android.os.SystemClock.sleep(80);
+        } while (android.os.SystemClock.elapsedRealtime() < until);
+        assertEquals(value, shown.get());
+    }
+}

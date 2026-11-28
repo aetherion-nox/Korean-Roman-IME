@@ -1,0 +1,248 @@
+package io.github.aetherionnox.koreanroman.core;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+
+public final class Romanizer {
+    public enum Scheme { MOE1959, RR2000 }
+
+    private static final String[] INITIAL_59 = "g gg n d dd r m b bb s ss _ j jj ch k t p h".split(" ");
+    private static final String[] INITIAL_00 = "g kk n d tt r m b pp s ss _ j jj ch k t p h".split(" ");
+    private static final String[] VOWEL_59 = "a ae ya yae eo e yeo ye o wa wae oe yo u wo we wi yu eu eui i".split(" ");
+    private static final String[] VOWEL_00 = "a ae ya yae eo e yeo ye o wa wae oe yo u wo we wi yu eu ui i".split(" ");
+    private static final String[] CODA_59 = "_ g gg gs n nj nh d l lg lm lb ls lt lp lh m b bs s ss ng j ch k t p h".split(" ");
+    private static final String[] CODA_00 = "_ k kk n l m p t ng ss".split(" ");
+    private static final int[] CODA_00_VALUES = {0, 1, 2, 4, 8, 16, 17, 7, 21, 20};
+    private static final String[] CODA_00_FORWARD = "_ k k k n n n t l k m l l l p l m p p t t ng t t k t p t".split(" ");
+    private static final String[] ONSET_ORDER_59 = "gg dd bb ss jj ch g n d r m b s j k t p h _".split(" ");
+    private static final String[] ONSET_ORDER_00 = "kk tt pp ss jj ch g n d r m b s j k t p h _".split(" ");
+    private static final String[] VOWEL_ORDER_59 = "yae yeo eui wae eo eu ae ya yo yu ye oe wi wa wo we a o u i e".split(" ");
+    private static final String[] VOWEL_ORDER_00 = "yae yeo wae eo eu ae ya yo yu ye oe wi ui wa wo we a o u i e".split(" ");
+    private static final String[] CODA_ORDER_59 = "ng gg gs nj nh lg lm lb ls lt lp lh bs ss ch g n d l m b s j k t p h _".split(" ");
+    private static final String[] CODA_ORDER_00 = "ng ss kk n l m k t p _".split(" ");
+
+    private record Token(String spelling, int letter) {}
+    private record Rules(List<Token> initial, List<Token> vowel, List<Token> coda, List<Token> jamo) {}
+
+    private static final Rules RULES_59 = new Rules(
+            inOrder(INITIAL_59, ONSET_ORDER_59, null),
+            inOrder(VOWEL_59, VOWEL_ORDER_59, null),
+            inOrder(CODA_59, CODA_ORDER_59, null), jamo(INITIAL_59, VOWEL_59));
+    private static final Rules RULES_00 = new Rules(
+            inOrder(INITIAL_00, ONSET_ORDER_00, null),
+            inOrder(VOWEL_00, VOWEL_ORDER_00, null),
+            inOrder(CODA_00, CODA_ORDER_00, CODA_00_VALUES), jamo(INITIAL_00, VOWEL_00));
+
+    private Romanizer() {}
+
+    /** One mechanical reading, keeping the desktop bridge's preference for fewer syllables. */
+    public static String compose(String input, Scheme scheme) {
+        Rules rules = scheme == Scheme.MOE1959 ? RULES_59 : RULES_00;
+        String text = input.toLowerCase(Locale.ROOT).replace('\'', '-').replace('’', '-');
+        if (text.isEmpty() || text.length() > 160) return "";
+        String[] pieces = text.split("-", -1);
+        StringBuilder result = new StringBuilder();
+        for (int i = 0; i < pieces.length; i++) {
+            if (i > 0 && i == pieces.length - 1 && pieces[i].isEmpty()) break;
+            String best = solve(pieces[i], rules);
+            if (best.isEmpty()) return "";
+            result.append(best);
+        }
+        return result.toString();
+    }
+
+    private static String solve(String piece, Rules rules) {
+        int length = piece.length();
+        int[] costs = new int[length + 1];
+        int[] next = new int[length];
+        char[] output = new char[length];
+        Arrays.fill(costs, 0, length, Integer.MAX_VALUE);
+        for (int pos = length - 1; pos >= 0; pos--) {
+            for (Token onset : rules.initial) {
+                if (!piece.startsWith(onset.spelling, pos)) continue;
+                int vowelStart = pos + onset.spelling.length();
+                for (Token vowel : rules.vowel) {
+                    if (!piece.startsWith(vowel.spelling, vowelStart)) continue;
+                    int codaStart = vowelStart + vowel.spelling.length();
+                    for (Token coda : rules.coda) {
+                        if (!piece.startsWith(coda.spelling, codaStart)) continue;
+                        int end = codaStart + coda.spelling.length();
+                        if (costs[end] == Integer.MAX_VALUE) continue;
+                        int cost = 100 + costs[end] + (onset.spelling.isEmpty() && pos > 0 ? 600 : 0)
+                                + (coda.spelling.isEmpty() ? 0 : 15);
+                        if (cost >= costs[pos]) continue;
+                        costs[pos] = cost;
+                        next[pos] = end;
+                        output[pos] = Hangul.syllable(onset.letter, vowel.letter, coda.letter);
+                    }
+                }
+            }
+        }
+        if (costs[0] == Integer.MAX_VALUE) return "";
+        StringBuilder result = new StringBuilder();
+        for (int pos = 0; pos < length; pos = next[pos]) result.append(output[pos]);
+        return result.toString();
+    }
+
+    /** Greedy standalone letters. An unfinished trailing token is displayed verbatim. */
+    public static String standalone(String input, Scheme scheme) {
+        List<Token> rules = (scheme == Scheme.MOE1959 ? RULES_59 : RULES_00).jamo;
+        String text = input.toLowerCase(Locale.ROOT);
+        StringBuilder result = new StringBuilder();
+        for (int i = 0; i < text.length();) {
+            char ch = text.charAt(i);
+            if (ch == '-' || ch == '\'' || ch == '’') {
+                i++;
+                continue;
+            }
+            Token best = null;
+            for (Token token : rules) {
+                if (text.startsWith(token.spelling, i)
+                        && (best == null || token.spelling.length() > best.spelling.length())) best = token;
+            }
+            if (best == null) {
+                result.append(input.charAt(i++));
+            } else {
+                result.append((char) best.letter);
+                i += best.spelling.length();
+            }
+        }
+        return result.toString();
+    }
+
+    /** Search spellings are aliases to the original dictionary spelling, never replacements. */
+    public static Set<String> spellings(String word, Scheme scheme) {
+        if (scheme == Scheme.MOE1959) return only(spell(word, INITIAL_59, VOWEL_59, CODA_59, false));
+        Set<String> result = new LinkedHashSet<>();
+        result.add(spell(word, INITIAL_00, VOWEL_00, CODA_00_FORWARD, true));
+        result.add(spell(word, INITIAL_00, VOWEL_00, CODA_00_FORWARD, false));
+        result.remove("");
+        return result;
+    }
+
+    public static String displaySpelling(String surface, Scheme scheme) {
+        StringBuilder reading = new StringBuilder();
+        for (String word : surface.split("\\s+")) {
+            if (word.isEmpty()) continue;
+            String roman = scheme == Scheme.MOE1959
+                    ? spell(word, INITIAL_59, VOWEL_59, CODA_59, false)
+                    : spell(word, INITIAL_00, VOWEL_00, CODA_00_FORWARD, true);
+            if (roman.isEmpty()) return "";
+            if (reading.length() != 0) reading.append(' ');
+            reading.append(roman);
+        }
+        return reading.toString();
+    }
+
+    /** Display labels indexed by the UTF-16 positions of Hangul syllables in the surface. */
+    static String[] displaySyllables(String surface, Scheme scheme) {
+        String[] syllables = new String[surface.length()];
+        Arrays.fill(syllables, "");
+        boolean rr = scheme == Scheme.RR2000;
+        spell(surface, rr ? INITIAL_00 : INITIAL_59, rr ? VOWEL_00 : VOWEL_59,
+                rr ? CODA_00_FORWARD : CODA_59, rr, syllables);
+        return syllables;
+    }
+
+    private static Set<String> only(String text) {
+        Set<String> set = new LinkedHashSet<>();
+        if (!text.isEmpty()) set.add(text);
+        return set;
+    }
+
+    private static String spell(String word, String[] initial, String[] vowel, String[] coda,
+                                boolean pronunciationRules) {
+        return spell(word, initial, vowel, coda, pronunciationRules, null);
+    }
+
+    private static String spell(String word, String[] initial, String[] vowel, String[] coda,
+                                boolean pronunciationRules, String[] syllables) {
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < word.length(); i++) {
+            char current = word.charAt(i);
+            if (Character.isWhitespace(current) || current == '-' || current == '^') continue;
+            if (!Hangul.isSyllable(current)) {
+                if (syllables == null) return "";
+                continue;
+            }
+            int head = Hangul.initial(current);
+            int middle = Hangul.vowel(current);
+            int tail = Hangul.coda(current);
+            char next = i + 1 < word.length() ? word.charAt(i + 1) : 0;
+            int nextHead = Hangul.isSyllable(next) ? Hangul.initial(next) : -1;
+            int nextVowel = nextHead >= 0 ? Hangul.vowel(next) : -1;
+            boolean rr = initial == INITIAL_00;
+            String onset = empty(initial[head]);
+            if (rr && head == 5 && i > 0 && Hangul.isSyllable(word.charAt(i - 1))
+                    && Hangul.coda(word.charAt(i - 1)) == 8) onset = "l";
+            out.append(onset).append(vowel[middle]);
+            if (pronunciationRules && nextHead == 11 && nextVowel == 20 && (tail == 7 || tail == 25)) {
+                String palatalOnset = tail == 7 ? "j" : "ch";
+                String nextEnding = empty(coda[Hangul.coda(next)]);
+                out.append(palatalOnset).append(vowel[nextVowel]).append(nextEnding);
+                if (syllables != null) {
+                    syllables[i] += onset + vowel[middle];
+                    syllables[i + 1] = palatalOnset + vowel[nextVowel] + nextEnding;
+                }
+                i++;
+                continue;
+            }
+            String ending = empty(coda[tail]);
+            if (pronunciationRules && (nextHead == 2 || nextHead == 6)) {
+                if (ending.equals("k")) ending = "ng";
+                if (ending.equals("t")) ending = "n";
+                if (ending.equals("p")) ending = "m";
+            }
+            String nextOnset = "";
+            if (pronunciationRules && nextHead == 11) {
+                // A following vowel makes these consonants audible as the next onset.
+                nextOnset = switch (tail) {
+                    case 1 -> "g";
+                    case 7 -> "d";
+                    case 8 -> "r";
+                    case 17 -> "b";
+                    case 19 -> "s";
+                    case 20 -> "ss";
+                    case 22 -> "j";
+                    case 23 -> "ch";
+                    case 24 -> "k";
+                    case 25 -> "t";
+                    case 26 -> "p";
+                    default -> "";
+                };
+            }
+            out.append(nextOnset.isEmpty() ? ending : nextOnset);
+            if (syllables != null) {
+                syllables[i] += onset + vowel[middle] + (nextOnset.isEmpty() ? ending : "");
+                if (!nextOnset.isEmpty()) syllables[i + 1] = nextOnset;
+            }
+        }
+        return out.toString();
+    }
+
+    private static String empty(String spelling) { return spelling.equals("_") ? "" : spelling; }
+
+    private static List<Token> inOrder(String[] byLetter, String[] order, int[] letterValues) {
+        List<Token> result = new ArrayList<>();
+        List<String> spellings = Arrays.asList(byLetter);
+        for (String spelling : order) {
+            int index = spellings.indexOf(spelling);
+            result.add(new Token(empty(spelling), letterValues == null ? index : letterValues[index]));
+        }
+        return result;
+    }
+
+    private static List<Token> jamo(String[] initials, String[] vowels) {
+        List<Token> result = new ArrayList<>();
+        for (int i = 0; i < initials.length; i++) {
+            if (!initials[i].equals("_")) result.add(new Token(initials[i], Hangul.INITIALS.charAt(i)));
+        }
+        for (int i = 0; i < vowels.length; i++) result.add(new Token(vowels[i], Hangul.VOWELS.charAt(i)));
+        for (int i = 1; i < CODA_59.length; i++) result.add(new Token(CODA_59[i], Hangul.FINALS.charAt(i)));
+        return result;
+    }
+}
