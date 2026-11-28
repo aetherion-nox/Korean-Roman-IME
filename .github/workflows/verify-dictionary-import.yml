@@ -1,4 +1,4 @@
-name: Verify and publish v0.1.14
+name: Verify and publish v0.1.15
 on:
   push:
     branches: [verify-dictionary-import]
@@ -11,8 +11,8 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     env:
-      RELEASE_COMMIT: 0f436f15f8de064f4b4deca3b94ae0a8c9c43bb9
-      APK_SHA256: 36d62ec4e71b2c38bc75283090b97f386a1d48d419b1e2210ca6c5ffcb62b4c9
+      RELEASE_COMMIT: d3f22cf3ee7c0428d55079ca2e0ae8c2d4525670
+      APK_SHA256: 78c003a49060a27f28a173d092546ec9674b6144deb1e1123221256cc8dbb85b
       CERT_SHA256: 015d1b1617ad05efbc0cc3c2d8b9bc922790581ac712a8c55c577eadcedfa983
     steps:
       - uses: actions/checkout@v4
@@ -32,28 +32,27 @@ jobs:
       - name: Verify the published APK and package source
         run: |
           mkdir -p dist
-          app=Korean-Roman-IME-v0.1.14
+          app=Korean-Roman-IME-v0.1.15
           cp release-input/.github/release-input/Korean-Roman-IME-debug.apk "dist/$app-debug.apk"
           echo "$APK_SHA256  dist/$app-debug.apk" | sha256sum -c -
           signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
           cert=$("$signer" verify --print-certs "dist/$app-debug.apk" | awk '/certificate SHA-256 digest:/ {print $NF}')
           test "$cert" = "$CERT_SHA256"
           package=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "dist/$app-debug.apk" | sed -n '1p')
-          [[ "$package" == *"name='io.github.aetherionnox.koreanroman' versionCode='15' versionName='0.1.14'"* ]]
+          [[ "$package" == *"name='io.github.aetherionnox.koreanroman' versionCode='16' versionName='0.1.15'"* ]]
           git -C project archive --format=zip --prefix="$app/" "$RELEASE_COMMIT" > "dist/$app-source.zip"
           sha256sum dist/*
       - name: Publish prerelease on the tested main commit
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag=v0.1.14
+          tag=v0.1.15
           test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq '.commit.sha')" = "$RELEASE_COMMIT"
           cat > "$RUNNER_TEMP/release-notes.md" <<'EOF'
-          - 退格按下即删除，按住可连续删除。连续退格期间合并候选刷新。
-          - GitHub 发布包启用固定签名。后续同签名版本可以覆盖安装并保留词典和设置。
-          - 从原 GitHub v0.1.13 或更早的临时签名版本升级时，仍需先卸载旧版。卸载前请保留原始词典文件。
+          - 「分字」仅显示当前谚文及其音节切法。拼音和外来语结果可以在普通候选栏选择。
+          - 使用与 v0.1.14 相同的固定发布签名，支持覆盖安装。
 
-          [测试记录](https://github.com/aetherion-nox/Korean-Roman-IME/blob/v0.1.14/docs/TEST_RESULTS.md)
+          [测试记录](https://github.com/aetherion-nox/Korean-Roman-IME/blob/v0.1.15/docs/TEST_RESULTS.md)
           EOF
           gh release create "$tag" dist/* --repo "$GITHUB_REPOSITORY" --target "$RELEASE_COMMIT" --prerelease \
-            --title 'v0.1.14 · 退格优化与固定发布签名' --notes-file "$RUNNER_TEMP/release-notes.md"
+            --title 'v0.1.15 · 分字仅显示谚文' --notes-file "$RUNNER_TEMP/release-notes.md"
