@@ -1,4 +1,4 @@
-name: Package and publish v0.1.13
+name: Verify and publish v0.1.14
 on:
   push:
     branches: [verify-dictionary-import]
@@ -9,47 +9,51 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 10
     env:
-      RELEASE_COMMIT: f872366215ebc77b36df1202122550f0f487e9be
+      RELEASE_COMMIT: 0f436f15f8de064f4b4deca3b94ae0a8c9c43bb9
+      APK_SHA256: 36d62ec4e71b2c38bc75283090b97f386a1d48d419b1e2210ca6c5ffcb62b4c9
+      CERT_SHA256: 015d1b1617ad05efbc0cc3c2d8b9bc922790581ac712a8c55c577eadcedfa983
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.sha }}
+          path: release-input
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
           ref: ${{ env.RELEASE_COMMIT }}
+          path: project
           persist-credentials: false
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
-      - name: Build and verify the release files
+      - name: Verify the published APK and package source
         run: |
-          # Use Google's Maven Central mirror while the primary endpoint rate limits CI.
-          sed -i "s@        mavenCentral()@        maven { url = uri('https://maven-central.storage-download.googleapis.com/maven2') }@" settings.gradle
-          bash gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug --no-daemon
           mkdir -p dist
-          app=Korean-Roman-IME-v0.1.13
-          cp app/build/outputs/apk/debug/app-debug.apk "dist/$app-debug.apk"
-          git archive --format=zip --prefix="$app/" "$RELEASE_COMMIT" > "dist/$app-source.zip"
-          sha256sum dist/*
+          app=Korean-Roman-IME-v0.1.14
+          cp release-input/.github/release-input/Korean-Roman-IME-debug.apk "dist/$app-debug.apk"
+          echo "$APK_SHA256  dist/$app-debug.apk" | sha256sum -c -
           signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
-          "$signer" verify --print-certs "dist/$app-debug.apk"
-          curl --fail --location --retry 3 --output "$RUNNER_TEMP/previous.apk" 'https://github.com/aetherion-nox/Korean-Roman-IME/releases/download/v0.1.12/Korean-Roman-IME-v0.1.12-debug.apk'
-          echo 'cb346ceba39d0aac08881950cc768f64efc9066a173e6d58caf76c43f105192e  '"$RUNNER_TEMP/previous.apk" | sha256sum -c -
-          "$signer" verify --print-certs "$RUNNER_TEMP/previous.apk"
-          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "dist/$app-debug.apk" | head -n 2
+          cert=$("$signer" verify --print-certs "dist/$app-debug.apk" | awk '/certificate SHA-256 digest:/ {print $NF}')
+          test "$cert" = "$CERT_SHA256"
+          package=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "dist/$app-debug.apk" | sed -n '1p')
+          [[ "$package" == *"name='io.github.aetherionnox.koreanroman' versionCode='15' versionName='0.1.14'"* ]]
+          git -C project archive --format=zip --prefix="$app/" "$RELEASE_COMMIT" > "dist/$app-source.zip"
+          sha256sum dist/*
       - name: Publish prerelease on the tested main commit
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag=v0.1.13
+          tag=v0.1.14
           test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq '.commit.sha')" = "$RELEASE_COMMIT"
           cat > "$RUNNER_TEMP/release-notes.md" <<'EOF'
-          - 源文件复制完成后，处理词条和模糊索引阶段都可保存断点。重新打开应用会继续原导入任务，无需再次选择文件。
-          - SQLite 按已提交的源行号继续。ZIP 跳过已完成文件，并跳读当前文件中已经入库的词条。
+          - 退格按下即删除，按住可连续删除。连续退格期间合并候选刷新。
+          - GitHub 发布包启用固定签名。后续同签名版本可以覆盖安装并保留词典和设置。
+          - 从原 GitHub v0.1.13 或更早的临时签名版本升级时，仍需先卸载旧版。卸载前请保留原始词典文件。
 
-          [测试记录](https://github.com/aetherion-nox/Korean-Roman-IME/blob/v0.1.13/docs/TEST_RESULTS.md)
-
-          本预发布版使用调试签名。若 Android 报签名冲突，需要先卸载旧版，再安装和导入词典。
+          [测试记录](https://github.com/aetherion-nox/Korean-Roman-IME/blob/v0.1.14/docs/TEST_RESULTS.md)
           EOF
           gh release create "$tag" dist/* --target "$RELEASE_COMMIT" --prerelease \
-            --title 'v0.1.13 · 处理词条断点续建' --notes-file "$RUNNER_TEMP/release-notes.md"
+            --title 'v0.1.14 · 退格优化与固定发布签名' --notes-file "$RUNNER_TEMP/release-notes.md"
