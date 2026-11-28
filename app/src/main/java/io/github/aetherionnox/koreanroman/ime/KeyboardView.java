@@ -40,6 +40,7 @@ import java.util.function.IntConsumer;
 @android.annotation.SuppressLint("ViewConstructor")
 final class KeyboardView extends LinearLayout {
     private final Consumer<String> action;
+    private BackspaceKey backspaceKey;
     private final FrameLayout keys;
     private final HorizontalScrollView strip;
     private final LinearLayout candidates;
@@ -259,8 +260,14 @@ final class KeyboardView extends LinearLayout {
 
     private TextView key(LinearLayout parent, String label, String code, String accessible,
                          float weight, int color, int size, String alternate) {
-        TextView key = alternate.isEmpty() ? Ui.label(getContext(), label, size)
-                : new KeyWithHint(getContext(), label, size, alternate);
+        TextView key;
+        if (code.equals("backspace")) {
+            backspaceKey = new BackspaceKey(getContext(), label, size, () -> action.accept(code));
+            key = backspaceKey;
+        } else {
+            key = alternate.isEmpty() ? Ui.label(getContext(), label, size)
+                    : new KeyWithHint(getContext(), label, size, alternate);
+        }
         key.setBackground(Ui.tile(getContext(), color, 7));
         key.setContentDescription(accessible);
         key.setFocusable(true);
@@ -298,6 +305,74 @@ final class KeyboardView extends LinearLayout {
         p.setMargins(gap, dp(2), gap, dp(2));
         parent.addView(key, p);
         return key;
+    }
+
+    void stopBackspaceRepeat() {
+        if (backspaceKey != null) backspaceKey.stop();
+    }
+
+    @android.annotation.SuppressLint("ViewConstructor")
+    private static final class BackspaceKey extends TextView {
+        private static final int HOLD_MS = 275;
+        private static final int REPEAT_MS = 45;
+        private final Runnable delete;
+        private final int slop;
+        private int pointer = -1;
+
+        private final Runnable repeat = new Runnable() {
+            @Override public void run() {
+                if (pointer < 0 || !isShown()) return;
+                delete.run();
+                if (pointer >= 0) postDelayed(this, REPEAT_MS);
+            }
+        };
+
+        BackspaceKey(Context context, String label, int size, Runnable delete) {
+            super(context);
+            this.delete = delete;
+            slop = ViewConfiguration.get(context).getScaledTouchSlop();
+            setText(label);
+            setTextSize(size);
+            setTextColor(0xFF152540);
+            setGravity(Gravity.CENTER);
+        }
+
+        @Override public boolean onTouchEvent(MotionEvent event) {
+            switch (event.getActionMasked()) {
+                case MotionEvent.ACTION_DOWN -> {
+                    if (!isEnabled()) return false;
+                    pointer = event.getPointerId(0);
+                    setPressed(true);
+                    performClick();
+                    if (pointer >= 0) postDelayed(repeat, HOLD_MS);
+                }
+                case MotionEvent.ACTION_MOVE -> {
+                    int index = event.findPointerIndex(pointer);
+                    if (index < 0 || event.getX(index) < -slop || event.getY(index) < -slop
+                            || event.getX(index) >= getWidth() + slop || event.getY(index) >= getHeight() + slop)
+                        stop();
+                }
+                case MotionEvent.ACTION_POINTER_UP -> {
+                    if (event.getPointerId(event.getActionIndex()) == pointer) stop();
+                }
+                case MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> stop();
+                default -> { }
+            }
+            return true;
+        }
+
+        @Override public boolean performClick() { return super.performClick(); }
+
+        @Override protected void onDetachedFromWindow() {
+            stop();
+            super.onDetachedFromWindow();
+        }
+
+        void stop() {
+            pointer = -1;
+            removeCallbacks(repeat);
+            setPressed(false);
+        }
     }
 
     @android.annotation.SuppressLint("ViewConstructor")

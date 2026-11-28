@@ -40,6 +40,8 @@ import java.util.function.Consumer;
 
 public final class RomanImeService extends InputMethodService {
     private static final int MAX_PENDING = 160;
+    private static final int TYPE_LOOKUP_MS = 32;
+    private static final int DELETE_LOOKUP_MS = 90;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService reads = Executors.newSingleThreadExecutor();
     private final ArrayDeque<String> deferred = new ArrayDeque<>();
@@ -49,6 +51,7 @@ public final class RomanImeService extends InputMethodService {
     private DictionaryStore dictionary;
     private KeyboardView keyboard;
     private boolean english, protectedField, finishing, pastedWord;
+    private int selectionStart = -1, selectionEnd = -1;
     private String mechanical = "";
     private List<DictionaryStore.Hit> hits = Collections.emptyList();
     private long hitRevision = -1;
@@ -105,6 +108,9 @@ public final class RomanImeService extends InputMethodService {
 
     @Override public void onStartInput(EditorInfo editor, boolean restarting) {
         super.onStartInput(editor, restarting);
+        if (keyboard != null) keyboard.stopBackspaceRepeat();
+        selectionStart = editor.initialSelStart;
+        selectionEnd = editor.initialSelEnd;
         reset();
         protectedField = requiresEnglish(editor.inputType);
         mode();
@@ -119,6 +125,7 @@ public final class RomanImeService extends InputMethodService {
 
     @Override public void onFinishInputView(boolean finishingInput) {
         super.onFinishInputView(finishingInput);
+        if (keyboard != null) keyboard.stopBackspaceRepeat();
         reset();
     }
 
@@ -132,6 +139,7 @@ public final class RomanImeService extends InputMethodService {
         dictionary.stopObservingSearchable(dictionaryChanged);
         main.removeCallbacks(updateDictionaryCandidates);
         invalidate();
+        if (keyboard != null) keyboard.stopBackspaceRepeat();
         keyboard = null;
         reads.shutdownNow();
         super.onDestroy();
@@ -140,6 +148,8 @@ public final class RomanImeService extends InputMethodService {
     @Override public void onUpdateSelection(int oldStart, int oldEnd, int start, int end,
                                             int composingStart, int composingEnd) {
         super.onUpdateSelection(oldStart, oldEnd, start, end, composingStart, composingEnd);
+        selectionStart = start;
+        selectionEnd = end;
         if (raw.length() == 0 || composingEnd < 0 || (start == composingEnd && end == composingEnd)) return;
         InputConnection input = getCurrentInputConnection();
         if (input != null) input.finishComposingText();
@@ -242,12 +252,19 @@ public final class RomanImeService extends InputMethodService {
             if (raw.length() == 0) {
                 input.commitText("", 1);
                 reset();
-            } else refresh();
+            } else refresh(DELETE_LOOKUP_MS);
             return;
         }
         if (!protectedField) {
-            CharSequence selected = input.getSelectedText(0);
-            if (selected != null && selected.length() > 0) { input.commitText("", 1); return; }
+            if (selectionStart >= 0 && selectionEnd >= 0) {
+                if (selectionStart != selectionEnd && input.commitText("", 1)) {
+                    selectionStart = selectionEnd = Math.min(selectionStart, selectionEnd);
+                    return;
+                }
+            } else {
+                CharSequence selected = input.getSelectedText(0);
+                if (selected != null && selected.length() > 0 && input.commitText("", 1)) return;
+            }
         }
         if (protectedField || !input.deleteSurroundingTextInCodePoints(1, 0)) keyEvent(KeyEvent.KEYCODE_DEL);
     }
@@ -269,6 +286,10 @@ public final class RomanImeService extends InputMethodService {
     }
 
     private void refresh() {
+        refresh(TYPE_LOOKUP_MS);
+    }
+
+    private void refresh(int lookupDelay) {
         invalidate();
         String spelling = raw.toString();
         boolean jamo = !pastedWord && prefs.flag("jamo", false);
@@ -278,10 +299,14 @@ public final class RomanImeService extends InputMethodService {
         InputConnection input = getCurrentInputConnection();
         if (input != null) input.setComposingText(mechanical.isEmpty() ? spelling : mechanical, 1);
         display();
-        scheduleLookup();
+        scheduleLookup(lookupDelay);
     }
 
     private void scheduleLookup() {
+        scheduleLookup(TYPE_LOOKUP_MS);
+    }
+
+    private void scheduleLookup(int delayMillis) {
         Request request = request();
         if (request == null) return;
         lookup = () -> search(request, false, found -> {
@@ -289,7 +314,7 @@ public final class RomanImeService extends InputMethodService {
             hitRevision = request.revision;
             display();
         });
-        main.postDelayed(lookup, 32);
+        main.postDelayed(lookup, delayMillis);
     }
 
     private Request request() {

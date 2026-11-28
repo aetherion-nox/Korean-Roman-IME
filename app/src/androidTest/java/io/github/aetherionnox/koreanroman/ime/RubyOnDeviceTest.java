@@ -4,8 +4,10 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
+import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.Canvas;
+import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.view.View;
 import android.widget.FrameLayout;
@@ -270,6 +272,59 @@ public final class RubyOnDeviceTest {
         Bitmap loan = draw(context, candidate("컴퓨터", "computer"));
         assertTrue(Math.abs(loan.getWidth() / 2f
                 - horizontalCenter(loan, 0xFF345887, 0, loan.getWidth())) <= 3);
+    }
+
+    @Test public void backspaceDeletesOnTouchDownAndStopsRepeatingOnRelease() {
+        android.app.Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
+        Context context = instrumentation.getTargetContext();
+        android.app.Activity activity = instrumentation.startActivitySync(
+                new Intent(context, io.github.aetherionnox.koreanroman.SettingsActivity.class)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        java.util.concurrent.atomic.AtomicInteger deletes = new java.util.concurrent.atomic.AtomicInteger();
+        View[] target = new View[1];
+        long[] down = new long[1];
+        try {
+            instrumentation.runOnMainSync(() -> {
+                KeyboardView keyboard = new KeyboardView(activity, action -> {
+                    if (action.equals("backspace")) deletes.incrementAndGet();
+                }, offset -> {});
+                activity.setContentView(keyboard);
+                target[0] = key(keyboard, "退格");
+            });
+            instrumentation.waitForIdleSync();
+            instrumentation.runOnMainSync(() -> {
+                down[0] = SystemClock.uptimeMillis();
+                touch(target[0], down[0], MotionEvent.ACTION_DOWN);
+                assertEquals(1, deletes.get());
+            });
+            long deadline = SystemClock.elapsedRealtime() + 5000;
+            while (deletes.get() < 3 && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(20);
+            assertTrue("Holding backspace should repeat", deletes.get() >= 3);
+            instrumentation.runOnMainSync(() -> touch(target[0], down[0], MotionEvent.ACTION_UP));
+            int released = deletes.get();
+            SystemClock.sleep(180);
+            assertEquals(released, deletes.get());
+            instrumentation.runOnMainSync(() -> {
+                down[0] = SystemClock.uptimeMillis();
+                touch(target[0], down[0], MotionEvent.ACTION_DOWN);
+                touch(target[0], down[0], MotionEvent.ACTION_CANCEL);
+                assertEquals(released + 1, deletes.get());
+            });
+            SystemClock.sleep(350);
+            assertEquals(released + 1, deletes.get());
+        } finally {
+            instrumentation.runOnMainSync(activity::finish);
+        }
+    }
+
+    private static void touch(View view, long down, int action) {
+        MotionEvent event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
+                view.getWidth() / 2f, view.getHeight() / 2f, 0);
+        try {
+            assertTrue(view.dispatchTouchEvent(event));
+        } finally {
+            event.recycle();
+        }
     }
 
     @Test public void symbolPagesAndMainKeyLongPressSendLiteralSymbols() {
