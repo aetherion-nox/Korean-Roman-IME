@@ -125,7 +125,7 @@ public final class SettingsActivity extends Activity {
         test.setMinLines(2);
         test.setMaxLines(4);
         test.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        test.setHint(t("试试 hanguk、jingji、hatten（日语）或 computer"));
+        test.setHint(t("试试 hanguk、jingji、hatten 或 computer"));
         test.setPadding(dp(12), dp(9), dp(12), dp(9));
         GradientDrawable frame = new GradientDrawable();
         frame.setColor(Color.WHITE);
