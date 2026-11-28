@@ -211,7 +211,7 @@ public final class CoreTest {
 
     @Test public void conjugationStyleAndSubjectHonorificAreIndependent() {
         String[][] rows = {{"가", "가셔"}, {"가요", "가세요"}, {"갑니다", "가십니다"}, {"간다", "가신다"},
-                {"가네", "가시네"}, {"가오", "가시오"}};
+                {"가네", "가시네"}, {"가오", "가시오"}, {"가나이다", "가시나이다"}};
         Conjugator.Style[] styles = Conjugator.Style.values();
         for (int i = 0; i < styles.length; i++) {
             for (int h = 0; h < 2; h++) {
@@ -231,6 +231,36 @@ public final class CoreTest {
             assertEquals(row[2], select(Conjugator.forms(row[0], row[1], Collections.emptyList(),
                     Conjugator.Style.POLITE, true), "现在形"));
         }
+    }
+
+    @Test public void hasoseoUsesArchaicEndingsWithRegularAndIrregularStems() {
+        var style = Conjugator.Style.HASOSEO;
+        var normal = Conjugator.forms("하다", "동사", List.of(), style, false);
+        assertEquals("하나이다", select(normal, "现在形"));
+        assertEquals("하나이까", select(normal, "疑问形"));
+        assertEquals("했나이다", select(normal, "过去形"));
+        assertEquals("하소서", select(normal, "命令形"));
+        assertEquals("하사이다", select(normal, "共动形"));
+        assertEquals("하지 마소서", select(normal, "禁止形"));
+        assertEquals("할 것이옵나이다", select(normal, "将来形 · -(으)ㄹ 것이다"));
+
+        var honorific = Conjugator.forms("하다", "동사", List.of(), style, true);
+        assertEquals("하시나이까", select(honorific, "疑问形"));
+        assertEquals("하셨나이다", select(honorific, "过去形"));
+        assertEquals("하시소서", select(honorific, "命令形"));
+        assertEquals("하실 것이옵나이다", select(honorific, "将来形 · -(으)ㄹ 것이다"));
+
+        for (String[] row : new String[][]{
+                {"읽다", "읽으소서", "읽으시소서"}, {"듣다", "들으소서", "들으시소서"},
+                {"짓다", "지으소서", "지으시소서"}, {"돕다", "도우소서", "도우시소서"},
+                {"살다", "사소서", "사시소서"}, {"모르다", "모르소서", "모르시소서"}}) {
+            assertEquals(row[1], select(Conjugator.forms(row[0], "동사", List.of(), style, false), "命令形"));
+            assertEquals(row[2], select(Conjugator.forms(row[0], "동사", List.of(), style, true), "命令形"));
+        }
+        var adjective = Conjugator.forms("건강하다", "형용사", List.of(), style, false);
+        assertEquals("건강하소서", select(adjective, "祈愿形"));
+        assertFalse(adjective.stream().anyMatch(f -> f.label().equals("共动形")));
+        assertEquals("그러소서", select(Conjugator.forms("그렇다", "형용사", List.of(), style, false), "祈愿形"));
     }
 
     @Test public void markedHeadwordAliasesRespectDictionaryBoundaries() {

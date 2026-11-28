@@ -13,6 +13,7 @@ import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.Switch;
+import android.widget.TextView;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -210,11 +211,12 @@ public final class RubyOnDeviceTest {
             keyboard.conjugationControls(body, saved, (style, honorific) -> updates.add(style.name() + ":" + honorific));
             LinearLayout styles = (LinearLayout) ((HorizontalScrollView) body.getChildAt(0)).getChildAt(0);
             Switch honorific = (Switch) body.getChildAt(1);
-            assertEquals(6, styles.getChildCount());
+            assertEquals(7, styles.getChildCount());
+            assertEquals("하소서体", ((TextView) styles.getChildAt(styles.getChildCount() - 1)).getText().toString());
             assertTrue(styles.getChildAt(saved.ordinal()).isSelected());
             assertTrue(!honorific.isChecked());
             honorific.setChecked(true);
-            Conjugator.Style changed = saved == Conjugator.Style.HAO ? Conjugator.Style.HAGE : Conjugator.Style.HAO;
+            Conjugator.Style changed = saved == Conjugator.Style.HASOSEO ? Conjugator.Style.HAO : Conjugator.Style.HASOSEO;
             styles.getChildAt(changed.ordinal()).performClick();
             assertTrue(styles.getChildAt(changed.ordinal()).isSelected());
             assertTrue(honorific.isChecked());

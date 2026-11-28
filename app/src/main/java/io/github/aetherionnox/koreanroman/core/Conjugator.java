@@ -6,7 +6,8 @@ import java.util.List;
 
 public final class Conjugator {
     public enum Style {
-        CASUAL("해体"), POLITE("해요体"), FORMAL("합쇼体"), PLAIN("해라体"), HAGE("하게体"), HAO("하오体");
+        CASUAL("해体"), POLITE("해요体"), FORMAL("합쇼体"), PLAIN("해라体"), HAGE("하게体"), HAO("하오体"),
+        HASOSEO("하소서体");
         public final String label;
         Style(String label) { this.label = label; }
     }
@@ -48,6 +49,7 @@ public final class Conjugator {
         if (!honorific && style == Style.CASUAL && (copula || negativeCopula)) present = bare + "야";
         if (honorific && style == Style.POLITE) present = Hangul.withoutLast(honorStem) + "세요";
         add(forms, "现在形", present);
+        if (style == Style.HASOSEO) add(forms, "疑问形", dropL(honorStem) + "나이까");
         add(forms, "过去形", finite(past, past + "어", style));
         if (copula) {
             String negativeStem = honorific ? "아니시" : "아니";
@@ -58,6 +60,7 @@ public final class Conjugator {
                 case PLAIN -> "아니다";
                 case HAGE -> "아니네";
                 case HAO -> "아니오";
+                case HASOSEO -> "아니나이다";
             };
             add(forms, "否定形", honorific ? finite(negativeStem, "아니셔", style) : negative);
             String negativePast = honorific ? "아니셨" : "아니었";
@@ -84,6 +87,9 @@ public final class Conjugator {
         add(forms, "名词化 · -기", honorStem + "기");
         add(forms, "名词化 · -(으)ㅁ", nominalM(honorStem, applied));
 
+        if (style == Style.HASOSEO && !verb && !copula && !negativeCopula) {
+            add(forms, "祈愿形", hasoseoRequest(honorStem, vowelStem, applied));
+        }
         if (verb) {
             String commandStem = honorific ? honorStem : honorificStem(bare, pattern);
             String imperative = switch (style) {
@@ -94,12 +100,15 @@ public final class Conjugator {
                 case PLAIN -> ae + "라";
                 case HAGE -> honorStem + "게";
                 case HAO -> finite(honorStem, ae, Style.HAO);
+                case HASOSEO -> hasoseoRequest(honorStem, vowelStem, applied);
             };
             add(forms, "命令形", imperative);
             String proposal = switch (style) {
                 case CASUAL, PLAIN -> honorStem + "자";
                 case POLITE -> honorStem + "지요";
                 case HAGE -> takesEu(honorStem, applied) ? vowelStem + "으세" : dropL(honorStem) + "세";
+                case HASOSEO -> takesEu(honorStem, applied)
+                        ? vowelStem + "으사이다" : dropL(vowelStem) + "사이다";
                 case FORMAL, HAO -> takesEu(honorStem, applied) ? vowelStem + "읍시다"
                         : Hangul.replaceLast(dropL(vowelStem),
                                 Hangul.withCoda(Hangul.last(dropL(vowelStem)), 'ㅂ')) + "시다";
@@ -112,6 +121,7 @@ public final class Conjugator {
                 case PLAIN -> "마라";
                 case HAGE -> "말게";
                 case HAO -> "마오";
+                case HASOSEO -> "마소서";
             };
             add(forms, "禁止形", honorStem + "지 " + prohibitive);
             String passive = switch (lemma) {
@@ -135,6 +145,7 @@ public final class Conjugator {
             case PLAIN -> "것이다";
             case HAGE -> "것이네";
             case HAO -> "것이오";
+            case HASOSEO -> "것이옵나이다";
         };
         add(forms, "将来形 · -(으)ㄹ 것이다", adnominal(honorStem, applied, 'ㄹ') + " " + future);
         String guess = honorStem + "겠";
@@ -143,6 +154,10 @@ public final class Conjugator {
     }
 
     private static void add(List<Form> forms, String label, String value) { forms.add(new Form(label, value)); }
+
+    private static String hasoseoRequest(String stem, String vowelStem, Pattern pattern) {
+        return takesEu(stem, pattern) ? vowelStem + "으소서" : dropL(vowelStem) + "소서";
+    }
 
     private static String preferredVowelForm(String predicted, String stem, List<String> attested) {
         if (attested.contains(predicted)) return predicted;
@@ -197,6 +212,7 @@ public final class Conjugator {
         if (style == Style.CASUAL) return ae;
         if (style == Style.POLITE) return ae + "요";
         if (style == Style.HAGE) return dropL(stem) + "네";
+        if (style == Style.HASOSEO) return dropL(stem) + "나이다";
         char tail = Hangul.finalLetter(stem);
         if (style == Style.HAO) return stem + (tail == ' ' || tail == 'ㄹ' ? "오" : "소");
         if (tail != ' ' && tail != 'ㄹ') return stem + "습니다";
