@@ -120,3 +120,26 @@ APK 位于 `app/build/outputs/apk/debug/app-debug.apk`。设备上的测试步�
 - [韩国语基础词典](https://krdict.korean.go.kr/)（韩国国立国语院），经[网页标注器 v1.1.24](https://github.com/aetherion-nox/korean-web-annotator/releases/tag/v1.1.24) 制作成 SQLite。内置原发布 ZIP，文本适用 [CC BY-SA 2.0 KR](https://creativecommons.org/licenses/by-sa/2.0/kr/)。图片和音频链接并不改变各自许可。
 - [JMdict](https://www.edrdg.org/jmdict/j_jmdict.html)，James William Breen 和 Electronic Dictionary Research and Development Group，依据 [CC BY-SA 4.0 与 EDRDG 署名要求](https://www.edrdg.org/edrdg/licence.html)。本应用从 [JMdict Simplified 英文快照](https://github.com/scriptin/jmdict-simplified/releases/tag/3.6.2%2B20261123231529) 提取假名与汉字对应，转换为罗马音索引。衍生索引同样采用 CC BY-SA 4.0。
 - 日本新字体与旧字体转换使用 [OpenCC](https://github.com/BYVoid/OpenCC) 的字形表，依据 [Apache-2.0](third_party/OpenCC-LICENSE.txt)。
+
+### 自建词典
+
+在设置的「词典」中打开「自建词典」。填写韩语谚文原型与词源，释义选填。可以搜索、编辑、删除词条，并使用系统文件选择器导入或导出 JSON。两种安装包均支持自建词典。更换或重建主词典后，自建词条仍可使用。
+
+词条沿用现有联想和模糊匹配开关。编辑或导入时会校验汉字音与词源分段，缺少可靠读音时可在确认警告后保存。JSON 逐条校验，跳过非法或完全重复的条目并报告原因。备份格式示例
+
+```json
+{
+  "version": 1,
+  "entries": [
+    {
+      "prototype": "두통",
+      "origin": "頭痛",
+      "definition": "headache"
+    },
+    {
+      "prototype": "인터넷은행",
+      "origin": "Internet銀行"
+    }
+  ]
+}
+```

@@ -24,3 +24,26 @@ Choose the with-dictionary or without-dictionary APK. Both retain Japanese readi
 Choose the 1959 or 2000 Korean romanization, use separate jamo or strict transliteration, and use the **Split** key to choose a Hangul syllable boundary. Hold a candidate to select its origin or conjugation where available. Use a short tap to commit its default form. Hold backspace to repeat, or drag **↕** to raise the keyboard.
 
 [Data sources and licenses](../README.md#内置数据来源) · [Tests](TEST_RESULTS.md)
+
+### Personal dictionary
+
+Open **Personal dictionary** in the dictionary settings. Enter a Korean headword in Hangul and its origin. The definition is optional. You can search, edit, delete, import, and export entries. The personal dictionary works in both APK variants and is kept when you replace or rebuild the main dictionary.
+
+Entries use the existing lookup and fuzzy options. Hanja readings and origin alignment are validated on edit and import. You can confirm a warning if the reading cannot be verified. JSON import validates each entry, skips invalid or identical entries, and reports why. Backup format example
+
+```json
+{
+  "version": 1,
+  "entries": [
+    {
+      "prototype": "두통",
+      "origin": "頭痛",
+      "definition": "headache"
+    },
+    {
+      "prototype": "인터넷은행",
+      "origin": "Internet銀行"
+    }
+  ]
+}
+```

@@ -13,7 +13,11 @@ import java.io.InputStream;
 import java.io.RandomAccessFile;
 import java.nio.charset.StandardCharsets;
 import java.text.Normalizer;
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.LinkedHashMap;
+import java.util.Set;
 import java.util.Locale;
 import java.util.Map;
 
@@ -21,6 +25,23 @@ final class JapaneseReadings {
     private static final String EXACT = "japanese-exact.tsv";
     private static final String FOLDED = "japanese-folded.tsv";
     private static final int ROW_LIMIT = 160;
+    private static final int MAX_SPELLINGS = 7;
+    // Long forms first so gemination is preserved when the onset changes.
+    private static final String[][] SPELLING_ALIASES = {
+            {"ttya", "tcha"}, {"ttyu", "tchu"}, {"ttyo", "tcho"}, {"tti", "tchi"},
+            {"ccha", "tcha"}, {"cchu", "tchu"}, {"ccho", "tcho"}, {"cchi", "tchi"},
+            {"hhu", "ffu"}, {"zzi", "jji"}, {"ddi", "jji"}, {"ddu", "zzu"},
+            {"zzya", "jja"}, {"zzyu", "jju"}, {"zzyo", "jjo"},
+            {"ddya", "jja"}, {"ddyu", "jju"}, {"ddyo", "jjo"},
+            {"sya", "sha"}, {"syu", "shu"}, {"syo", "sho"}, {"sye", "she"},
+            {"tya", "cha"}, {"tyu", "chu"}, {"tyo", "cho"}, {"tye", "che"},
+            {"zya", "ja"}, {"zyu", "ju"}, {"zyo", "jo"}, {"zye", "je"},
+            {"dya", "ja"}, {"dyu", "ju"}, {"dyo", "jo"}, {"dye", "je"},
+            {"jya", "ja"}, {"jyu", "ju"}, {"jyo", "jo"}, {"jye", "je"},
+            {"si", "shi"}, {"ti", "chi"}, {"tu", "tsu"}, {"hu", "fu"},
+            {"zi", "ji"}, {"di", "ji"}, {"du", "zu"},
+            {"mb", "nb"}, {"mp", "np"}, {"mm", "nm"}
+    };
     private static final int ALL_RULES = 7;
     private final File exact;
     private final File folded;
@@ -84,6 +105,47 @@ final class JapaneseReadings {
         return shortVowels.toString();
     }
 
+    private record SpellingPart(String literal, String replacement) {}
+
+    static List<String> spellings(String needle) {
+        List<SpellingPart> parts = new ArrayList<>();
+        for (int pos = 0; pos < needle.length();) {
+            String[] alias = null;
+            for (String[] pair : SPELLING_ALIASES) {
+                if (needle.startsWith(pair[0], pos)) {
+                    alias = pair;
+                    break;
+                }
+            }
+            if (alias != null) {
+                parts.add(new SpellingPart(alias[0], alias[1]));
+                pos += alias[0].length();
+            } else {
+                parts.add(new SpellingPart(needle.substring(pos, pos + 1), null));
+                pos++;
+            }
+        }
+        Set<String> spellings = new LinkedHashSet<>();
+        spellings.add(needle);
+        spellings.add(render(parts, -1, true));
+        for (int i = 0; i < parts.size() && spellings.size() < MAX_SPELLINGS; i++) {
+            if (parts.get(i).replacement() == null) continue;
+            spellings.add(render(parts, i, false));
+            if (spellings.size() < MAX_SPELLINGS) spellings.add(render(parts, i, true));
+        }
+        return new ArrayList<>(spellings);
+    }
+
+    private static String render(List<SpellingPart> parts, int exception, boolean replace) {
+        StringBuilder out = new StringBuilder();
+        for (int i = 0; i < parts.size(); i++) {
+            SpellingPart part = parts.get(i);
+            out.append(part.replacement() != null && (replace != (i == exception))
+                    ? part.replacement() : part.literal());
+        }
+        return out.toString();
+    }
+
     Map<String, Integer> find(String raw, boolean fuzzy, boolean exactOnly, FuzzyConfig options,
                               CancellationSignal signal) {
         Map<String, Integer> result = new LinkedHashMap<>();
@@ -92,31 +154,42 @@ final class JapaneseReadings {
         int rules = (options.enabled(FuzzyConfig.Rule.JP_GEMINATE) ? 1 : 0)
                 | (options.enabled(FuzzyConfig.Rule.JP_KATAKANA) ? 2 : 0)
                 | (options.enabled(FuzzyConfig.Rule.JP_HIRAGANA) ? 4 : 0);
-        if (fuzzy && rules == 0) return result;
-        String probe = fuzzy ? fold(needle, ALL_RULES) : needle;
-        if (probe.length() < 2) return result;
-        String comparison = fuzzy ? fold(needle, rules) : needle;
+        if (fuzzy && (!options.enabled(FuzzyConfig.MASTER) || rules == 0)) return result;
+        List<String> spellings = spellings(needle);
         try (RandomAccessFile file = new RandomAccessFile(fuzzy ? folded : exact, "r")) {
-            file.seek(lowerBound(file, probe + "\t"));
-            for (int i = 0; i < ROW_LIMIT; i++) {
-                if (signal != null) signal.throwIfCanceled();
-                String row = file.readLine();
-                if (row == null || !row.startsWith(probe)) break;
-                String[] fields = row.split("\t");
-                if (fields.length != (fuzzy ? 3 : 2)) continue;
-                String reading = fields[fuzzy ? 1 : 0];
-                String key = fuzzy ? fold(reading, rules) : reading;
-                if (fuzzy && reading.startsWith(needle)) continue;
-                if (!key.equals(comparison) && (exactOnly || !key.startsWith(comparison))) continue;
-                String hanja = new String(fields[fields.length - 1].getBytes(StandardCharsets.ISO_8859_1),
-                        StandardCharsets.UTF_8);
-                int quality = (fuzzy ? 4 : 0) + (key.equals(comparison) ? 0 : 1);
-                result.merge(hanja, quality, Math::min);
+            for (int i = 0; i < spellings.size(); i++) {
+                String spelling = spellings.get(i);
+                int limit = i == 0 ? ROW_LIMIT : 36;
+                query(file, result, spelling, spellings, fuzzy, exactOnly, rules, limit, signal);
             }
         } catch (IOException unavailable) {
             // A missing reading index leaves the configured Korean, pinyin and loan channels usable.
         }
         return result;
+    }
+
+    private static void query(RandomAccessFile file, Map<String, Integer> result, String spelling,
+                              List<String> spellings, boolean fuzzy, boolean exactOnly, int rules,
+                              int limit, CancellationSignal signal) throws IOException {
+        String probe = fuzzy ? fold(spelling, ALL_RULES) : spelling;
+        if (probe.length() < 2) return;
+        String comparison = fuzzy ? fold(spelling, rules) : spelling;
+        file.seek(lowerBound(file, probe + "\t"));
+        for (int i = 0; i < limit; i++) {
+            if (signal != null) signal.throwIfCanceled();
+            String row = file.readLine();
+            if (row == null || !row.startsWith(probe)) break;
+            String[] fields = row.split("\t");
+            if (fields.length != (fuzzy ? 3 : 2)) continue;
+            String reading = fields[fuzzy ? 1 : 0];
+            String key = fuzzy ? fold(reading, rules) : reading;
+            if (fuzzy && spellings.stream().anyMatch(reading::startsWith)) continue;
+            if (!key.equals(comparison) && (exactOnly || !key.startsWith(comparison))) continue;
+            String hanja = new String(fields[fields.length - 1].getBytes(StandardCharsets.ISO_8859_1),
+                    StandardCharsets.UTF_8);
+            int quality = (fuzzy ? 4 : 0) + (key.equals(comparison) ? 0 : 1);
+            result.merge(hanja, quality, Math::min);
+        }
     }
 
     private static long lowerBound(RandomAccessFile file, String key) throws IOException {

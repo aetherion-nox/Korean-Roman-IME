@@ -181,3 +181,44 @@ Android 输入法	Android 輸入法	Android input method	Android 入力システ
 建立模糊检索索引	建立模糊檢索索引	Building fuzzy lookup index	あいまい検索索引を構築中	유사 검색 색인 만드는 중
 启用模糊检索	啟用模糊檢索	Enabling fuzzy lookup	あいまい検索を有効化中	유사 검색 활성화 중
 词典来源与许可	詞典來源與授權	Dictionary sources and licenses	辞書の出典とライセンス	사전 출처 및 라이선스
+自建词典	自建詞典	Personal dictionary	ユーザー辞書	사용자 사전
+搜索自建词条	搜尋自建詞條	Search personal entries	ユーザー辞書を検索	사용자 단어 검색
+新增词条	新增詞條	Add entry	単語を追加	단어 추가
+编辑词条	編輯詞條	Edit entry	単語を編集	단어 편집
+保存词条	儲存詞條	Save entry	単語を保存	단어 저장
+导入 JSON	匯入 JSON	Import JSON	JSON を読み込む	JSON 가져오기
+导出 JSON	匯出 JSON	Export JSON	JSON に書き出す	JSON 내보내기
+显示更多词条	顯示更多詞條	Show more entries	さらに表示	단어 더 보기
+没有匹配的自建词条	沒有符合的自建詞條	No matching personal entries	一致する登録語がありません	일치하는 사용자 단어가 없습니다
+原型（必填）	原型（必填）	Hangul headword (required)	見出し語・ハングル（必須）	한글 표제어 (필수)
+词源（必填）	詞源（必填）	Origin (required)	語源（必須）	어원 (필수)
+释义（选填）	釋義（選填）	Definition (optional)	意味（任意）	뜻풀이 (선택)
+删除自建词条？	刪除自建詞條？	Delete personal entry?	登録語を削除しますか？	사용자 단어를 삭제할까요?
+无法保存词条	無法儲存詞條	Could not save entry	単語を保存できません	단어를 저장할 수 없습니다
+词源校验警告	詞源驗證警告	Origin validation warning	語源の検証に関する警告	어원 검증 경고
+仍然保存	仍要儲存	Save anyway	それでも保存	그래도 저장
+已导出自建词典	已匯出自建詞典	Personal dictionary exported	ユーザー辞書を書き出しました	사용자 사전을 내보냈습니다
+正在导入自建词典…	正在匯入自建詞典…	Importing personal dictionary…	ユーザー辞書を読み込み中…	사용자 사전을 가져오는 중…
+已导入	已匯入	Imported	読み込み済み	가져옴
+重复词条	重複詞條	Duplicates	重複	중복
+未导入	未匯入	Skipped	未読み込み	건너뜀
+仍然导入警告词条	仍要匯入有警告的詞條	Import entries with warnings	警告のある単語も読み込む	경고가 있는 단어도 가져오기
+自建词典操作失败	自建詞典操作失敗	Personal dictionary operation failed	ユーザー辞書の操作に失敗しました	사용자 사전 작업에 실패했습니다
+无法读取或写入自建词典	無法讀取或寫入自建詞典	Could not read or write the personal dictionary	ユーザー辞書を読み書きできません	사용자 사전을 읽거나 쓸 수 없습니다
+无法打开 JSON 文件	無法開啟 JSON 檔案	Could not open the JSON file	JSON ファイルを開けません	JSON 파일을 열 수 없습니다
+不支持的自建词典 JSON 格式	不支援的自建詞典 JSON 格式	Unsupported personal dictionary JSON format	未対応のユーザー辞書 JSON 形式です	지원하지 않는 사용자 사전 JSON 형식입니다
+JSON 文件超过大小限制	JSON 檔案超過大小限制	JSON file exceeds the size limit	JSON ファイルがサイズ上限を超えています	JSON 파일이 크기 제한을 초과했습니다
+JSON 词条需要字符串字段原型和词源	JSON 詞條需要字串欄位原型和詞源	JSON entries require string headword and origin fields	JSON の見出し語と語源は文字列で指定してください	JSON 단어의 표제어와 어원은 문자열이어야 합니다
+原型和词源不能包含控制字符	原型和詞源不能包含控制字元	Headword and origin cannot contain control characters	見出し語と語源に制御文字は使用できません	표제어와 어원에는 제어 문자를 사용할 수 없습니다
+请填写原型和词源	請填寫原型和詞源	Enter both the headword and origin	見出し語と語源を入力してください	표제어와 어원을 모두 입력하세요
+原型必须是合法的韩语谚文词条	原型必須是合法的韓語諺文詞條	Enter a valid Korean headword in Hangul	ハングルで有効な韓国語の見出し語を入力してください	올바른 한글 표제어를 입력하세요
+词条内容超过长度限制	詞條內容超過長度限制	Entry exceeds the length limit	単語の入力が長さの上限を超えています	단어가 길이 제한을 초과했습니다
+词源格式无效	詞源格式無效	Invalid origin format	語源の形式が正しくありません	올바르지 않은 어원 형식입니다
+谚文音节数与汉字数不一致	諺文音節數與漢字數不一致	Hangul syllable and Hanja counts do not match	ハングルの音節数と漢字の字数が一致しません	한글 음절 수와 한자 수가 일치하지 않습니다
+无法唯一确定词源分段	無法唯一確定詞源分段	The origin has more than one possible alignment	語源の対応箇所を一つに特定できません	어원의 대응 구간을 하나로 확정할 수 없습니다
+词源各部分无法与原型对齐	詞源各部分無法與原型對齊	Origin parts do not align with the headword	語源の各部分が見出し語に対応しません	어원의 각 부분이 표제어와 대응하지 않습니다
+汉字读音与对应谚文不匹配	漢字讀音與對應諺文不符	Hanja readings do not match the corresponding Hangul	漢字の読みが対応するハングルと一致しません	한자음이 대응하는 한글과 일치하지 않습니다
+部分汉字缺少可验证的韩语读音	部分漢字缺少可驗證的韓語讀音	Some Hanja lack verifiable Korean readings	韓国語の読みを確認できない漢字があります	한자음을 확인할 수 없는 한자가 있습니다
+相同的词条已存在	相同的詞條已存在	An identical entry already exists	同じ単語がすでに登録されています	같은 단어가 이미 등록되어 있습니다
+找不到该词条	找不到該詞條	Entry not found	単語が見つかりません	단어를 찾을 수 없습니다
+关闭	關閉	Close	閉じる	닫기

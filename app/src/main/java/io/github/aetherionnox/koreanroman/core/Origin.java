@@ -15,6 +15,17 @@ public final class Origin {
 
     /** A record can spell more than one independently aligned alternate Hanja origin. */
     public static List<List<Segment>> variants(String surface, String raw) {
+        return variants(surface, raw, segment -> true);
+    }
+
+    public static List<List<Segment>> variants(String surface, String raw,
+                                                java.util.function.Predicate<Segment> reading) {
+        return variants(surface, raw, reading, false);
+    }
+
+    public static List<List<Segment>> variants(String surface, String raw,
+                                                java.util.function.Predicate<Segment> reading,
+                                                boolean allowAmbiguous) {
         if (raw == null || raw.trim().isEmpty() || surface.isEmpty() || !safe(raw))
             return Collections.emptyList();
         String spelling = raw.trim();
@@ -42,7 +53,7 @@ public final class Origin {
                 return alternatives;
             }
         }
-        List<Segment> aligned = align(surface, spelling);
+        List<Segment> aligned = align(surface, spelling, reading, allowAmbiguous);
         return aligned.isEmpty() ? Collections.emptyList() : Collections.singletonList(aligned);
     }
 
@@ -72,7 +83,8 @@ public final class Origin {
         return segments;
     }
 
-    private static List<Segment> align(String surface, String spelling) {
+    private static List<Segment> align(String surface, String spelling,
+                                        java.util.function.Predicate<Segment> reading, boolean allowAmbiguous) {
         if (surface.length() > 80 || spelling.length() > 240) return Collections.emptyList();
         List<Unit> units = new ArrayList<>();
         boolean hanja = hasHanja(spelling);
@@ -134,6 +146,8 @@ public final class Origin {
                 int min = pos + unit.min();
                 int max = unit.kind == Kind.LOAN ? size : Math.min(size, min);
                 if (unit.kind == Kind.NATIVE && !korean.startsWith(unit.spelling, pos)) continue;
+                if (unit.kind == Kind.HANJA && min <= size && !reading.test(new Segment(
+                        offsets.get(pos), offsets.get(min - 1) + 1, Kind.HANJA, unit.spelling))) continue;
                 for (int end = min; end <= max; end++) {
                     int count = paths[unitIndex + 1][end];
                     if (count == 0) continue;
@@ -146,7 +160,7 @@ public final class Origin {
                 }
             }
         }
-        if (paths[0][0] != 1) return Collections.emptyList();
+        if (paths[0][0] == 0 || (!allowAmbiguous && paths[0][0] != 1)) return Collections.emptyList();
         List<Segment> result = new ArrayList<>();
         int pos = 0;
         for (int u = 0; u < units.size(); u++) {

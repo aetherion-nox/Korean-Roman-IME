@@ -39,7 +39,7 @@ public final class DictionaryStore {
     public static final int LOAN_BADGE = 2;
     public static final int JAPANESE_BADGE = 4;
     private static final String BUILTIN = "builtin-hanja.zip";
-    private JapaneseReadings japanese;
+    private volatile JapaneseReadings japanese;
     public record ChannelMatch(String channel, int tier, int position) {}
     public record Hit(Candidate candidate, boolean exact, int badges, List<ChannelMatch> channels) {}
     public record Sense(String number, String definition) {}
@@ -66,6 +66,14 @@ public final class DictionaryStore {
     private volatile State status = new State("", 0, "读取索引", 0, "", 0);
     private File version;
     private DictionaryIndex index;
+    private volatile CustomDictionary custom;
+    private volatile long customRevision;
+    private final Object customStartup = new Object();
+
+    public record CustomEntry(long id, String prototype, String origin, String definition) {}
+    public record CustomResult(boolean saved, String error, String warning) {}
+    public record ImportIssue(int row, String message, boolean warning) {}
+    public record CustomImport(int added, int duplicates, List<ImportIssue> issues) {}
 
     private DictionaryStore(Application context) {
         this(context, new File(context.getNoBackupFilesDir(), "dictionaries"));
@@ -79,7 +87,116 @@ public final class DictionaryStore {
         writer.execute(() -> runJob(this::load));
     }
 
-    public State state() { return status; }
+    public State state() {
+        State snapshot = status;
+        long revision = customRevision;
+        return revision == 0 ? snapshot : new State(snapshot.name, snapshot.count, snapshot.phase,
+                snapshot.processed, snapshot.error, snapshot.revision + revision, snapshot.percent, snapshot.basicOnly);
+    }
+
+    public boolean hasSearchableWords() {
+        CustomDictionary personal = custom;
+        return status.count > 0 || (personal != null && personal.count > 0);
+    }
+
+    private DictionaryIndex personalIndex() {
+        CustomDictionary personal = custom;
+        return personal == null || personal.count == 0 ? null : personal.index;
+    }
+
+    private CustomDictionary customDictionary() throws IOException {
+        CustomDictionary loaded;
+        boolean opened = false;
+        synchronized (customStartup) {
+            loaded = custom;
+            if (loaded == null) {
+                ensureRoot();
+                loaded = new CustomDictionary(context, new File(root, "personal.db"));
+                synchronized (access) {
+                    custom = loaded;
+                    if (loaded.count > 0) customRevision++;
+                }
+                opened = loaded.count > 0;
+            }
+        }
+        if (opened) notifySearchable();
+        return loaded;
+    }
+
+    /** Personal dictionary APIs perform disk I/O and are called from background threads. */
+    public List<CustomEntry> listCustom(String search, int offset, int limit) throws IOException {
+        return customDictionary().list(search.trim(), Math.max(0, offset), Math.max(1, Math.min(200, limit)));
+    }
+
+    public CustomResult saveCustom(long id, String prototype, String origin, String definition,
+                                   boolean allowWarning) throws IOException {
+        CustomResult result = customDictionary().save(id, prototype, origin, definition, allowWarning,
+                this::inferCustomPos);
+        if (result.saved()) customChanged();
+        return result;
+    }
+
+    public boolean deleteCustom(long id) throws IOException {
+        boolean deleted = customDictionary().delete(id);
+        if (deleted) customChanged();
+        return deleted;
+    }
+
+    private void customChanged() {
+        synchronized (access) { customRevision++; }
+        notifySearchable();
+    }
+
+    private String inferCustomPos(String word) {
+        if (!word.endsWith("다")) return "";
+        synchronized (access) {
+            String pos = index == null ? "" : index.unambiguousPos(word);
+            if (!pos.isEmpty()) return pos;
+        }
+        return CustomDictionary.conservativePos(word);
+    }
+
+    public void exportCustom(java.io.OutputStream stream) throws IOException, org.json.JSONException {
+        stream.write(customDictionary().exportJson().toString(2).getBytes(StandardCharsets.UTF_8));
+    }
+
+    public CustomImport importCustom(InputStream stream, boolean allowWarnings)
+            throws IOException, org.json.JSONException {
+        java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+        byte[] buffer = new byte[8192];
+        int size;
+        while ((size = stream.read(buffer)) != -1) {
+            if (bytes.size() + size > 16 * 1024 * 1024) throw new IOException("JSON 文件超过大小限制");
+            bytes.write(buffer, 0, size);
+        }
+        org.json.JSONObject file = new org.json.JSONObject(new String(bytes.toByteArray(), StandardCharsets.UTF_8));
+        if (file.optInt("version", -1) != 1) throw new IOException("不支持的自建词典 JSON 格式");
+        org.json.JSONArray rows = file.getJSONArray("entries");
+        List<ImportIssue> issues = new ArrayList<>();
+        int added = 0, duplicates = 0;
+        CustomDictionary personal = customDictionary();
+        try {
+            for (int i = 0; i < rows.length(); i++) {
+                org.json.JSONObject row = rows.optJSONObject(i);
+                if (row == null || !(row.opt("prototype") instanceof String)
+                        || !(row.opt("origin") instanceof String)
+                        || (!row.isNull("definition") && !(row.opt("definition") instanceof String))) {
+                    issues.add(new ImportIssue(i + 1, "JSON 词条需要字符串字段原型和词源", false));
+                    continue;
+                }
+                CustomResult result = personal.save(0, row.optString("prototype"), row.optString("origin"),
+                        row.isNull("definition") ? "" : row.optString("definition"),
+                        allowWarnings, this::inferCustomPos);
+                if (result.saved()) added++;
+                else if (result.error().equals("相同的词条已存在")) duplicates++;
+                else issues.add(new ImportIssue(i + 1, result.warning().isEmpty()
+                        ? result.error() : result.warning(), !result.warning().isEmpty()));
+            }
+        } finally {
+            if (added > 0) customChanged();
+        }
+        return new CustomImport(added, duplicates, Collections.unmodifiableList(issues));
+    }
 
     /** The observer is called on the writer thread when searchable data changes. */
     public void observeSearchable(Runnable observer) { searchObservers.add(observer); }
@@ -111,9 +228,11 @@ public final class DictionaryStore {
                           boolean useJapanese, boolean exactOnly, long revision, FuzzyConfig options,
                           CancellationSignal signal) {
         synchronized (access) {
-            if (index == null || status.revision != revision) return Collections.emptyList();
-            return hits(index.search(raw, scheme, korean, pinyin, loan, exactOnly, options,
-                    useJapanese ? japanese : null, signal));
+            DictionaryIndex personal = personalIndex();
+            if ((index == null && personal == null) || status.revision + customRevision != revision)
+                return Collections.emptyList();
+            return hits(DictionaryIndex.searchAll(raw, scheme, korean, pinyin, loan, exactOnly, options,
+                    useJapanese ? japanese : null, signal, index, personal));
         }
     }
 
@@ -126,9 +245,11 @@ public final class DictionaryStore {
                                boolean useJapanese, long revision, FuzzyConfig options, List<Hit> normal,
                                CancellationSignal signal) {
         synchronized (access) {
-            if (index == null || status.revision != revision) return Collections.emptyList();
-            return hits(index.searchFuzzy(raw, scheme, roman, pinyin, loan, options, normal,
-                    useJapanese ? japanese : null, signal));
+            DictionaryIndex personal = personalIndex();
+            if ((index == null && personal == null) || status.revision + customRevision != revision)
+                return Collections.emptyList();
+            return hits(DictionaryIndex.searchFuzzyAll(raw, scheme, roman, pinyin, loan, options, normal,
+                    useJapanese ? japanese : null, signal, index, personal));
         }
     }
 
@@ -146,17 +267,26 @@ public final class DictionaryStore {
 
     public Detail detail(long entry, long revision) {
         synchronized (access) {
-            if (index == null || status.revision != revision || entry == 0) return null;
-            return toDetail(index.detail(entry));
+            DictionaryIndex owner = entry < 0 ? personalIndex() : index;
+            if (owner == null || status.revision + customRevision != revision || entry == 0) return null;
+            return toDetail(owner.detail(entry));
         }
     }
 
     public List<Detail> details(Candidate candidate, long revision) {
         synchronized (access) {
-            if (index == null || status.revision != revision || candidate.entryId() == 0)
+            if (status.revision + customRevision != revision || candidate.entryId() == 0)
                 return Collections.emptyList();
             List<Detail> details = new ArrayList<>();
-            for (DictionaryIndex.Detail item : index.details(candidate)) details.add(toDetail(item));
+            DictionaryIndex personal = personalIndex();
+            if (personal != null) {
+                for (DictionaryIndex.Detail item : personal.details(candidate, candidate.entryId() < 0))
+                    details.add(toDetail(item));
+            }
+            if (index != null) {
+                for (DictionaryIndex.Detail item : index.details(candidate, candidate.entryId() > 0))
+                    details.add(toDetail(item));
+            }
             return details;
         }
     }
@@ -242,6 +372,11 @@ public final class DictionaryStore {
         } catch (IOException unavailable) {
             android.util.Log.w("RomanIME", "Could not prepare Japanese reading index", unavailable);
         }
+        try {
+            customDictionary();
+        } catch (IOException | RuntimeException unavailable) {
+            android.util.Log.w("RomanIME", "Could not open personal dictionary", unavailable);
+        }
         File active = readPointer(pointer);
         File target = readPointer(pending);
         DictionaryIndex.Info info = null;
@@ -262,7 +397,10 @@ public final class DictionaryStore {
             }
             notifySearchable();
         } else {
-            status = new State("", 0, target == null ? "" : "恢复词典导入", 0, "", status.revision + 1);
+            synchronized (access) {
+                status = new State("", 0, target == null ? "" : "恢复词典导入", 0, "", status.revision + 1);
+            }
+            if (personalIndex() != null) notifySearchable();
         }
         if (target != null && !target.equals(active)) {
             String name;
@@ -404,7 +542,7 @@ public final class DictionaryStore {
     }
 
     private void ensureRoot() throws IOException {
-        if (!root.isDirectory() && !root.mkdirs()) throw new IOException("无法建立词典目录");
+        if (!root.isDirectory() && !root.mkdirs() && !root.isDirectory()) throw new IOException("无法建立词典目录");
     }
 
     private void setPointer(String name) throws IOException {

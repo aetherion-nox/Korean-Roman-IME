@@ -102,7 +102,58 @@ final class FuzzyLookup {
         db.execSQL("DELETE FROM spelling_build");
     }
 
+    static void prepareCustom(SQLiteDatabase db) {
+        db.execSQL("CREATE TABLE IF NOT EXISTS spelling_keys (id INTEGER PRIMARY KEY,"
+                + " kind INTEGER NOT NULL, key TEXT NOT NULL, UNIQUE(kind,key))");
+        // Keep content for DELETE support. The main dictionary only appends postings.
+        db.execSQL("CREATE VIRTUAL TABLE IF NOT EXISTS spelling_grams USING fts4(grams,matchinfo=fts3)");
+        db.execSQL("DELETE FROM spelling_build");
+    }
+
+    static void removeCustomKeyIfUnused(SQLiteDatabase db, int kind, String key) {
+        try (Cursor c = db.rawQuery("SELECT s.id FROM spelling_keys s WHERE s.kind=? AND s.key=?"
+                        + " AND NOT EXISTS (SELECT 1 FROM lookup k WHERE k.kind=s.kind AND k.key=s.key)",
+                new String[]{Integer.toString(kind), key})) {
+            if (!c.moveToFirst()) return;
+            long id = c.getLong(0);
+            db.execSQL("DELETE FROM spelling_grams WHERE docid=?", new Object[]{id});
+            db.execSQL("DELETE FROM spelling_keys WHERE id=?", new Object[]{id});
+        }
+    }
+
+    static void addCustomKeys(SQLiteDatabase db, int entry) {
+        try (Cursor c = db.rawQuery("SELECT DISTINCT k.kind,k.key FROM lookup k WHERE k.entry=?"
+                        + " AND NOT EXISTS (SELECT 1 FROM spelling_keys s WHERE s.kind=k.kind AND s.key=k.key)",
+                     new String[]{Integer.toString(entry)});
+             SQLiteStatement put = db.compileStatement("INSERT INTO spelling_keys VALUES (NULL,?,?)");
+             SQLiteStatement index = db.compileStatement("INSERT INTO spelling_grams(docid,grams) VALUES (?,?)")) {
+            while (c.moveToNext()) {
+                int kind = c.getInt(0);
+                String key = c.getString(1);
+                String grams = grams(kind, key);
+                if (grams.isEmpty()) continue;
+                put.bindLong(1, kind);
+                put.bindString(2, key);
+                index.bindLong(1, put.executeInsert());
+                index.bindString(2, grams);
+                index.execute();
+            }
+        }
+    }
+
     private static void indexKey(SQLiteStatement put, SQLiteStatement index, long id, int kind, String key) {
+        String grams = grams(kind, key);
+        if (grams.isEmpty()) return;
+        put.bindLong(1, id);
+        put.bindLong(2, kind);
+        put.bindString(3, key);
+        put.execute();
+        index.bindLong(1, id);
+        index.bindString(2, grams);
+        index.execute();
+    }
+
+    private static String grams(int kind, String key) {
         Set<String> grams = new LinkedHashSet<>();
         for (int size = 2; size <= 3; size++) {
             for (int i = 0; i + size <= key.length(); i++)
@@ -112,14 +163,7 @@ final class FuzzyLookup {
             String sound = FuzzyRules.englishSound(key.replace("\uE000", ""), FuzzyConfig.DEFAULT);
             if (!sound.isEmpty()) grams.add("sound" + sound);
         }
-        if (grams.isEmpty()) return;
-        put.bindLong(1, id);
-        put.bindLong(2, kind);
-        put.bindString(3, key);
-        put.execute();
-        index.bindLong(1, id);
-        index.bindString(2, android.text.TextUtils.join(" ", grams));
-        index.execute();
+        return android.text.TextUtils.join(" ", grams);
     }
 
     static String gram(int kind, String value) {

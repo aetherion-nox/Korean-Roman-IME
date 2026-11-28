@@ -335,7 +335,7 @@ public final class RomanImeService extends InputMethodService {
     private Request request() {
         DictionaryStore.State state = dictionary.state();
         if (prefs.flag("strict", false) || (!pastedWord && (prefs.flag("jamo", false) || english))
-                || protectedField || state.count() == 0 || raw.length() == 0) return null;
+                || protectedField || !dictionary.hasSearchableWords() || raw.length() == 0) return null;
         return new Request(raw.toString(), prefs.scheme(), prefs.flag("roman", true),
                 prefs.flag("pinyin", true), prefs.flag("loan", true), prefs.flag("japanese", true), state.revision(), generation, fuzzyConfig);
     }

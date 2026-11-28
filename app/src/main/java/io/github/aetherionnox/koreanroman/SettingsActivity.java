@@ -166,6 +166,7 @@ public final class SettingsActivity extends Activity {
                 prefs.style().ordinal(), i -> prefs.set("style", Conjugator.Style.values()[i]));
 
         section("词典");
+        fullButton("自建词典", () -> startActivity(new Intent(this, CustomDictionaryActivity.class)));
         indexState = text("", 15);
         indexState.setPadding(0, dp(5), 0, dp(6));
         content.addView(indexState);
