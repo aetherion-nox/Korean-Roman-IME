@@ -1,118 +1,55 @@
-name: Validate dictionary import
+name: Package and publish v0.1.6
 on:
   push:
     branches: [verify-dictionary-import]
 
 permissions:
-  contents: read
+  contents: write
 
 jobs:
-  android:
+  release:
     runs-on: ubuntu-24.04
-    timeout-minutes: 20
+    timeout-minutes: 15
+    env:
+      RELEASE_COMMIT: d13aa0dd735875448dd468a63ac3c900a9ffe804
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: ${{ env.RELEASE_COMMIT }}
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
-      - name: Build and test
-        run: bash gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug --no-daemon
-      - uses: actions/upload-artifact@v4
-        with:
-          name: dictionary-import-debug
-          path: app/build/outputs/apk/debug/app-debug.apk
-          if-no-files-found: error
+      - name: Build and verify the release files
+        run: |
+          bash gradlew :app:assembleDebug :app:testDebugUnitTest :app:lintDebug --no-daemon
+          mkdir -p dist
+          app=Korean-Roman-IME-v0.1.6
+          cp app/build/outputs/apk/debug/app-debug.apk "dist/$app-debug.apk"
+          git archive --format=zip --prefix="$app/" "$RELEASE_COMMIT" > "dist/$app-source.zip"
+          sha256sum dist/*
+          signer="$ANDROID_HOME/build-tools/35.0.0/apksigner"
+          "$signer" verify --print-certs "dist/$app-debug.apk"
+          curl --fail --location --retry 3 --output "$RUNNER_TEMP/previous.apk" 'https://github.com/aetherion-nox/Korean-Roman-IME/releases/download/v0.1.5/Korean-Roman-IME-v0.1.5-debug.apk'
+          echo '5cc40a3cfad2e50000d804d8fd5dc4935150e92785bf5f37e167f6307d37cb59  '"$RUNNER_TEMP/previous.apk" | sha256sum -c -
+          "$signer" verify --print-certs "$RUNNER_TEMP/previous.apk"
+          "$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "dist/$app-debug.apk" | head -n 2
+      - name: Publish prerelease on the tested main commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag=v0.1.6
+          test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq '.commit.sha')" = "$RELEASE_COMMIT"
+          cat > "$RUNNER_TEMP/release-notes.md" <<'EOF'
+          ## 词典导入
 
-  benchmark:
-    runs-on: ubuntu-24.04
-    timeout-minutes: 25
-    steps:
-      - uses: actions/checkout@v4
-        with:
-          fetch-depth: 0
-      - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-      - name: Prepare the Android emulator
-        run: |
-          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
-          sudo udevadm control --reload-rules
-          sudo udevadm trigger --name-match=kvm
-          tools_bin=$(dirname "$(find "$ANDROID_HOME/cmdline-tools" -type f -name sdkmanager -print -quit)")
-          for directory in "$tools_bin" "$ANDROID_HOME/emulator" "$ANDROID_HOME/platform-tools"; do
-            echo "$directory" >> "$GITHUB_PATH"
-          done
-          export PATH="$tools_bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
-          sdkmanager --install 'system-images;android-28;google_apis;x86_64' 'emulator'
-          export ANDROID_AVD_HOME="$RUNNER_TEMP/avds"
-          export ANDROID_USER_HOME="$RUNNER_TEMP/android-user"
-          mkdir -p "$ANDROID_AVD_HOME" "$ANDROID_USER_HOME"
-          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
-          echo "ANDROID_USER_HOME=$ANDROID_USER_HOME" >> "$GITHUB_ENV"
-          echo no | avdmanager create avd --force --name perf_api28 --package 'system-images;android-28;google_apis;x86_64'
-          emulator -list-avds | grep -Fx perf_api28
-          nohup emulator -avd perf_api28 -no-window -no-snapshot -noaudio -no-boot-anim -partition-size 4096 -gpu swiftshader_indirect </dev/null >"$RUNNER_TEMP/emulator.log" 2>&1 &
-          sleep 5
-          kill -0 $! || { tail -n 80 "$RUNNER_TEMP/emulator.log"; exit 1; }
-      - name: Build both APK pairs
-        run: |
-          git worktree add --detach "$RUNNER_TEMP/baseline" 8a826f9dd403242fa20769c98c9ec15f0edf1c57
-          bash gradlew :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon
-          cd "$RUNNER_TEMP/baseline"
-          bash gradlew :app:assembleDebug :app:assembleDebugAndroidTest --no-daemon
-      - name: Benchmark the same published SQLite dictionary
-        run: |
-          set -o pipefail
-          curl --fail --location --retry 3 --output "$RUNNER_TEMP/upstream.zip" 'https://github.com/aetherion-nox/korean-web-annotator/releases/download/v1.1.18/hanja_dict.zip'
-          echo 'd41b9ac1fb9119d9fe5cd2db7c7e6bf77a4563240e75c2f5ea0ccf85c490fb6d  '"$RUNNER_TEMP/upstream.zip" | sha256sum -c -
-          unzip -p "$RUNNER_TEMP/upstream.zip" '*hanja_dict.db' > "$RUNNER_TEMP/input.db"
-          test -s "$RUNNER_TEMP/input.db"
-          timeout 180 adb wait-for-device || { tail -n 80 "$RUNNER_TEMP/emulator.log"; exit 1; }
-          for attempt in $(seq 1 120); do
-            if [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]; then break; fi
-            sleep 2
-          done
-          [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
-          adb shell input keyevent 82
-          adb shell cmd connectivity airplane-mode enable
-          adb shell svc wifi disable
-          adb shell svc data disable
-          pkg=io.github.aetherionnox.koreanroman
-          runner="$pkg.test/androidx.test.runner.AndroidJUnitRunner"
+          纯汉字词使用直接逐字对齐，减少建索引时的中间对象和排序。拼音多音、简繁反查、混种词和同形词通过回归测试。
 
-          run_import() {
-            local variant=$1 folder=$2 output
-            adb install -r "$folder/app/build/outputs/apk/debug/app-debug.apk"
-            adb install -r "$folder/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
-            adb shell pm clear "$pkg"
-            adb shell "run-as $pkg mkdir -p files"
-            adb shell -T "run-as $pkg sh -c 'cat > files/upstream.db'" < "$RUNNER_TEMP/input.db"
-            adb logcat -c
-            output=$(adb shell am instrument -w -e class "$pkg.DictionaryOnDeviceTest#fullPublishedInputs" -e fullFile upstream.db -e entries 56555 "$runner")
-            printf '%s\n' "$output"
-            [[ "$output" == *"OK ("* && "$output" != *"FAILURES"* ]]
-            adb logcat -d -s RomanDemoTest:I | grep -F 'entries=56555' | sed "s/^/$variant /" | tee -a "$RUNNER_TEMP/benchmark.txt"
-          }
+          在同一台 Android 9 模拟器上交替导入网页标注器发布的 56,555 条 SQLite 词典。v0.1.5 两次用时 130.088 和 98.097 秒，v0.1.6 两次用时 94.532 和 98.067 秒。首轮偏慢，样本不足以确认明显提速。吾里言泉整库尚未实测。
 
-          run_import v0.1.5 "$RUNNER_TEMP/baseline"
-          run_import optimized "$GITHUB_WORKSPACE"
-          run_import optimized "$GITHUB_WORKSPACE"
-          run_import v0.1.5 "$RUNNER_TEMP/baseline"
-      - name: Verify dictionary device regressions
-        run: |
-          pkg=io.github.aetherionnox.koreanroman
-          adb install -r app/build/outputs/apk/debug/app-debug.apk
-          adb install -r app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-          adb shell pm clear "$pkg"
-          output=$(adb shell am instrument -w -e class "$pkg.DictionaryOnDeviceTest" "$pkg.test/androidx.test.runner.AndroidJUnitRunner")
-          printf '%s\n' "$output"
-          [[ "$output" == *"OK ("* && "$output" != *"FAILURES"* ]]
-      - uses: actions/upload-artifact@v4
-        if: always()
-        with:
-          name: dictionary-import-benchmark
-          path: |
-            ${{ runner.temp }}/benchmark.txt
-            ${{ runner.temp }}/emulator.log
+          [自动化测试记录](https://github.com/aetherion-nox/Korean-Roman-IME/blob/v0.1.6/docs/TEST_RESULTS.md)
+
+          本版在 GitHub Actions 上使用调试签名。若 Android 报签名冲突，需要先卸载旧版，再安装和导入词典。
+          EOF
+          gh release create "$tag" dist/* --target "$RELEASE_COMMIT" --prerelease \
+            --title 'v0.1.6 · 词典导入优化' --notes-file "$RUNNER_TEMP/release-notes.md"
