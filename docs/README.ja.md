@@ -1,4 +1,4 @@
-# 韓国語ローマ字入力 1.0.1
+# 韓国語ローマ字入力 1.0.2
 
 [简体中文](../README.md) · [繁體中文](README.zh-Hant.md) · [English](README.en.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
@@ -8,7 +8,7 @@ Android 7.0 以降に対応した韓国語入力システムです。英字 QWER
 
 ## インストールと言語設定
 
-1. [1.0.1 APK](https://github.com/aetherion-nox/Korean-Roman-IME/releases/tag/v1.0.1) をインストールし、アプリで入力方法を有効にしたあと、システムの入力方法一覧から選びます。
+1. [1.0.2 APK](https://github.com/aetherion-nox/Korean-Roman-IME/releases/tag/v1.0.2) をインストールし、アプリで入力方法を有効にしたあと、システムの入力方法一覧から選びます。
 2. 「表示言語 / Language」で简体中文、繁體中文、English、日本語、한국어を選べます。キーボードの **UI** キー、または韓国語・英語キーの長押しからも同じ一覧を開けます。短く押すと入力モードを切り替えます。
 3. `hanguk`（한국）、`jingji`（경제）、`hatten`（發展／발전）、`computer`（컴퓨터）を試せます。
 

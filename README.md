@@ -1,4 +1,4 @@
-# 韩语罗马字输入法 v1.0.1
+# 韩语罗马字输入法 v1.0.2
 
 [简体中文](README.md) · [繁體中文](docs/README.zh-Hant.md) · [English](docs/README.en.md) · [日本語](docs/README.ja.md) · [한국어](docs/README.ko.md)
 
@@ -16,9 +16,9 @@
 
 ## 开始使用
 
-1. 从[发布页](https://github.com/aetherion-nox/Korean-Roman-IME/releases/tag/v1.0.1)选择「带词典」或「不带词典」APK，打开「韩语罗马字输入法」。
+1. 从[发布页](https://github.com/aetherion-nox/Korean-Roman-IME/releases/tag/v1.0.2)选择「带词典」或「不带词典」APK，打开「韩语罗马字输入法」。
 2. 点「启用输入法」，在系统设置中启用该输入法。返回后点「切换输入法」选择它。
-3. 点设置页的测试框，输入 `hanguk`，按回车提交 `한국`。再按回车执行当前输入框的正常动作。
+3. 点设置页的测试框，输入 `hanguk`，按回车提交 `한국`。再按回车执行当前输入框的正常动作。也可输入日语罗马音 `hatten` 查找 發展（발전）。
 4. 到「词典」选择「导入或替换词典」。选择国立国语院的官方 JSON ZIP，或者先解压标注器发布的 `hanja_dict.zip`，再选择其中的 `hanja_dict.db`。不换词典时可以直接用内置词库。看到「普通检索可用」后即可先按完整拼写或词首查询已入库的词条。词中、词尾和完整模糊检索在后台索引完成后可用。复制源文件后，处理词条和建立模糊索引都会保存断点。应用进程被终止后，重新打开即可继续，最多重做上次未提交的一批。
 
 [国立国语院词典下载页](https://krdict.korean.go.kr/download/downloadPopup) · [标注器词典发布页](https://github.com/aetherion-nox/korean-web-annotator/releases/tag/v1.1.18)

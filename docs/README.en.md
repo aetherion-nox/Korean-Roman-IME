@@ -1,4 +1,4 @@
-# Korean Roman IME 1.0.1
+# Korean Roman IME 1.0.2
 
 [简体中文](../README.md) · [繁體中文](README.zh-Hant.md) · [English](README.en.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
@@ -8,7 +8,7 @@ Choose the with-dictionary or without-dictionary APK. Both retain Japanese readi
 
 ## Install and switch languages
 
-1. Install the [1.0.1 APK](https://github.com/aetherion-nox/Korean-Roman-IME/releases/tag/v1.0.1). Open the app, tap **Enable keyboard**, and choose it under **Switch keyboard**.
+1. Install the [1.0.2 APK](https://github.com/aetherion-nox/Korean-Roman-IME/releases/tag/v1.0.2). Open the app, tap **Enable keyboard**, and choose it under **Switch keyboard**.
 2. Under **Interface language / Language**, select 简体中文, 繁體中文, English, 日本語, or 한국어. Open the same list with **UI** in the toolbar or by holding the Korean/English key. A short tap still switches Korean and English typing.
 3. Type `hanguk` for 한국, `jingji` for 경제, `hatten` for 발전 (發展), or `computer` for 컴퓨터.
 

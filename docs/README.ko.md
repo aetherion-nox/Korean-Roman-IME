@@ -1,4 +1,4 @@
-# 한국어 로마자 입력기 1.0.1
+# 한국어 로마자 입력기 1.0.2
 
 [简体中文](../README.md) · [繁體中文](README.zh-Hant.md) · [English](README.en.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
@@ -8,7 +8,7 @@ Android 7.0 이상에서 쓸 수 있는 한국어 입력기입니다. 라틴 문
 
 ## 설치 및 화면 언어 변경
 
-1. [1.0.1 APK](https://github.com/aetherion-nox/Korean-Roman-IME/releases/tag/v1.0.1)를 설치합니다. 앱에서 입력기를 활성화한 뒤, 시스템 입력기 목록에서 선택합니다.
+1. [1.0.2 APK](https://github.com/aetherion-nox/Korean-Roman-IME/releases/tag/v1.0.2)를 설치합니다. 앱에서 입력기를 활성화한 뒤, 시스템 입력기 목록에서 선택합니다.
 2. 「화면 언어 / Language」에서 简体中文, 繁體中文, English, 日本語, 한국어를 선택합니다. 키보드 도구 모음의 **UI** 또는 한국어·영어 키를 길게 눌러도 같은 목록이 열립니다. 짧게 누르면 입력 모드가 바뀝니다.
 3. `hanguk`(한국), `jingji`(경제), `hatten`(發展/발전), `computer`(컴퓨터)를 입력해 보세요.
 

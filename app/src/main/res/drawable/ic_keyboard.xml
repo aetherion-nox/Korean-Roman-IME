@@ -1,5 +1,14 @@
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="48dp" android:height="48dp" android:viewportWidth="48" android:viewportHeight="48">
-    <path android:fillColor="#2858A1" android:pathData="M8,3H40Q45,3 45,8V40Q45,45 40,45H8Q3,45 3,40V8Q3,3 8,3Z"/>
-    <path android:fillColor="#FFFFFF" android:pathData="M12,13H23V16H12ZM26,12H29V18H35V21H29V28H26ZM14,23H23V26H17V32H34V35H14Z"/>
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#263C65" android:pathData="M22,4H86Q104,4 104,22V86Q104,104 86,104H22Q4,104 4,86V22Q4,4 22,4Z"/>
+    <!-- Raised Latin and Hangul keycaps: A → 한. All glyphs are vector paths. -->
+    <path android:fillColor="#101E3B" android:pathData="M18,23H54Q60,23 60,29V60Q60,66 54,66H18Q12,66 12,60V29Q12,23 18,23Z"/>
+    <path android:fillColor="#E2EDFF" android:pathData="M18,19H54Q60,19 60,25V56Q60,62 54,62H18Q12,62 12,56V25Q12,19 18,19Z"/>
+    <path android:fillColor="#263C65" android:fillType="evenOdd" android:pathData="M23,49L33,30H39L49,49H42L40,44H32L30,49Z M34,40H38L36,35Z"/>
+    <path android:fillColor="#102E43" android:pathData="M54,48H90Q96,48 96,54V85Q96,91 90,91H54Q48,91 48,85V54Q48,48 54,48Z"/>
+    <path android:fillColor="#69DFD0" android:pathData="M54,44H90Q96,44 96,50V81Q96,87 90,87H54Q48,87 48,81V50Q48,44 54,44Z"/>
+    <!-- ㅎ + ㅏ + ㄴ, drawn as 한 -->
+    <path android:fillColor="#102E43" android:pathData="M61,52H69V55H61Z M57,57H73V60H57Z M79,52H82V69H79Z M82,59H88V62H82Z M60,72H64V77H83V81H60Z"/>
+    <path android:fillColor="#102E43" android:fillType="evenOdd" android:pathData="M65,61A5,5 0,1 1,65,71A5,5 0,1 1,65,61Z M65,64A2,2 0,1 0,65,68A2,2 0,1 0,65,64Z"/>
+    <path android:fillColor="#69DFD0" android:pathData="M70,24H83V20L91,27L83,34V30H70Z"/>
+    <path android:fillColor="#E2EDFF" android:pathData="M38,84H25V88L17,81L25,74V78H38Z"/>
 </vector>
