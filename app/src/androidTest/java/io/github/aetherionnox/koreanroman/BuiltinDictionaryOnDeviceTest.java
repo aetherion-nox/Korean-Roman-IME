@@ -25,13 +25,17 @@ public class BuiltinDictionaryOnDeviceTest {
         Fixtures.await("built-in dictionary ready", 360_000,
                 () -> store.state().phase().isEmpty()
                         && (store.state().count() > 0 || !store.state().error().isEmpty()));
-        assertEquals(store.state().error(), 56_555, store.state().count());
+        int entries = Integer.parseInt(androidx.test.platform.app.InstrumentationRegistry.getArguments()
+                .getString("builtinEntryCount", "56555"));
+        assertEquals(store.state().error(), entries, store.state().count());
         long revision = store.state().revision();
         assertJapanese("발전", store.find("hatten", Romanizer.Scheme.RR2000,
                 false, false, false, true, true, revision, FuzzyConfig.DEFAULT, null));
         assertTrue(store.find("hatten", Romanizer.Scheme.RR2000,
                 false, false, false, false, true, revision, FuzzyConfig.DEFAULT, null).isEmpty());
         assertJapanese("결혼", fuzzy("kekon", revision, FuzzyConfig.DEFAULT));
+        assertJapanese("동경", store.find("toukyou", Romanizer.Scheme.RR2000,
+                false, false, false, true, true, revision, FuzzyConfig.DEFAULT, null));
         assertJapanese("동경", fuzzy("tokyo", revision, FuzzyConfig.DEFAULT));
         FuzzyConfig withoutGemination = FuzzyConfig.snapshot(
                 key -> !key.equals(FuzzyConfig.Rule.JP_GEMINATE.key()), FuzzyConfig.Strength.BALANCED);

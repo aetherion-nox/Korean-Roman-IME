@@ -1,4 +1,4 @@
-# 韓語羅馬字輸入法 1.0.0
+# 韓語羅馬字輸入法 1.0.1
 
 [简体中文](../README.md) · [繁體中文](README.zh-Hant.md) · [English](README.en.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
@@ -8,7 +8,7 @@
 
 ## 安裝及語言切換
 
-1. 安裝 [1.0.0 APK](https://github.com/aetherion-nox/Korean-Roman-IME/releases/tag/v1.0.0)，在應用程式中點「啟用輸入法」，再用「切換輸入法」選取。
+1. 安裝 [1.0.1 APK](https://github.com/aetherion-nox/Korean-Roman-IME/releases/tag/v1.0.1)，在應用程式中點「啟用輸入法」，再用「切換輸入法」選取。
 2. 在「介面語言 / Language」可選简体中文、繁體中文、English、日本語、한국어。按鍵盤工具列的 **UI** 或長按韓語／英文鍵，也會開啟相同選單。短按韓語／英文鍵可切換輸入模式。
 3. 試試 `hanguk`（한국）、`jingji`（경제）、`hatten`（發展／발전）、`computer`（컴퓨터）。
 

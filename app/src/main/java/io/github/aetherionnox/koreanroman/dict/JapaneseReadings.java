@@ -72,8 +72,16 @@ final class JapaneseReadings {
         if ((rules & 1) != 0) word = word.replace("tch", "ch")
                 .replaceAll("([bcdfghjklmpqrstvwxyz])\\1+", "$1");
         if ((rules & 2) != 0) word = word.replace("-", "");
-        if ((rules & 4) != 0) word = word.replaceAll("(o)[ou]|(e)[ei]|(a)a|(i)i|(u)u", "$1$2$3$4$5");
-        return word;
+        if ((rules & 4) == 0) return word;
+        StringBuilder shortVowels = new StringBuilder(word.length());
+        for (int i = 0; i < word.length(); i++) {
+            char first = word.charAt(i);
+            shortVowels.append(first);
+            if (i + 1 == word.length() || "aeiou".indexOf(first) < 0) continue;
+            char second = word.charAt(i + 1);
+            if (first == second || first == 'o' && second == 'u' || first == 'e' && second == 'i') i++;
+        }
+        return shortVowels.toString();
     }
 
     Map<String, Integer> find(String raw, boolean fuzzy, boolean exactOnly, FuzzyConfig options,
