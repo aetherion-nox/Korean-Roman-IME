@@ -1,4 +1,4 @@
-name: Verify and publish v1.0.0
+name: Verify and publish v1.0.1
 on:
   push:
     branches: [verify-dictionary-import]
@@ -11,7 +11,7 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
-      RELEASE_COMMIT: ffd338a76c9305b4d4a3764adce55de83b40bcdc
+      RELEASE_COMMIT: 78c52c4729a196e6c70db0695e81404dc476fffc
       CERT_SHA256: 015d1b1617ad05efbc0cc3c2d8b9bc922790581ac712a8c55c577eadcedfa983
     steps:
       - uses: actions/checkout@v4
@@ -46,33 +46,37 @@ jobs:
             [ "$variant" != with-dictionary ] || original=data/hanja_dict.zip
             python3 project/scripts/package-dictionaries.py "$input/Korean-Roman-IME-debug.apk" "$original" data/japanese "$RUNNER_TEMP/unaligned.apk"
             "$buildtools/zipalign" -P 16 -f 4 "$RUNNER_TEMP/unaligned.apk" "$RUNNER_TEMP/unsigned.apk"
-            apk="dist/Korean-Roman-IME-v1.0.0-$variant.apk"
+            apk="dist/Korean-Roman-IME-v1.0.1-$variant.apk"
             python3 project/scripts/apk-signing-block.py apply "$RUNNER_TEMP/unsigned.apk" "$input/$variant-signing.bin" "$apk"
             cert=$("$buildtools/apksigner" verify --print-certs "$apk" | awk '/certificate SHA-256 digest:/ {print $NF}')
             test "$cert" = "$CERT_SHA256"
             package=$("$buildtools/aapt" dump badging "$apk" | sed -n '1p')
-            [[ "$package" == *"name='io.github.aetherionnox.koreanroman' versionCode='17' versionName='1.0.0'"* ]]
+            [[ "$package" == *"name='io.github.aetherionnox.koreanroman' versionCode='18' versionName='1.0.1'"* ]]
           done
           sha256sum -c <<'EOF'
-          67557603731d961847dc5966d865f953cbd12d46e4550191344e5604f0618422  dist/Korean-Roman-IME-v1.0.0-with-dictionary.apk
-          f2f0477eb89b3a2190b1fc3135440791db9e1f60c1b62399a4bbfbb0773ee6ef  dist/Korean-Roman-IME-v1.0.0-without-dictionary.apk
+          7cc720abb4033e2a548813c447b8263a81b8b55561f2102a002efe29d5da09c3  dist/Korean-Roman-IME-v1.0.1-with-dictionary.apk
+          2e8254e94dbbd11decceb1319bfe6697323e3c7e2297ff154a2610b04da8f5fd  dist/Korean-Roman-IME-v1.0.1-without-dictionary.apk
           EOF
-          unzip -Z1 dist/Korean-Roman-IME-v1.0.0-with-dictionary.apk | grep -Fx 'assets/builtin-hanja.zip'
-          ! unzip -Z1 dist/Korean-Roman-IME-v1.0.0-without-dictionary.apk | grep -Fx 'assets/builtin-hanja.zip'
-          git -C project archive --format=zip --prefix=Korean-Roman-IME-v1.0.0/ "$RELEASE_COMMIT" > dist/Korean-Roman-IME-v1.0.0-source.zip
-      - name: Publish 1.0.0
+          unzip -Z1 dist/Korean-Roman-IME-v1.0.1-with-dictionary.apk | grep -Fx 'assets/builtin-hanja.zip'
+          ! unzip -Z1 dist/Korean-Roman-IME-v1.0.1-without-dictionary.apk | grep -Fx 'assets/builtin-hanja.zip'
+          git -C project archive --format=zip --prefix=Korean-Roman-IME-v1.0.1/ "$RELEASE_COMMIT" > dist/Korean-Roman-IME-v1.0.1-source.zip
+      - name: Publish 1.0.1
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          tag=v1.0.0
+          tag=v1.0.1
           test "$(gh api "repos/$GITHUB_REPOSITORY/branches/main" --jq '.commit.sha')" = "$RELEASE_COMMIT"
           cat > "$RUNNER_TEMP/release-notes.md" <<'EOF'
+          - 修复旧版 Android 上日语长音模糊查找漏词的问题。
           - 附两个同签名 APK。带词典版预装网页标注器 v1.1.24 词典（56,555 条），首次在本机分批建索引，可替换或恢复。无词典版可自行导入韩语词典，包含日语读音索引。
           - 设置和键盘 UI 菜单提供 **简体中文 · 繁體中文 · English · 日本語 · 한국어**，README 可切换这五种语言。
           - 支持日语汉字音检索，候选标「日」。拼音、日语、拉丁词源各有独立联想和模糊音开关，默认开启。
           - 使用既有发布签名，覆盖安装可保留词典和设置。
 
-          [README 与数据许可](https://github.com/aetherion-nox/Korean-Roman-IME/blob/v1.0.0/README.md) · [测试](https://github.com/aetherion-nox/Korean-Roman-IME/blob/v1.0.0/docs/TEST_RESULTS.md)
+          [README 与数据许可](https://github.com/aetherion-nox/Korean-Roman-IME/blob/v1.0.1/README.md) · [测试](https://github.com/aetherion-nox/Korean-Roman-IME/blob/v1.0.1/docs/TEST_RESULTS.md)
           EOF
           gh release create "$tag" dist/* --repo "$GITHUB_REPOSITORY" --target "$RELEASE_COMMIT" \
-            --title 'v1.0.0 · 五语界面、日语读音和可替换词典' --notes-file "$RUNNER_TEMP/release-notes.md"
+            --title 'v1.0.1 · 修复旧版 Android 日语长音匹配' --notes-file "$RUNNER_TEMP/release-notes.md"
+          gh release view v1.0.0 --repo "$GITHUB_REPOSITORY" --json body --jq .body > "$RUNNER_TEMP/old-notes.md"
+          printf '\n\nAndroid 日语长音兼容修正在 [v1.0.1](https://github.com/aetherion-nox/Korean-Roman-IME/releases/tag/v1.0.1)。\n' >> "$RUNNER_TEMP/old-notes.md"
+          gh release edit v1.0.0 --repo "$GITHUB_REPOSITORY" --notes-file "$RUNNER_TEMP/old-notes.md"
