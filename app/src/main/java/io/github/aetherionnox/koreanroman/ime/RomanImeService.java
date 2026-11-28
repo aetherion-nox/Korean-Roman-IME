@@ -20,6 +20,7 @@ import io.github.aetherionnox.koreanroman.Prefs;
 import io.github.aetherionnox.koreanroman.SettingsActivity;
 import io.github.aetherionnox.koreanroman.core.Candidate;
 import io.github.aetherionnox.koreanroman.core.FuzzyConfig;
+import io.github.aetherionnox.koreanroman.core.Hangul;
 import io.github.aetherionnox.koreanroman.core.Conjugator;
 import io.github.aetherionnox.koreanroman.core.Origin;
 import io.github.aetherionnox.koreanroman.core.Romanizer;
@@ -421,12 +422,6 @@ public final class RomanImeService extends InputMethodService {
         });
     }
 
-    private String plainHeadword(List<DictionaryStore.Hit> candidates) {
-        for (DictionaryStore.Hit hit : candidates)
-            if (hit.exact() && hit.candidate().variant() >= 0) return hit.candidate().word();
-        return mechanical;
-    }
-
     private String best(List<DictionaryStore.Hit> candidates) {
         for (DictionaryStore.Hit hit : candidates)
             if (hit.exact() && hit.candidate().variant() >= 0) return hit.candidate().output(prefs.output());
@@ -434,17 +429,15 @@ public final class RomanImeService extends InputMethodService {
     }
 
     private void showBoundaries() {
-        if (keyboard == null || raw.length() == 0 || protectedField || english || prefs.flag("jamo", false)) return;
-        String primary = plainHeadword(hits);
-        if (primary.isEmpty()) return;
-        java.util.Set<String> spellings = new java.util.LinkedHashSet<>();
-        spellings.add(primary);
-        if (!mechanical.isEmpty()) spellings.add(mechanical);
-        spellings.addAll(Romanizer.alternateBoundaries(primary));
-        if (!mechanical.isEmpty()) spellings.addAll(Romanizer.alternateBoundaries(mechanical));
+        if (keyboard == null || raw.length() == 0 || protectedField || english
+                || prefs.flag("jamo", false)) return;
+        String composed = mechanical.isEmpty() && raw.chars().allMatch(Hangul::isSyllable)
+                ? raw.toString() : mechanical;
+        if (composed.isEmpty()) return;
         panelGeneration++;
-        keyboard.showPanel("分字 · " + primary, stack -> {
-            for (String word : spellings)
+        keyboard.showPanel("分字 · " + composed, stack -> {
+            keyboard.textAction(stack, composed, () -> commit(composed, ""));
+            for (String word : Romanizer.alternateBoundaries(composed))
                 keyboard.textAction(stack, word, () -> commit(word, ""));
         });
     }

@@ -1,6 +1,7 @@
 package io.github.aetherionnox.koreanroman;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNotNull;
 import static org.junit.Assert.assertTrue;
 
@@ -189,6 +190,53 @@ public final class KeyboardOnDeviceTest {
         dictionaryCandidate("가스관 · gas管").longClick();
         tap(By.text("输出外来语原文  gas"));
         expect("gas");
+    }
+
+    @Test public void splitShowsOnlyHangulComposition() throws Exception {
+        java.io.File fixture = new java.io.File(context.getCacheDir(), "split-test.zip");
+        try (var zip = new java.util.zip.ZipOutputStream(new java.io.FileOutputStream(fixture))) {
+            zip.putNextEntry(new java.util.zip.ZipEntry("dictionary.json"));
+            String json = "{\"LexicalResource\":{\"Lexicon\":{\"LexicalEntry\":["
+                    + "{\"val\":\"1\",\"Lemma\":{\"feat\":{\"att\":\"writtenForm\",\"val\":\"국\"}},"
+                    + "\"feat\":[{\"att\":\"origin\",\"val\":\"國\"}]},"
+                    + "{\"val\":\"2\",\"Lemma\":{\"feat\":{\"att\":\"writtenForm\",\"val\":\"과\"}},"
+                    + "\"feat\":[{\"att\":\"origin\",\"val\":\"果\"}]}]}}}";
+            zip.write(json.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        long revision = Fixtures.install(store, fixture, 2).revision();
+        assertEquals(2, store.find("guo", Romanizer.Scheme.RR2000, false, true, false, true, revision).size());
+
+        Prefs prefs = new Prefs(context);
+        prefs.set("scheme", Romanizer.Scheme.RR2000);
+        prefs.set("jamo", false);
+        prefs.set("strict", false);
+        prefs.set("pinyin", true);
+        prefs.set("roman", true);
+        InputMethodManager imm = (InputMethodManager) context.getSystemService(Context.INPUT_METHOD_SERVICE);
+        SettingsActivity activity = (SettingsActivity) instr.startActivitySync(new Intent(context, SettingsActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+        editor = activity.findViewById(SettingsActivity.TEST_EDITOR_ID);
+        instr.runOnMainSync(() -> {
+            editor.requestFocus();
+            imm.showSoftInput(editor, InputMethodManager.SHOW_IMPLICIT);
+        });
+        androidx.test.uiautomator.Configurator.getInstance().setWaitForIdleTimeout(300);
+        keys("guo");
+        require(By.descStartsWith("국 · 國"));
+        tap(By.desc("查看分字候选"));
+        require(By.text("分字 · 구오"));
+        assertFalse(device.hasObject(By.text("국")));
+        assertFalse(device.hasObject(By.text("과")));
+        tap(By.clazz(android.widget.TextView.class).text("구오"));
+        expect("구오");
+
+        clear();
+        keys("hanu");
+        tap(By.desc("查看分字候选"));
+        require(By.text("分字 · 하누"));
+        require(By.text("하누"));
+        tap(By.clazz(android.widget.TextView.class).text("한우"));
+        expect("한우");
     }
 
     private UiObject2 dictionaryCandidate(String description) {
