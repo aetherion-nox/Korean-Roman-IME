@@ -144,7 +144,7 @@ final class DictionaryIndex implements AutoCloseable {
             variants.bindString(3, wire.toString());
             variants.executeInsert();
 
-            Map<Key, Integer> aliases = new LinkedHashMap<>(common);
+            Map<Key, Integer> aliases = origins.size() == 1 ? common : new LinkedHashMap<>(common);
             putOrigins(aliases, pinyin, pieces);
             for (Map.Entry<Key, Integer> alias : aliases.entrySet()) {
                 keys.add(alias.getKey(), alias.getValue(), id, i);
@@ -225,7 +225,8 @@ final class DictionaryIndex implements AutoCloseable {
 
     private static void addHeadword(Map<Key, Integer> aliases, String word, int weight) {
         put(aliases, Source.HANGUL, Pinyin.koreanKey(word), weight);
-        for (Romanizer.Scheme scheme : Romanizer.Scheme.values()) addRoman(aliases, word, weight, scheme);
+        addRoman(aliases, word, weight, Romanizer.Scheme.MOE1959);
+        addRoman(aliases, word, weight, Romanizer.Scheme.RR2000);
     }
 
     private static void addRoman(Map<Key, Integer> aliases, String word, int weight, Romanizer.Scheme scheme) {
@@ -235,6 +236,16 @@ final class DictionaryIndex implements AutoCloseable {
 
     private static void putOrigins(Map<Key, Integer> aliases, Pinyin pinyin, List<Origin.Segment> pieces) {
         if (pieces.isEmpty()) return;
+        if (pieces.size() == 1) {
+            Origin.Segment piece = pieces.get(0);
+            if (piece.kind() == Origin.Kind.LOAN) {
+                put(aliases, Source.LOAN, Pinyin.latinKey(piece.spelling()), 0);
+            } else {
+                putHanja(aliases, pinyin, piece.spelling(), 0);
+                putPinyin(aliases, pinyin.readings(piece.spelling()), 0);
+            }
+            return;
+        }
         List<List<String>> pinyinParts = new ArrayList<>();
         StringBuilder combinedHanja = new StringBuilder();
         StringBuilder fullSpelling = new StringBuilder();
@@ -244,19 +255,18 @@ final class DictionaryIndex implements AutoCloseable {
             fullSpelling.append(spelling);
             if (piece.kind() == Origin.Kind.LOAN) {
                 String foreign = Pinyin.latinKey(spelling);
-                put(aliases, Source.LOAN, foreign, pieces.size() == 1 ? 0 : 5);
+                put(aliases, Source.LOAN, foreign, 5);
                 pinyinParts.add(Collections.singletonList(foreign));
                 continue;
             }
             hasHan = true;
             combinedHanja.append(spelling);
-            putHanja(aliases, pinyin, spelling, pieces.size() == 1 ? 0 : 5);
+            putHanja(aliases, pinyin, spelling, 5);
             List<String> readings = pinyin.readings(spelling);
             pinyinParts.add(readings);
-            for (int i = 0; i < readings.size(); i++)
-                put(aliases, Source.PINYIN, readings.get(i), i + (pieces.size() == 1 ? 0 : 5));
+            putPinyin(aliases, readings, 5);
         }
-        if (!hasHan || pieces.size() == 1) return;
+        if (!hasHan) return;
         putHanja(aliases, pinyin, combinedHanja.toString(), 3);
         putHanja(aliases, pinyin, fullSpelling.toString(), 0);
         List<String> combinations = new ArrayList<>();
@@ -273,6 +283,10 @@ final class DictionaryIndex implements AutoCloseable {
             combinations = merged;
         }
         for (int i = 0; i < combinations.size(); i++) put(aliases, Source.PINYIN, combinations.get(i), i);
+    }
+
+    private static void putPinyin(Map<Key, Integer> aliases, List<String> readings, int weight) {
+        for (String reading : readings) put(aliases, Source.PINYIN, reading, weight++);
     }
 
     private static void putHanja(Map<Key, Integer> aliases, Pinyin pinyin, String origin, int weight) {

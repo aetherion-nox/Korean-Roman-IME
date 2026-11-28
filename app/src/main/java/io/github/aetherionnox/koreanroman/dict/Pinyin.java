@@ -2,6 +2,7 @@ package io.github.aetherionnox.koreanroman.dict;
 
 import android.content.Context;
 import android.util.SparseArray;
+import io.github.aetherionnox.koreanroman.core.Hangul;
 import io.github.aetherionnox.koreanroman.core.Origin;
 
 import java.io.BufferedReader;
@@ -62,10 +63,22 @@ final class Pinyin {
     }
 
     static String koreanKey(String text) {
-        StringBuilder out = new StringBuilder();
-        Normalizer.normalize(text, Normalizer.Form.NFKC).codePoints()
-                .filter(c -> !Character.isWhitespace(c) && c != '-' && c != '^' && c != '\'' && c != '’')
-                .forEach(out::appendCodePoint);
+        int i = 0;
+        while (i < text.length()) {
+            char c = text.charAt(i);
+            if (!Hangul.isSyllable(c)
+                    && (c < 0x4E00 || c > 0x9FFF)) break;
+            i++;
+        }
+        if (i == text.length()) return text;
+        String normalized = Normalizer.normalize(text, Normalizer.Form.NFKC);
+        StringBuilder out = new StringBuilder(normalized.length());
+        for (int pos = 0; pos < normalized.length();) {
+            int c = normalized.codePointAt(pos);
+            if (!Character.isWhitespace(c) && c != '-' && c != '^' && c != '\'' && c != '’')
+                out.appendCodePoint(c);
+            pos += Character.charCount(c);
+        }
         return out.toString();
     }
 
@@ -118,10 +131,11 @@ final class Pinyin {
     }
 
     private static Map<String, Integer> extend(Map<String, Integer> prefixes, String[] options, int limit) {
-        if (prefixes.size() == 1 && options.length == 1) {
-            Map.Entry<String, Integer> only = prefixes.entrySet().iterator().next();
+        if (options.length == 1) {
+            // A common suffix cannot create duplicates or change the ranked order.
             Map<String, Integer> result = new LinkedHashMap<>();
-            result.put(only.getKey() + options[0], only.getValue());
+            for (Map.Entry<String, Integer> prefix : prefixes.entrySet())
+                result.put(prefix.getKey() + options[0], prefix.getValue());
             return result;
         }
         Map<String, Integer> words = new LinkedHashMap<>();
@@ -130,9 +144,13 @@ final class Pinyin {
                 words.merge(prefix.getKey() + options[i], prefix.getValue() + i, Math::min);
         }
         if (words.size() == 1) return words;
+        List<Map.Entry<String, Integer>> ranked = new ArrayList<>(words.entrySet());
+        ranked.sort(Map.Entry.comparingByValue());
         Map<String, Integer> result = new LinkedHashMap<>();
-        words.entrySet().stream().sorted(Map.Entry.comparingByValue()).limit(limit)
-                .forEach(entry -> result.put(entry.getKey(), entry.getValue()));
+        for (int i = 0; i < Math.min(ranked.size(), limit); i++) {
+            Map.Entry<String, Integer> entry = ranked.get(i);
+            result.put(entry.getKey(), entry.getValue());
+        }
         return result;
     }
 }

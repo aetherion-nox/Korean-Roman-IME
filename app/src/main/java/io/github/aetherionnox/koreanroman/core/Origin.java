@@ -19,6 +19,10 @@ public final class Origin {
             return Collections.emptyList();
         String spelling = raw.trim();
         if (spelling.equals(surface)) return Collections.emptyList();
+        if (allHanja(spelling)) {
+            List<Segment> aligned = alignHanja(surface, spelling);
+            return aligned.isEmpty() ? Collections.emptyList() : Collections.singletonList(aligned);
+        }
         if (!hasHanja(spelling) && !hasHangul(spelling)) {
             if (!hasForeignLetter(spelling)) return Collections.emptyList();
             return Collections.singletonList(Collections.singletonList(
@@ -32,7 +36,7 @@ public final class Origin {
             for (String option : options) independent &= allHanja(option.trim());
             if (independent) {
                 for (String option : options) {
-                    List<Segment> match = align(surface, option.trim());
+                    List<Segment> match = alignHanja(surface, option.trim());
                     if (!match.isEmpty() && !alternatives.contains(match)) alternatives.add(match);
                 }
                 return alternatives;
@@ -40,6 +44,32 @@ public final class Origin {
         }
         List<Segment> aligned = align(surface, spelling);
         return aligned.isEmpty() ? Collections.emptyList() : Collections.singletonList(aligned);
+    }
+
+    // A pure Hanja spelling needs exactly one ideograph per Korean syllable.
+    private static List<Segment> alignHanja(String surface, String spelling) {
+        if (surface.length() > 80 || spelling.length() > 240) return Collections.emptyList();
+        List<Segment> segments = new ArrayList<>();
+        int valueStart = 0;
+        int valueEnd = 0;
+        int runStart = 0;
+        for (int i = 0; i < surface.length(); i++) {
+            char c = surface.charAt(i);
+            if (Character.isWhitespace(c)) {
+                if (valueEnd > valueStart) {
+                    segments.add(new Segment(runStart, i, Kind.HANJA, spelling.substring(valueStart, valueEnd)));
+                    valueStart = valueEnd;
+                }
+                runStart = i + 1;
+                continue;
+            }
+            if (!Hangul.isSyllable(c) || valueEnd == spelling.length()) return Collections.emptyList();
+            valueEnd += Character.charCount(spelling.codePointAt(valueEnd));
+        }
+        if (valueEnd != spelling.length()) return Collections.emptyList();
+        if (valueEnd > valueStart)
+            segments.add(new Segment(runStart, surface.length(), Kind.HANJA, spelling.substring(valueStart)));
+        return segments;
     }
 
     private static List<Segment> align(String surface, String spelling) {

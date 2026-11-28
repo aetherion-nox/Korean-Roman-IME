@@ -69,6 +69,20 @@ public final class CoreTest {
         assertTrue(Romanizer.alternateBoundaries("한우").contains("하누"));
     }
 
+    @Test public void pureHanjaAlignmentKeepsSpacedRunsAndRejectsMismatches() {
+        assertEquals(Arrays.asList(new Origin.Segment(1, 3, Origin.Kind.HANJA, "𠀀字"),
+                        new Origin.Segment(5, 7, Origin.Kind.HANJA, "文化")),
+                Origin.variants(" 한자  문화 ", "𠀀字文化").get(0));
+        assertEquals(Arrays.asList(
+                        Collections.singletonList(new Origin.Segment(0, 2, Origin.Kind.HANJA, "漢字")),
+                        Collections.singletonList(new Origin.Segment(0, 2, Origin.Kind.HANJA, "韓字"))),
+                Origin.variants("한자", "漢字/韓字"));
+        assertTrue(Origin.variants("한자", "漢").isEmpty());
+        assertTrue(Origin.variants("한자", "漢字語").isEmpty());
+        assertTrue(Origin.variants("한·자", "漢字").isEmpty());
+        assertTrue(Origin.variants(" ", "漢字").isEmpty());
+    }
+
     @Test public void rubyKeepsDifferentBasesAndProjectsOriginalSpelling() {
         Candidate economy = candidate("경제", "經濟");
         assertEquals(Arrays.asList(ruby("경", "經", "gyeong"), ruby("제", "濟", "je")), economy.ruby("경제", RR));
