@@ -46,9 +46,16 @@ jobs:
           done
           export PATH="$tools_bin:$ANDROID_HOME/emulator:$ANDROID_HOME/platform-tools:$PATH"
           sdkmanager --install 'system-images;android-28;google_apis;x86_64' 'emulator'
-          echo no | avdmanager create avd --name perf-api28 --package 'system-images;android-28;google_apis;x86_64'
-          nohup emulator -avd perf-api28 -no-window -no-snapshot -noaudio -no-boot-anim -gpu swiftshader_indirect </dev/null >"$RUNNER_TEMP/emulator.log" 2>&1 &
-          echo "Emulator started"
+          export ANDROID_AVD_HOME="$RUNNER_TEMP/avds"
+          export ANDROID_USER_HOME="$RUNNER_TEMP/android-user"
+          mkdir -p "$ANDROID_AVD_HOME" "$ANDROID_USER_HOME"
+          echo "ANDROID_AVD_HOME=$ANDROID_AVD_HOME" >> "$GITHUB_ENV"
+          echo "ANDROID_USER_HOME=$ANDROID_USER_HOME" >> "$GITHUB_ENV"
+          echo no | avdmanager create avd --force --name perf_api28 --package 'system-images;android-28;google_apis;x86_64'
+          emulator -list-avds | grep -Fx perf_api28
+          nohup emulator -avd perf_api28 -no-window -no-snapshot -noaudio -no-boot-anim -partition-size 4096 -gpu swiftshader_indirect </dev/null >"$RUNNER_TEMP/emulator.log" 2>&1 &
+          sleep 5
+          kill -0 $! || { tail -n 80 "$RUNNER_TEMP/emulator.log"; exit 1; }
       - name: Build both APK pairs
         run: |
           git worktree add --detach "$RUNNER_TEMP/baseline" 8a826f9dd403242fa20769c98c9ec15f0edf1c57
