@@ -7,6 +7,7 @@ import static org.junit.Assert.assertTrue;
 import io.github.aetherionnox.koreanroman.core.Candidate;
 import io.github.aetherionnox.koreanroman.core.Conjugator;
 import io.github.aetherionnox.koreanroman.core.Origin;
+import io.github.aetherionnox.koreanroman.core.PhraseComponents;
 import io.github.aetherionnox.koreanroman.core.Romanizer;
 
 import org.junit.Test;
@@ -62,6 +63,10 @@ public final class CoreTest {
         assertEquals("ㄲㄸㅃㅆㅉㅗㅔㅇㄺㅘㅢ",
                 Romanizer.standalone("gg-dd-bb-ss-jj-o-e-ng-lg-wa-eui", MOE));
         assertEquals("ㄲㄸㅃㅆㅉㅗㅔㅢ", Romanizer.standalone("kk-tt-pp-ss-jj-o-e-ui", RR));
+        assertEquals("ㄱㄱㄷㄷㅂㅂ", Romanizer.standalone("gg-dd-bb", RR));
+        assertEquals("ㅋㅋㅌㅌㅍㅍ", Romanizer.standalone("kk-tt-pp", MOE));
+        assertTrue(Romanizer.alternateBoundaries("하누").contains("한우"));
+        assertTrue(Romanizer.alternateBoundaries("한우").contains("하누"));
     }
 
     @Test public void rubyKeepsDifferentBasesAndProjectsOriginalSpelling() {
@@ -104,6 +109,23 @@ public final class CoreTest {
 
     private static Candidate.RubyGroup ruby(String reading, String base, String romanization) {
         return new Candidate.RubyGroup(reading, Collections.singletonList(new Candidate.RubyCell(base, romanization)));
+    }
+
+    @Test public void phraseComponentsRequireReliableBoundaries() {
+        var hanja = PhraseComponents.extract("일산화^탄소", "一酸化炭素");
+        assertEquals(2, hanja.size());
+        assertEquals(2, PhraseComponents.extract("일산화-탄소", "一酸化炭素").size());
+        assertEquals(2, PhraseComponents.extract("일산화·탄소", "一酸化炭素").size());
+        assertTrue(PhraseComponents.extract("일산화--탄소", "一酸化炭素").isEmpty());
+        assertTrue(PhraseComponents.extract("일산화1탄소", "一酸化炭素").isEmpty());
+        assertEquals("일산화", hanja.get(0).word());
+        assertEquals("一酸化", hanja.get(0).segments().get(0).spelling());
+        var mixed = PhraseComponents.extract("인터넷^방송", "internet放送");
+        assertEquals(2, mixed.size());
+        assertEquals("internet", mixed.get(0).segments().get(0).spelling());
+        assertEquals("放送", mixed.get(1).segments().get(0).spelling());
+        assertTrue(PhraseComponents.extract("아이스^크림", "icecream").isEmpty());
+        assertEquals(2, PhraseComponents.extract("아이스^크림", "ice cream").size());
     }
 
     @Test public void conjugationUsesActualAttestationForHomonyms() {

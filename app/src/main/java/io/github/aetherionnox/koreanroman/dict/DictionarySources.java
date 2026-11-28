@@ -35,7 +35,7 @@ final class DictionarySources {
 
     private DictionarySources() {}
 
-    static void zip(File file, Consumer<Word> insert) throws IOException {
+    static void zip(File file, Consumer<Word> insert, java.util.function.BiConsumer<Long, Long> reportBytes) throws IOException {
         try (ZipFile zip = new ZipFile(file)) {
             List<ZipEntry> members = new ArrayList<>();
             Enumeration<? extends ZipEntry> all = zip.entries();
@@ -45,8 +45,23 @@ final class DictionarySources {
             }
             if (members.isEmpty()) throw new IOException("ZIP 中找不到官方词典 JSON");
             members.sort(Comparator.comparing(ZipEntry::getName));
+            long total = members.stream().mapToLong(ZipEntry::getSize).sum();
+            long completed = 0;
             for (ZipEntry member : members) {
-                try (InputStream bytes = zip.getInputStream(member);
+                long base = completed;
+                try (InputStream bytes = new java.io.FilterInputStream(zip.getInputStream(member)) {
+                         private long position = base;
+                         @Override public int read(byte[] buffer, int start, int length) throws IOException {
+                             int count = in.read(buffer, start, length);
+                             if (count > 0) reportBytes.accept(position += count, total);
+                             return count;
+                         }
+                         @Override public int read() throws IOException {
+                             int value = in.read();
+                             if (value >= 0) reportBytes.accept(++position, total);
+                             return value;
+                         }
+                     };
                      JsonReader reader = new JsonReader(new InputStreamReader(bytes, StandardCharsets.UTF_8))) {
                     int[] count = {0};
                     readField(reader, "LexicalResource", resource -> readField(resource, "Lexicon",
@@ -56,6 +71,7 @@ final class DictionarySources {
                     if (count[0] == 0) throw new IOException(member.getName() + " 缺少 LexicalEntry");
                     if (reader.peek() != JsonToken.END_DOCUMENT) throw new IOException("JSON 存在多余内容");
                 }
+                completed += member.getSize();
             }
         }
     }
@@ -134,7 +150,7 @@ final class DictionarySources {
         }
     }
 
-    static void sqlite(File file, Consumer<Word> insert) throws IOException {
+    static void sqlite(File file, Consumer<Word> insert, java.util.function.LongConsumer reportTotal) throws IOException {
         try (SQLiteDatabase source = SQLiteDatabase.openDatabase(file.getPath(), null,
                 SQLiteDatabase.OPEN_READONLY | SQLiteDatabase.NO_LOCALIZED_COLLATORS)) {
             if (source.getVersion() > 1) throw new IOException("此词典数据库版本高于标注器 v1 格式");
@@ -142,11 +158,14 @@ final class DictionarySources {
                 if (!c.moveToFirst() || !"ok".equals(c.getString(0)) || c.moveToNext())
                     throw new IOException("词典数据库完整性检查失败");
             }
+            long total;
             try (Cursor c = source.rawQuery("SELECT sha256,total_entries FROM import_metadata LIMIT 1", null)) {
                 if (!c.moveToFirst() || text(c, 0).isEmpty() || c.getLong(1) <= 0)
                     throw new IOException("找不到标注器的词典导入信息");
+                total = c.getLong(1);
             }
 
+            reportTotal.accept(total);
             // Keyset pages keep CursorWindow use bounded and avoid repeated OFFSET scans.
             long before = Long.MIN_VALUE;
             while (true) {
@@ -157,15 +176,20 @@ final class DictionarySources {
                         + "OR raw_json LIKE '%sourceLanguage%' OR raw_json LIKE '%origin_language%' "
                         + "OR raw_json LIKE '%source_language%' OR raw_json LIKE '%originType%' "
                         + "OR raw_json LIKE '%wordType%' OR raw_json LIKE '%isNative%' THEN raw_json END "
-                        + "FROM entries WHERE id>? ORDER BY id LIMIT 256", lowerBound)) {
+                        + "FROM entries WHERE id>? ORDER BY id LIMIT 1024", lowerBound)) {
                     while (c.moveToNext()) {
                         String language = "";
                         String nativeStatus = "";
                         if (!c.isNull(7)) {
                             try (JsonReader json = new JsonReader(new java.io.StringReader(c.getString(7)))) {
-                                Word extra = readWord(json, "db:" + c.getLong(0));
-                                language = extra.language;
-                                nativeStatus = extra.nativeStatus;
+                                Feats extra = new Feats();
+                                if (json.peek() == JsonToken.BEGIN_OBJECT) {
+                                    readField(json, "feat", f -> extra.all.putAll(readFeats(f).all));
+                                }
+                                language = extra.any("originLanguage", "origin_language", "sourceLanguage", "source_language");
+                                nativeStatus = extra.any("wordType", "originType", "native", "isNative");
+                            } catch (IOException | IllegalStateException malformedMetadata) {
+                                // SQL columns are authoritative. The optional original payload can vary by source.
                             }
                         }
                         rows.add(new DbWord(c.getLong(0), text(c, 1), text(c, 2), text(c, 3), text(c, 4),

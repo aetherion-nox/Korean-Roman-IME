@@ -156,6 +156,7 @@ public final class RomanImeService extends InputMethodService {
             case "settings" -> finishThen(() -> startActivity(new Intent(this, SettingsActivity.class)
                     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
             case "paste" -> paste();
+            case "split" -> showBoundaries();
             case "panel-back" -> dismissPanel();
             case "cancel" -> cancel();
             default -> { }
@@ -278,7 +279,18 @@ public final class RomanImeService extends InputMethodService {
         if (keyboard == null) return;
         List<Candidate> list = new ArrayList<>();
         if (raw.length() > 0) {
-            for (DictionaryStore.Hit hit : hits) if (hit.exact()) list.add(hit.candidate());
+            String plain = plainHeadword(hits);
+            Candidate plainCandidate = null;
+            if (!plain.isEmpty()) {
+                plainCandidate = hits.stream().filter(DictionaryStore.Hit::exact).map(DictionaryStore.Hit::candidate)
+                        .filter(c -> c.word().equals(plain) && c.segments().isEmpty())
+                        .findFirst().orElseGet(() -> Candidate.plain(plain));
+                list.add(plainCandidate);
+            }
+            for (DictionaryStore.Hit hit : hits) {
+                Candidate candidate = hit.candidate();
+                if (hit.exact() && candidate != plainCandidate) list.add(candidate);
+            }
             if (!mechanical.isEmpty() && list.stream().noneMatch(c -> c.word().equals(mechanical)))
                 list.add(Candidate.plain(mechanical));
             String literal = raw.toString();
@@ -311,10 +323,32 @@ public final class RomanImeService extends InputMethodService {
         });
     }
 
+    private String plainHeadword(List<DictionaryStore.Hit> candidates) {
+        for (DictionaryStore.Hit hit : candidates)
+            if (hit.exact() && hit.candidate().variant() >= 0) return hit.candidate().word();
+        return mechanical;
+    }
+
     private String best(List<DictionaryStore.Hit> candidates) {
         for (DictionaryStore.Hit hit : candidates)
-            if (hit.exact()) return hit.candidate().output(prefs.output());
+            if (hit.exact() && hit.candidate().variant() >= 0) return hit.candidate().output(prefs.output());
         return mechanical.isEmpty() ? raw.toString() : mechanical;
+    }
+
+    private void showBoundaries() {
+        if (keyboard == null || raw.length() == 0 || protectedField || english || prefs.flag("jamo", false)) return;
+        String primary = plainHeadword(hits);
+        if (primary.isEmpty()) return;
+        java.util.Set<String> spellings = new java.util.LinkedHashSet<>();
+        spellings.add(primary);
+        if (!mechanical.isEmpty()) spellings.add(mechanical);
+        spellings.addAll(Romanizer.alternateBoundaries(primary));
+        if (!mechanical.isEmpty()) spellings.addAll(Romanizer.alternateBoundaries(mechanical));
+        panelGeneration++;
+        keyboard.showPanel("分字 · " + primary, stack -> {
+            for (String word : spellings)
+                keyboard.textAction(stack, word, () -> commit(word, ""));
+        });
     }
 
     private void commit(String value, String suffix) {

@@ -97,7 +97,7 @@ public final class SettingsActivity extends Activity {
         TextView title = text("韩语罗马字输入法", 27);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         content.addView(title);
-        TextView version = text("Android 输入法 · v0.1.3", 13);
+        TextView version = text("Android 输入法 · v0.1.4", 13);
         version.setTextColor(0xFF47576E);
         content.addView(version);
 
@@ -212,9 +212,13 @@ public final class SettingsActivity extends Activity {
     private void refreshDictionary() {
         DictionaryStore.State state = dictionary.state();
         boolean busy = !state.phase().isEmpty();
-        String message = state.count() == 0 ? "尚未导入词典" : state.name() + "\n"
+        String message = state.count() == 0 ? (busy ? "" : "尚未导入词典") : state.name() + "\n"
                 + String.format(java.util.Locale.CHINA, "%,d 条 · 索引就绪", state.count());
-        if (busy) message += "\n" + state.phase() + (state.processed() == 0 ? "…" : " · " + state.processed() + " 条");
+        if (busy) {
+            if (!message.isEmpty()) message += "\n";
+            message += state.phase() + (state.percent() < 0 ? "" : " · " + state.percent() + "%")
+                    + (state.processed() == 0 ? "" : " · " + state.processed() + " 条");
+        }
         if (!state.error().isEmpty()) message += "\n" + state.error();
         indexState.setText(message);
         importButton.setEnabled(!busy);

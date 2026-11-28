@@ -18,6 +18,16 @@ import java.util.Map;
 
 final class Pinyin {
     private static final int MAX_READINGS = 32;
+    private static final int CACHE_SIZE = 4096;
+    private final Map<String, List<String>> readingsCache = cache();
+    private final Map<String, List<String>> variantsCache = cache();
+    private static Map<String, List<String>> cache() {
+        return new LinkedHashMap<String, List<String>>(256, 0.75f, true) {
+            @Override protected boolean removeEldestEntry(Map.Entry<String, List<String>> eldest) {
+                return size() > CACHE_SIZE;
+            }
+        };
+    }
     private final SparseArray<String[]> readings = new SparseArray<>();
     private final SparseArray<String[]> hanVariants = new SparseArray<>();
 
@@ -60,6 +70,8 @@ final class Pinyin {
     }
 
     List<String> hanjaKeys(String text) {
+        List<String> cached = variantsCache.get(text);
+        if (cached != null) return cached;
         Map<String, Integer> variants = new LinkedHashMap<>();
         variants.put("", 0);
         for (int cp : text.codePoints().toArray()) {
@@ -71,10 +83,14 @@ final class Pinyin {
             if (alternates != null) System.arraycopy(alternates, 0, options, 1, alternates.length);
             variants = extend(variants, options, 12);
         }
-        return new ArrayList<>(variants.keySet());
+        List<String> result = new ArrayList<>(variants.keySet());
+        variantsCache.put(text, result);
+        return result;
     }
 
     List<String> readings(String hanja) {
+        List<String> cached = readingsCache.get(hanja);
+        if (cached != null) return cached;
         Map<String, Integer> variants = new LinkedHashMap<>();
         variants.put("", 0);
         for (int cp : hanja.codePoints().toArray()) {
@@ -89,11 +105,16 @@ final class Pinyin {
                         if (options != null) break;
                     }
                 }
-                if (options == null) return Collections.emptyList();
+                if (options == null) {
+                    readingsCache.put(hanja, Collections.emptyList());
+                    return Collections.emptyList();
+                }
             }
             variants = extend(variants, options, MAX_READINGS);
         }
-        return new ArrayList<>(variants.keySet());
+        List<String> result = new ArrayList<>(variants.keySet());
+        readingsCache.put(hanja, result);
+        return result;
     }
 
     private static Map<String, Integer> extend(Map<String, Integer> prefixes, String[] options, int limit) {

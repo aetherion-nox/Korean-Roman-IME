@@ -17,3 +17,7 @@
 - 词典里的原始 ZIP 或 DB 随索引保留。派生索引抽取输入法所需字段，媒体、译文和例句等附属数据仍在源文件中。
 
 这套实现采用新的 Java 源码。Windows 键盘注入、浏览器 DOM、Kiwi、Pyodide、网页上下文消歧和模型调用无需作为输入法依赖。两个上游分支通过只读检出确认，对应仓库没有提交或发布变更。
+
+## 词组组成部分
+
+参考网页标注器 main 的 [284d809](https://github.com/aetherion-nox/korean-web-annotator/commit/284d80930ecc2fb8189c6b7597a3ab462b8ce116)。词条中的单个 Unicode 标点、空格或 `^` 可用作边界。独立查词缺少整词时，输入法将可严格对齐的部分加入候选，保留完整来源词条，并注明释义属于完整词条。对应的 Java 实现位于 `core/PhraseComponents.java` 和 `dict/DictionaryIndex.java`。

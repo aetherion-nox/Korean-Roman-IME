@@ -31,11 +31,11 @@ public final class Romanizer {
     private static final Rules RULES_59 = new Rules(
             inOrder(INITIAL_59, ONSET_ORDER_59, null),
             inOrder(VOWEL_59, VOWEL_ORDER_59, null),
-            inOrder(CODA_59, CODA_ORDER_59, null), jamo(INITIAL_59, VOWEL_59));
+            inOrder(CODA_59, CODA_ORDER_59, null), jamo(INITIAL_59, VOWEL_59, false));
     private static final Rules RULES_00 = new Rules(
             inOrder(INITIAL_00, ONSET_ORDER_00, null),
             inOrder(VOWEL_00, VOWEL_ORDER_00, null),
-            inOrder(CODA_00, CODA_ORDER_00, CODA_00_VALUES), jamo(INITIAL_00, VOWEL_00));
+            inOrder(CODA_00, CODA_ORDER_00, CODA_00_VALUES), jamo(INITIAL_00, VOWEL_00, true));
 
     private Romanizer() {}
 
@@ -112,6 +112,32 @@ public final class Romanizer {
             }
         }
         return result.toString();
+    }
+
+    /** Exchange a simple consonant between the coda and following onset. */
+    public static List<String> alternateBoundaries(String surface) {
+        List<String> alternatives = new ArrayList<>();
+        for (int i = 1; i < surface.length(); i++) {
+            char left = surface.charAt(i - 1);
+            char right = surface.charAt(i);
+            if (!Hangul.isSyllable(left) || !Hangul.isSyllable(right)) continue;
+            int ending = Hangul.coda(left);
+            int onset = Hangul.initial(right);
+            char newLeft, newRight;
+            if (ending == 0 && onset != 11) {
+                int moved = Hangul.FINALS.indexOf(Hangul.INITIALS.charAt(onset));
+                if (moved <= 0 || onset == 18) continue;
+                newLeft = Hangul.syllable(Hangul.initial(left), Hangul.vowel(left), moved);
+                newRight = Hangul.syllable(11, Hangul.vowel(right), Hangul.coda(right));
+            } else if (ending != 0 && onset == 11) {
+                int moved = Hangul.INITIALS.indexOf(Hangul.FINALS.charAt(ending));
+                if (moved < 0 || moved == 11 || moved == 18) continue;
+                newLeft = Hangul.syllable(Hangul.initial(left), Hangul.vowel(left), 0);
+                newRight = Hangul.syllable(moved, Hangul.vowel(right), Hangul.coda(right));
+            } else continue;
+            alternatives.add(surface.substring(0, i - 1) + newLeft + newRight + surface.substring(i + 1));
+        }
+        return alternatives;
     }
 
     /** Search spellings are aliases to the original dictionary spelling, never replacements. */
@@ -236,13 +262,16 @@ public final class Romanizer {
         return result;
     }
 
-    private static List<Token> jamo(String[] initials, String[] vowels) {
+    private static List<Token> jamo(String[] initials, String[] vowels, boolean revised) {
         List<Token> result = new ArrayList<>();
         for (int i = 0; i < initials.length; i++) {
             if (!initials[i].equals("_")) result.add(new Token(initials[i], Hangul.INITIALS.charAt(i)));
         }
         for (int i = 0; i < vowels.length; i++) result.add(new Token(vowels[i], Hangul.VOWELS.charAt(i)));
-        for (int i = 1; i < CODA_59.length; i++) result.add(new Token(CODA_59[i], Hangul.FINALS.charAt(i)));
+        for (int i = 1; i < CODA_59.length; i++) {
+            if (revised && CODA_59[i].equals("gg")) continue;
+            result.add(new Token(CODA_59[i], Hangul.FINALS.charAt(i)));
+        }
         return result;
     }
 }

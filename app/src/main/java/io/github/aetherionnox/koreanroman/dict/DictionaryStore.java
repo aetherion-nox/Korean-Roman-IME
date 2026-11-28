@@ -27,7 +27,11 @@ import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
 
 public final class DictionaryStore {
-    public record State(String name, int count, String phase, int processed, String error, long revision) {}
+    public record State(String name, int count, String phase, int processed, String error, long revision, int percent) {
+        State(String name, int count, String phase, int processed, String error, long revision) {
+            this(name, count, phase, processed, error, revision, phase.isEmpty() && count > 0 ? 100 : -1);
+        }
+    }
     public record Hit(Candidate candidate, boolean exact) {}
     public record Sense(String number, String definition) {}
     public record Detail(String record, String origin, String language, String nativeStatus,
@@ -169,7 +173,7 @@ public final class DictionaryStore {
         boolean activated = false;
         try {
             File original = new File(target, "source");
-            stage("复制词典", 0);
+            stage("复制词典", 0, 0);
             if (fromExisting) {
                 File existing = new File(version, "source");
                 try {
@@ -184,10 +188,10 @@ public final class DictionaryStore {
                 }
             }
             boolean zip = isZip(original);
-            stage(zip ? "读取官方 JSON，建立索引" : "检查 SQLite，建立索引", 0);
+            stage(zip ? "读取官方 JSON，建立索引" : "检查 SQLite，建立索引", 0, 0);
             File database = new File(target, "index.db");
             int count = DictionaryIndex.build(database, original, zip, name, new Pinyin(context),
-                    processed -> stage("建立索引", processed));
+                    this::stage);
             DictionaryIndex built = new DictionaryIndex(database);
             try {
                 synchronized (access) {
@@ -208,8 +212,12 @@ public final class DictionaryStore {
     }
 
     private void stage(String phase, int processed) {
+        stage(phase, processed, -1);
+    }
+
+    private void stage(String phase, int processed, int percent) {
         State previous = status;
-        status = new State(previous.name, previous.count, phase, processed, "", previous.revision);
+        status = new State(previous.name, previous.count, phase, processed, "", previous.revision, percent);
     }
 
     private void ensureRoot() throws IOException {

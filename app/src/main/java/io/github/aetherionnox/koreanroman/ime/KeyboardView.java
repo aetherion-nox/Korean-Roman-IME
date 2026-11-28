@@ -64,6 +64,7 @@ final class KeyboardView extends LinearLayout {
         language = key(toolbar, "韩", "language", "切换韩语或英文", 0.8f, Ui.ACTIVE, 15);
         jamo = key(toolbar, "字母", "jamo", "切换独立字母模式", 1.1f, Ui.LIGHT, 13);
         paste = key(toolbar, "粘贴", "paste", "粘贴查词", 1.1f, Ui.LIGHT, 13);
+        key(toolbar, "分字", "split", "查看分字候选", 0.9f, Ui.LIGHT, 12);
         key(toolbar, "◉", "picker", "系统输入法切换", 0.8f, Ui.LIGHT, 17);
         key(toolbar, "⚙", "settings", "输入法设置", 0.8f, Ui.LIGHT, 18);
         TextView grip = key(toolbar, "↕", "move-keyboard", "上下拖动键盘", 0.8f, Ui.MUTED, 17);

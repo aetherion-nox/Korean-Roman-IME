@@ -44,7 +44,13 @@ public final class DictionaryOnDeviceTest {
     }
 
     @Test public void sqliteMadeByUpstreamAndReplacementAreAtomic() throws Exception {
-        long first = Fixtures.install(store, Fixtures.asset("dictionary-test.db"), 24).revision();
+        File database = Fixtures.asset("dictionary-test.db");
+        try (android.database.sqlite.SQLiteDatabase fixture = android.database.sqlite.SQLiteDatabase
+                .openDatabase(database.getPath(), null, android.database.sqlite.SQLiteDatabase.OPEN_READWRITE)) {
+            fixture.execSQL("UPDATE entries SET raw_json=? WHERE written_form=?",
+                    new Object[]{"{\"feat\":[{\"att\":\"originLanguage\",\"val\":\"eng\"}]}", "컴퓨터"});
+        }
+        long first = Fixtures.install(store, database, 24).revision();
         examples();
         File broken = new File(Fixtures.APP.getCacheDir(), "invalid.zip");
         try (FileOutputStream out = new FileOutputStream(broken)) {
@@ -62,6 +68,42 @@ public final class DictionaryOnDeviceTest {
         Fixtures.await("delete", 10_000, () -> store.state().revision() > rebuilt);
         assertEquals(0, store.state().count());
         assertTrue(candidates("jingji", false, true, false).isEmpty());
+    }
+
+    @Test public void phraseComponentsKeepTheirSourceAndDoNotOverrideStandaloneEntries() throws Exception {
+        org.json.JSONArray entries = new org.json.JSONArray();
+        String[][] rows = {{"일산화-탄소", "一酸化炭素"}, {"인터넷·방송", "internet放送"},
+                {"아이스^크림", "icecream"}, {"탄소", "炭素"}};
+        for (int i = 0; i < rows.length; i++) {
+            org.json.JSONObject entry = new org.json.JSONObject();
+            entry.put("val", Integer.toString(i + 1));
+            entry.put("Lemma", new org.json.JSONObject().put("feat", new org.json.JSONObject()
+                    .put("att", "writtenForm").put("val", rows[i][0])));
+            entry.put("feat", new org.json.JSONArray().put(new org.json.JSONObject()
+                    .put("att", "origin").put("val", rows[i][1])));
+            entry.put("Sense", new org.json.JSONObject().put("val", "1").put("feat", new org.json.JSONObject()
+                    .put("att", "definition").put("val", "完整词条释义")));
+            entries.put(entry);
+        }
+        org.json.JSONObject document = new org.json.JSONObject().put("LexicalResource", new org.json.JSONObject()
+                .put("Lexicon", new org.json.JSONObject().put("LexicalEntry", entries)));
+        File file = new File(Fixtures.APP.getCacheDir(), "phrase-components.zip");
+        try (java.util.zip.ZipOutputStream zip = new java.util.zip.ZipOutputStream(new FileOutputStream(file))) {
+            zip.putNextEntry(new java.util.zip.ZipEntry("dictionary.json"));
+            zip.write(document.toString().getBytes(StandardCharsets.UTF_8));
+            zip.closeEntry();
+        }
+        Fixtures.install(store, file, 4);
+        Candidate component = candidates("일산화", true, false, false).get(0);
+        assertEquals("一酸化", component.origin());
+        assertTrue(component.definition().contains("일산화-탄소"));
+        assertTrue(component.definition().contains("完整词条释义"));
+        assertEquals("internet", candidates("인터넷", true, false, false).get(0).origin());
+        assertEquals("放送", candidates("방송", true, false, false).get(0).origin());
+        assertTrue(candidates("아이스", true, false, false).isEmpty());
+        List<Candidate> standalone = candidates("탄소", true, false, false);
+        assertEquals(1, standalone.size());
+        assertEquals("炭素", standalone.get(0).origin());
     }
 
     @Test public void fullPublishedInputs() {

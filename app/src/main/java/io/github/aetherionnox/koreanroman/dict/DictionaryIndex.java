@@ -6,6 +6,7 @@ import android.database.sqlite.SQLiteStatement;
 
 import io.github.aetherionnox.koreanroman.core.Candidate;
 import io.github.aetherionnox.koreanroman.core.Origin;
+import io.github.aetherionnox.koreanroman.core.PhraseComponents;
 import io.github.aetherionnox.koreanroman.core.Romanizer;
 
 import org.json.JSONArray;
@@ -19,7 +20,7 @@ import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.function.IntConsumer;
+
 
 final class DictionaryIndex implements AutoCloseable {
     enum Source { RR2000, MOE1959, PINYIN, LOAN, HANJA, HANGUL }
@@ -33,6 +34,7 @@ final class DictionaryIndex implements AutoCloseable {
     private static final int VERSION = 1;
     private static final int MAX_MATCHES = 32;
     private final SQLiteDatabase db;
+    private final boolean hasComponents;
 
     DictionaryIndex(File index) {
         db = SQLiteDatabase.openDatabase(index.getPath(), null,
@@ -41,10 +43,15 @@ final class DictionaryIndex implements AutoCloseable {
             db.close();
             throw new IllegalStateException("词典索引版本已更改，请重新建立索引");
         }
+        try (Cursor table = db.rawQuery("SELECT 1 FROM sqlite_master WHERE type='table' AND name='components'", null)) {
+            hasComponents = table.moveToFirst();
+        }
     }
 
+    interface Progress { void update(String phase, int rows, int percent); }
+
     static int build(File index, File source, boolean zip, String name, Pinyin pinyin,
-                     IntConsumer progress) throws IOException {
+                     Progress progress) throws IOException {
         try (SQLiteDatabase db = SQLiteDatabase.openOrCreateDatabase(index, null)) {
             db.execSQL("PRAGMA temp_store=FILE");
             db.execSQL("PRAGMA cache_size=-8000");
@@ -55,22 +62,37 @@ final class DictionaryIndex implements AutoCloseable {
                     + " raw_origin TEXT NOT NULL, senses TEXT NOT NULL, forms TEXT NOT NULL)");
             db.execSQL("CREATE TABLE variants (entry INTEGER NOT NULL, variant INTEGER NOT NULL,"
                     + " segments TEXT NOT NULL, PRIMARY KEY(entry,variant)) WITHOUT ROWID");
+            db.execSQL("CREATE TABLE components (entry INTEGER NOT NULL, part INTEGER NOT NULL,"
+                    + " word TEXT NOT NULL, segments TEXT NOT NULL, evidence TEXT NOT NULL)");
             db.execSQL("CREATE TABLE lookup (kind INTEGER NOT NULL, key TEXT NOT NULL, weight INTEGER NOT NULL,"
                     + " entry INTEGER NOT NULL, variant INTEGER NOT NULL)");
             db.beginTransaction();
             try (SQLiteStatement words = db.compileStatement("INSERT INTO words VALUES (?,?,?,?,?,?,?,?,?,?,?,?)");
                  SQLiteStatement variants = db.compileStatement("INSERT INTO variants VALUES (?,?,?)");
-                 SQLiteStatement keys = db.compileStatement("INSERT INTO lookup VALUES (?,?,?,?,?)")) {
+                 LookupBatch keys = new LookupBatch(db);
+                 SQLiteStatement components = db.compileStatement("INSERT INTO components VALUES (?,?,?,?,?)")) {
                 int[] count = {0};
+                long[] work = {0, 0};
+                progress.update("处理词条", 0, 0);
                 java.util.function.Consumer<DictionarySources.Word> onEntry = row -> {
                     int id = ++count[0];
                     putWord(row, id, pinyin, words, variants, keys);
-                    if ((id & 511) == 0) progress.accept(id);
+                    putComponents(row, id, components);
+                    if ((id & 255) == 0) {
+                        long done = zip ? work[0] : id;
+                        int percent = work[1] > 0 ? (int) Math.min(98, (double) done / work[1] * 98) : 0;
+                        progress.update("处理词条", id, percent);
+                    }
                 };
-                if (zip) DictionarySources.zip(source, onEntry);
-                else DictionarySources.sqlite(source, onEntry);
+                if (zip) DictionarySources.zip(source, onEntry, (done, total) -> {
+                    work[0] = done;
+                    work[1] = total;
+                });
+                else DictionarySources.sqlite(source, onEntry, total -> work[1] = total);
+                keys.flush();
                 if (count[0] == 0) throw new IOException("词典为空");
-                progress.accept(count[0]);
+                progress.update("建立查询索引", count[0], 99);
+                db.execSQL("CREATE INDEX component_word ON components (word,entry,part)");
                 db.execSQL("CREATE INDEX lookup_prefix ON lookup (kind,key,weight,entry,variant)");
                 db.execSQL("INSERT INTO metadata VALUES (?,?)", new Object[]{name, count[0]});
                 db.setVersion(VERSION);
@@ -83,7 +105,7 @@ final class DictionaryIndex implements AutoCloseable {
     }
 
     private static void putWord(DictionarySources.Word row, int id, Pinyin pinyin,
-                                SQLiteStatement words, SQLiteStatement variants, SQLiteStatement keys) {
+                                SQLiteStatement words, SQLiteStatement variants, LookupBatch keys) {
         String surface = row.headword().trim().replace("^", " ").replace("-", "");
         if (surface.isEmpty()) surface = row.headword().trim();
         JSONArray senses = new JSONArray();
@@ -125,12 +147,74 @@ final class DictionaryIndex implements AutoCloseable {
             Map<Key, Integer> aliases = new LinkedHashMap<>(common);
             putOrigins(aliases, pinyin, pieces);
             for (Map.Entry<Key, Integer> alias : aliases.entrySet()) {
-                keys.bindLong(1, alias.getKey().source.ordinal());
-                keys.bindString(2, alias.getKey().text);
-                keys.bindLong(3, alias.getValue());
-                keys.bindLong(4, id);
-                keys.bindLong(5, i);
-                keys.executeInsert();
+                keys.add(alias.getKey(), alias.getValue(), id, i);
+            }
+        }
+    }
+
+    private static final class LookupBatch implements AutoCloseable {
+        private static final int ROWS = 100;
+        private final SQLiteStatement batch, single;
+        private final Key[] tailKeys = new Key[ROWS];
+        private final int[][] tailValues = new int[ROWS][3];
+        private int pending;
+
+        LookupBatch(SQLiteDatabase db) {
+            String slots = android.text.TextUtils.join(",", Collections.nCopies(ROWS, "(?,?,?,?,?)"));
+            batch = db.compileStatement("INSERT INTO lookup VALUES " + slots);
+            single = db.compileStatement("INSERT INTO lookup VALUES (?,?,?,?,?)");
+        }
+
+        void add(Key key, int weight, int id, int variant) {
+            tailKeys[pending] = key;
+            int[] values = tailValues[pending];
+            values[0] = weight;
+            values[1] = id;
+            values[2] = variant;
+            int start = pending++ * 5 + 1;
+            batch.bindLong(start, key.source.ordinal());
+            batch.bindString(start + 1, key.text);
+            batch.bindLong(start + 2, weight);
+            batch.bindLong(start + 3, id);
+            batch.bindLong(start + 4, variant);
+            if (pending == ROWS) {
+                batch.execute();
+                pending = 0;
+            }
+        }
+
+        void flush() {
+            for (int i = 0; i < pending; i++) {
+                single.bindLong(1, tailKeys[i].source.ordinal());
+                single.bindString(2, tailKeys[i].text);
+                for (int field = 0; field < 3; field++) single.bindLong(field + 3, tailValues[i][field]);
+                single.execute();
+            }
+            pending = 0;
+        }
+
+        @Override public void close() {
+            batch.close();
+            single.close();
+        }
+    }
+
+    private static void putComponents(DictionarySources.Word row, int id, SQLiteStatement insert) {
+        String title = row.headword();
+        if (title.length() > 22 || title.chars().allMatch(io.github.aetherionnox.koreanroman.core.Hangul::isSyllable)) return;
+        int part = 0;
+        for (String origin : row.origins()) {
+            for (PhraseComponents.Component component : PhraseComponents.extract(row.headword(), origin)) {
+                if (component.segments().isEmpty()) continue;
+                JSONArray wire = new JSONArray();
+                for (Origin.Segment piece : component.segments()) wire.put(new JSONArray().put(piece.start())
+                        .put(piece.end()).put(piece.kind().ordinal()).put(piece.spelling()));
+                insert.bindLong(1, id);
+                insert.bindLong(2, ++part);
+                insert.bindString(3, component.word());
+                insert.bindString(4, wire.toString());
+                insert.bindString(5, row.headword().replace('^', ' ') + " (" + origin + ")");
+                insert.executeInsert();
             }
         }
     }
@@ -215,6 +299,11 @@ final class DictionaryIndex implements AutoCloseable {
             if (raw.codePoints().anyMatch(c -> c >= 0xAC00 && c <= 0xD7A3))
                 find(results, Source.HANGUL, Pinyin.koreanKey(raw), 0, exactOnly);
         }
+        if (korean) {
+            String composed = raw.codePoints().anyMatch(c -> c >= 0xAC00 && c <= 0xD7A3)
+                    ? raw : Romanizer.compose(raw, scheme);
+            if (!composed.isEmpty()) findComponents(results, composed);
+        }
         if (pinyin) {
             if (raw.codePoints().anyMatch(Origin::isHanja))
                 find(results, Source.HANJA, Pinyin.koreanKey(raw), 0, exactOnly);
@@ -224,6 +313,28 @@ final class DictionaryIndex implements AutoCloseable {
         List<Match> sorted = new ArrayList<>(results.values());
         sorted.sort(Comparator.comparingInt(Match::score));
         return sorted.size() <= MAX_MATCHES ? sorted : new ArrayList<>(sorted.subList(0, MAX_MATCHES));
+    }
+
+    private void findComponents(Map<Identity, Match> out, String word) {
+        // Existing indices remain readable until the user elects to rebuild them.
+        if (!hasComponents) return;
+        String key = Pinyin.koreanKey(word);
+        try (Cursor existing = db.rawQuery("SELECT 1 FROM lookup WHERE kind=? AND key=? LIMIT 1",
+                new String[]{Integer.toString(Source.HANGUL.ordinal()), key})) {
+            if (existing.moveToFirst()) return;
+        }
+        try (Cursor c = db.rawQuery("SELECT c.entry,c.part,c.word,c.segments,c.evidence,w.homonym,"
+                + "w.target,w.language,w.definition,w.native_status FROM components c JOIN words w ON w.id=c.entry"
+                + " WHERE c.word=? ORDER BY c.entry,c.part LIMIT 24", new String[]{word})) {
+            while (c.moveToNext()) {
+                Identity identity = new Identity(c.getLong(0), -c.getInt(1));
+                String definition = "来源词条：" + c.getString(4) + " · 词义属于完整词条：" + c.getString(8);
+                Candidate candidate = new Candidate(identity.word, identity.variant, c.getString(2), "",
+                        c.getString(5), c.getString(6), c.getString(7), definition, c.getString(9),
+                        decodeSegments(c.getString(3)));
+                out.put(identity, new Match(candidate, true, 1000 + out.size()));
+            }
+        }
     }
 
     private void find(Map<Identity, Match> out, Source source, String key, int priority, boolean exactOnly) {
