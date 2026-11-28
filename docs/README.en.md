@@ -1,0 +1,26 @@
+# Korean Roman IME 1.0.0
+
+[简体中文](../README.md) · [繁體中文](README.zh-Hant.md) · [English](README.en.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
+
+Korean input for Android 7.0 and later, with a Latin QWERTY keyboard and offline dictionary suggestions.
+
+Choose the with-dictionary or without-dictionary APK. Both retain Japanese reading data for use with your own Korean dictionary. Each of the three lookup channels and each of their fuzzy modes has its own switch, enabled by default.
+
+## Install and switch languages
+
+1. Install the [1.0.0 APK](https://github.com/aetherion-nox/Korean-Roman-IME/releases/tag/v1.0.0). Open the app, tap **Enable keyboard**, and choose it under **Switch keyboard**.
+2. Under **Interface language / Language**, select 简体中文, 繁體中文, English, 日本語, or 한국어. Open the same list with **UI** in the toolbar or by holding the Korean/English key. A short tap still switches Korean and English typing.
+3. Type `hanguk` for 한국, `jingji` for 경제, `hatten` for 발전 (發展), or `computer` for 컴퓨터.
+
+## Dictionary and lookup
+
+- The GitHub APK includes the exact Web Annotator 1.1.24 dictionary archive (56,555 entries). Initial setup unpacks and indexes it locally. Entries become searchable as they are imported. The APK is about 168 MiB. Indexing needs additional storage.
+- Use **Import or replace dictionary** to load an official NIKL JSON ZIP or an extracted `hanja_dict.db`. Use **Restore built-in dictionary** to return to the included dataset. Same-signer updates keep your selected dictionary and preferences.
+- Pinyin, Japanese romaji, and Latin loanword lookup are enabled by default and can be switched off separately. 「拼」, 「日」, and 「外」 identify their respective lookup channels.
+- Japanese romaji looks up shared kanji and offers the corresponding Korean entry. For example, `kekkon` and fuzzy `kekon` can find 결혼 (結婚), and `tokyo` can find 동경 (東京). Geminate consonants, the katakana long mark, and hiragana long vowels have separate fuzzy switches. Coverage depends on matching kanji in the Korean dictionary.
+
+## Typing controls
+
+Choose the 1959 or 2000 Korean romanization, use separate jamo or strict transliteration, and use the **Split** key to choose a Hangul syllable boundary. Hold a candidate to select its origin or conjugation where available. Use a short tap to commit its default form. Hold backspace to repeat, or drag **↕** to raise the keyboard.
+
+[Data sources and licenses](../README.md#内置数据来源) · [Tests](TEST_RESULTS.md)

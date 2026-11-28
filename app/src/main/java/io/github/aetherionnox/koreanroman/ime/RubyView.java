@@ -111,7 +111,12 @@ final class RubyView extends View {
             drawBadge(canvas, "拼", centerX, centerY, radius);
             centerY += radius * 2 + Ui.dp(getContext(), 1);
         }
-        if ((badges & DictionaryStore.LOAN_BADGE) != 0) drawBadge(canvas, "外", centerX, centerY, radius);
+        if ((badges & DictionaryStore.LOAN_BADGE) != 0) {
+            drawBadge(canvas, "外", centerX, centerY, radius);
+            centerY += radius * 2 + Ui.dp(getContext(), 1);
+        }
+        if ((badges & DictionaryStore.JAPANESE_BADGE) != 0)
+            drawBadge(canvas, "日", centerX, centerY, radius);
     }
 
     private void drawBadge(Canvas canvas, String label, float x, float y, float radius) {

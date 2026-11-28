@@ -1,0 +1,130 @@
+package io.github.aetherionnox.koreanroman.dict;
+
+import android.content.Context;
+import android.os.CancellationSignal;
+import android.util.AtomicFile;
+
+import io.github.aetherionnox.koreanroman.core.FuzzyConfig;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.io.RandomAccessFile;
+import java.nio.charset.StandardCharsets;
+import java.text.Normalizer;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
+
+final class JapaneseReadings {
+    private static final String EXACT = "japanese-exact.tsv";
+    private static final String FOLDED = "japanese-folded.tsv";
+    private static final int ROW_LIMIT = 160;
+    private static final int ALL_RULES = 7;
+    private final File exact;
+    private final File folded;
+
+    static JapaneseReadings prepare(Context context, File root) throws IOException {
+        // Version the cache separately from the user-replaceable Korean dictionary.
+        File exact = prepareFile(context, root, EXACT);
+        File folded = prepareFile(context, root, FOLDED);
+        return exact == null || folded == null ? null : new JapaneseReadings(exact, folded);
+    }
+
+    private static File prepareFile(Context context, File root, String name) throws IOException {
+        File file = new File(root, "jmdict-20261123-" + name);
+        if (file.isFile()) return file;
+        InputStream input;
+        try {
+            input = context.getAssets().open(name);
+        } catch (java.io.FileNotFoundException absent) {
+            return null;
+        }
+        try (InputStream in = input) {
+            AtomicFile destination = new AtomicFile(file);
+            FileOutputStream out = destination.startWrite();
+            try {
+                byte[] buffer = new byte[65536];
+                int count;
+                while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
+                destination.finishWrite(out);
+            } catch (IOException | RuntimeException error) {
+                destination.failWrite(out);
+                throw error;
+            }
+        }
+        return file;
+    }
+
+    JapaneseReadings(File exact, File folded) {
+        this.exact = exact;
+        this.folded = folded;
+    }
+
+    static String normalize(String raw) {
+        String text = Normalizer.normalize(raw.toLowerCase(Locale.ROOT), Normalizer.Form.NFKD)
+                .replaceAll("\\p{M}+", "").replace("'", "").replace("’", "");
+        return text.matches("[a-z-]{2,64}") ? text : "";
+    }
+
+    static String fold(String word, int rules) {
+        if ((rules & 1) != 0) word = word.replace("tch", "ch")
+                .replaceAll("([bcdfghjklmpqrstvwxyz])\\1+", "$1");
+        if ((rules & 2) != 0) word = word.replace("-", "");
+        if ((rules & 4) != 0) word = word.replaceAll("(o)[ou]|(e)[ei]|(a)a|(i)i|(u)u", "$1$2$3$4$5");
+        return word;
+    }
+
+    Map<String, Integer> find(String raw, boolean fuzzy, boolean exactOnly, FuzzyConfig options,
+                              CancellationSignal signal) {
+        Map<String, Integer> result = new LinkedHashMap<>();
+        String needle = normalize(raw);
+        if (needle.isEmpty()) return result;
+        int rules = (options.enabled(FuzzyConfig.Rule.JP_GEMINATE) ? 1 : 0)
+                | (options.enabled(FuzzyConfig.Rule.JP_KATAKANA) ? 2 : 0)
+                | (options.enabled(FuzzyConfig.Rule.JP_HIRAGANA) ? 4 : 0);
+        if (fuzzy && rules == 0) return result;
+        String probe = fuzzy ? fold(needle, ALL_RULES) : needle;
+        if (probe.length() < 2) return result;
+        String comparison = fuzzy ? fold(needle, rules) : needle;
+        try (RandomAccessFile file = new RandomAccessFile(fuzzy ? folded : exact, "r")) {
+            file.seek(lowerBound(file, probe + "\t"));
+            for (int i = 0; i < ROW_LIMIT; i++) {
+                if (signal != null) signal.throwIfCanceled();
+                String row = file.readLine();
+                if (row == null || !row.startsWith(probe)) break;
+                String[] fields = row.split("\t");
+                if (fields.length != (fuzzy ? 3 : 2)) continue;
+                String reading = fields[fuzzy ? 1 : 0];
+                String key = fuzzy ? fold(reading, rules) : reading;
+                if (fuzzy && reading.startsWith(needle)) continue;
+                if (!key.equals(comparison) && (exactOnly || !key.startsWith(comparison))) continue;
+                String hanja = new String(fields[fields.length - 1].getBytes(StandardCharsets.ISO_8859_1),
+                        StandardCharsets.UTF_8);
+                int quality = (fuzzy ? 4 : 0) + (key.equals(comparison) ? 0 : 1);
+                result.merge(hanja, quality, Math::min);
+            }
+        } catch (IOException unavailable) {
+            // A missing reading index leaves the configured Korean, pinyin and loan channels usable.
+        }
+        return result;
+    }
+
+    private static long lowerBound(RandomAccessFile file, String key) throws IOException {
+        long low = 0, high = file.length();
+        while (low < high) {
+            long mid = (low + high) >>> 1;
+            if (mid == 0) file.seek(0);
+            else {
+                file.seek(mid - 1);
+                if (file.read() != '\n') file.readLine();
+            }
+            long start = file.getFilePointer();
+            String line = start < high ? file.readLine() : null;
+            if (line == null || line.compareTo(key) >= 0) high = mid;
+            else low = file.getFilePointer();
+        }
+        return low;
+    }
+}

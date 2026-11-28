@@ -22,7 +22,7 @@ final class Ui {
 
     static TextView label(Context context, String text, float size) {
         TextView label = new TextView(context);
-        label.setText(text);
+        label.setText(io.github.aetherionnox.koreanroman.UiLanguage.text(context, text));
         label.setTextSize(size);
         label.setTextColor(0xFF152540);
         label.setGravity(Gravity.CENTER);

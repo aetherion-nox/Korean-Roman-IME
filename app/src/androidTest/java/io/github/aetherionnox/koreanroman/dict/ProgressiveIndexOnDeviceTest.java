@@ -107,7 +107,7 @@ public final class ProgressiveIndexOnDeviceTest {
                 assertFalse(ready.spellingPending());
                 assertEquals("컴퓨터", find(ready, "puter").get(0).candidate().word());
                 assertTrue(ready.searchFuzzy("kompyuter", Romanizer.Scheme.RR2000,
-                        false, false, true, FuzzyConfig.DEFAULT, java.util.Collections.emptyList(), null).stream()
+                        false, false, true, FuzzyConfig.DEFAULT, java.util.Collections.emptyList(), null, null).stream()
                         .anyMatch(hit -> hit.candidate().word().equals("컴퓨터")));
             }
             Log.i("RomanDemoTest", "progressive synthetic rows=" + words + " baseMs=" + baseMs
@@ -205,7 +205,7 @@ public final class ProgressiveIndexOnDeviceTest {
 
     private static List<DictionaryIndex.Match> find(DictionaryIndex dictionary, String key) {
         return dictionary.search(key, Romanizer.Scheme.RR2000, false, false, true,
-                false, FuzzyConfig.DEFAULT, null);
+                false, FuzzyConfig.DEFAULT, null, null);
     }
 
     private static void entry(ZipOutputStream zip, int id, String word, String origin) throws Exception {

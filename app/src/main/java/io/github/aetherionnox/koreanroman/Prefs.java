@@ -22,6 +22,10 @@ public final class Prefs {
         density = context.getResources().getDisplayMetrics().density;
     }
 
+    public UiLanguage uiLanguage() {
+        return value(UiLanguage.KEY, UiLanguage.values(), UiLanguage.SIMPLIFIED);
+    }
+
     public Romanizer.Scheme scheme() {
         return value("scheme", Romanizer.Scheme.values(), Romanizer.Scheme.RR2000);
     }

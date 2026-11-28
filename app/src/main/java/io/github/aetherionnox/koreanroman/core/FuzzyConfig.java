@@ -10,6 +10,7 @@ public final class FuzzyConfig {
     public static final String PINYIN = "fuzzy.pinyin";
     public static final String ENGLISH = "fuzzy.english";
     public static final String KOREAN = "fuzzy.korean";
+    public static final String JAPANESE = "fuzzy.japanese";
     public static final String SPELL = "fuzzy.english.spell";
     public static final String SOUND = "fuzzy.english.sound";
     public static final String EQUIVALENTS = "fuzzy.english.equivalents";
@@ -44,7 +45,9 @@ public final class FuzzyConfig {
         OE_WE(KOREAN, "oe ↔ we"), WAE_WE(KOREAN, "wae ↔ we"),
         G_K(KOREAN, "g ↔ k"), D_T(KOREAN, "d ↔ t"), B_P(KOREAN, "b ↔ p"),
         J_CH(KOREAN, "j ↔ ch"), R_L_KO(KOREAN, "r ↔ l"), SI_SHI(KOREAN, "si ↔ shi"),
-        N_NG(KOREAN, "n ↔ ng");
+        N_NG(KOREAN, "n ↔ ng"),
+        JP_GEMINATE(JAPANESE, "促音（っ）"), JP_KATAKANA(JAPANESE, "片假名长音（ー）"),
+        JP_HIRAGANA(JAPANESE, "平假名长音");
 
         public final String group;
         public final String label;
@@ -67,7 +70,7 @@ public final class FuzzyConfig {
 
     public static FuzzyConfig snapshot(Predicate<String> enabled, Strength strength) {
         Map<String, Boolean> settings = new LinkedHashMap<>();
-        for (String key : new String[]{MASTER, PINYIN, ENGLISH, KOREAN, SPELL, SOUND, EQUIVALENTS, PREFIX})
+        for (String key : new String[]{MASTER, PINYIN, ENGLISH, KOREAN, JAPANESE, SPELL, SOUND, EQUIVALENTS, PREFIX})
             settings.put(key, enabled.test(key));
         for (Rule rule : Rule.values()) settings.put(rule.key(), enabled.test(rule.key()));
         return new FuzzyConfig(settings, strength);

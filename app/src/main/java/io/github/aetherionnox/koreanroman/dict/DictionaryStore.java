@@ -37,6 +37,9 @@ public final class DictionaryStore {
     }
     public static final int PINYIN_BADGE = 1;
     public static final int LOAN_BADGE = 2;
+    public static final int JAPANESE_BADGE = 4;
+    private static final String BUILTIN = "builtin-hanja.zip";
+    private JapaneseReadings japanese;
     public record ChannelMatch(String channel, int tier, int position) {}
     public record Hit(Candidate candidate, boolean exact, int badges, List<ChannelMatch> channels) {}
     public record Sense(String number, String definition) {}
@@ -101,17 +104,31 @@ public final class DictionaryStore {
 
     public List<Hit> find(String raw, Romanizer.Scheme scheme, boolean korean, boolean pinyin, boolean loan,
                           boolean exactOnly, long revision, FuzzyConfig options, CancellationSignal signal) {
+        return find(raw, scheme, korean, pinyin, loan, false, exactOnly, revision, options, signal);
+    }
+
+    public List<Hit> find(String raw, Romanizer.Scheme scheme, boolean korean, boolean pinyin, boolean loan,
+                          boolean useJapanese, boolean exactOnly, long revision, FuzzyConfig options,
+                          CancellationSignal signal) {
         synchronized (access) {
             if (index == null || status.revision != revision) return Collections.emptyList();
-            return hits(index.search(raw, scheme, korean, pinyin, loan, exactOnly, options, signal));
+            return hits(index.search(raw, scheme, korean, pinyin, loan, exactOnly, options,
+                    useJapanese ? japanese : null, signal));
         }
     }
 
     public List<Hit> findFuzzy(String raw, Romanizer.Scheme scheme, boolean roman, boolean pinyin, boolean loan,
                                long revision, FuzzyConfig options, List<Hit> normal, CancellationSignal signal) {
+        return findFuzzy(raw, scheme, roman, pinyin, loan, false, revision, options, normal, signal);
+    }
+
+    public List<Hit> findFuzzy(String raw, Romanizer.Scheme scheme, boolean roman, boolean pinyin, boolean loan,
+                               boolean useJapanese, long revision, FuzzyConfig options, List<Hit> normal,
+                               CancellationSignal signal) {
         synchronized (access) {
             if (index == null || status.revision != revision) return Collections.emptyList();
-            return hits(index.searchFuzzy(raw, scheme, roman, pinyin, loan, options, normal, signal));
+            return hits(index.searchFuzzy(raw, scheme, roman, pinyin, loan, options, normal,
+                    useJapanese ? japanese : null, signal));
         }
     }
 
@@ -155,6 +172,18 @@ public final class DictionaryStore {
 
     public boolean importFile(Uri uri, String name) {
         return submit(() -> install(name, uri, false));
+    }
+
+    public boolean hasBuiltin() {
+        try {
+            return java.util.Arrays.asList(context.getAssets().list("")).contains(BUILTIN);
+        } catch (IOException unavailable) {
+            return false;
+        }
+    }
+
+    public boolean restoreBuiltin() {
+        return hasBuiltin() && submit(() -> install("hanja_dict.db", null, false));
     }
 
     public boolean rebuild() {
@@ -208,6 +237,11 @@ public final class DictionaryStore {
     }
 
     private void load() throws IOException {
+        try {
+            japanese = JapaneseReadings.prepare(context, root);
+        } catch (IOException unavailable) {
+            android.util.Log.w("RomanIME", "Could not prepare Japanese reading index", unavailable);
+        }
         File active = readPointer(pointer);
         File target = readPointer(pending);
         DictionaryIndex.Info info = null;
@@ -240,6 +274,10 @@ public final class DictionaryStore {
         }
         pending.delete();
         clearPrevious(active);
+        if (active == null && !pointer.getBaseFile().isFile() && hasBuiltin()) {
+            install("hanja_dict.db", null, false);
+            return;
+        }
         if (info != null && index.spellingPending()) {
             finishSpelling(new File(active, "index.db"), info.name(), info.words());
         }
@@ -270,6 +308,13 @@ public final class DictionaryStore {
                     Os.link(existing.getPath(), original.getPath());
                 } catch (ErrnoException unsupported) {
                     try (InputStream contents = new FileInputStream(existing)) { copy(contents, original); }
+                }
+            } else if (input == null) {
+                try (var archive = new java.util.zip.ZipInputStream(context.getAssets().open(BUILTIN))) {
+                    var member = archive.getNextEntry();
+                    if (member == null || !member.getName().equals("hanja_dict.db"))
+                        throw new IOException("内置词典格式错误");
+                    copy(archive, original);
                 }
             } else {
                 try (InputStream contents = context.getContentResolver().openInputStream(input)) {

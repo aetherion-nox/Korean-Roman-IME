@@ -25,6 +25,7 @@ import io.github.aetherionnox.koreanroman.core.Conjugator;
 import android.widget.Toast;
 
 import io.github.aetherionnox.koreanroman.Prefs;
+import io.github.aetherionnox.koreanroman.UiLanguage;
 import io.github.aetherionnox.koreanroman.core.Candidate;
 import io.github.aetherionnox.koreanroman.core.Romanizer;
 
@@ -83,13 +84,15 @@ final class KeyboardView extends LinearLayout {
         LinearLayout toolbar = row();
         scheme = key(toolbar, "2000", "scheme", "切换罗马字方案", 1.15f, Ui.LIGHT, 13);
         language = key(toolbar, "韩", "language", "切换韩语或英文", 0.8f, Ui.ACTIVE, 15);
+        language.setOnLongClickListener(v -> { action.accept("ui-language"); return true; });
+        key(toolbar, "UI", "ui-language", UiLanguage.LANGUAGE_NAMES, 0.8f, Ui.LIGHT, 12);
         jamo = key(toolbar, "字母", "jamo", "切换独立字母模式", 1.1f, Ui.LIGHT, 13);
         paste = key(toolbar, "粘贴", "paste", "粘贴查词", 1.1f, Ui.LIGHT, 13);
         key(toolbar, "分字", "split", "查看分字候选", 0.9f, Ui.LIGHT, 12);
         key(toolbar, "◉", "picker", "系统输入法切换", 0.8f, Ui.LIGHT, 17);
         key(toolbar, "⚙", "settings", "输入法设置", 0.8f, Ui.LIGHT, 18);
         TextView grip = key(toolbar, "↕", "move-keyboard", "上下拖动键盘", 0.8f, Ui.MUTED, 17);
-        grip.setOnClickListener(v -> Toast.makeText(context, "按住 ↕ 上下拖动键盘", Toast.LENGTH_SHORT).show());
+        grip.setOnClickListener(v -> Toast.makeText(context, t("按住 ↕ 上下拖动键盘"), Toast.LENGTH_SHORT).show());
         grip.setOnTouchListener(new PositionDrag(savePosition));
         addView(toolbar, new LayoutParams(LayoutParams.MATCH_PARENT, dp(38)));
 
@@ -269,7 +272,7 @@ final class KeyboardView extends LinearLayout {
                     : new KeyWithHint(getContext(), label, size, alternate);
         }
         key.setBackground(Ui.tile(getContext(), color, 7));
-        key.setContentDescription(accessible);
+        key.setContentDescription(t(accessible));
         key.setFocusable(true);
         key.setOnClickListener(v -> {
             if (code.equals("symbols") || code.equals("more-symbols") || code.equals("letters")) {
@@ -434,7 +437,7 @@ final class KeyboardView extends LinearLayout {
     void setMode(boolean rr, boolean english, boolean standalone, boolean locked) {
         romanScheme = rr ? Romanizer.Scheme.RR2000 : Romanizer.Scheme.MOE1959;
         scheme.setText(rr ? "2000" : "1959");
-        language.setText(english ? "ABC" : "韩");
+        language.setText(english ? "ABC" : t("韩"));
         language.setBackground(Ui.tile(getContext(), english ? Ui.MUTED : Ui.ACTIVE, 7));
         jamo.setBackground(Ui.tile(getContext(), standalone && !english ? Ui.ACTIVE : Ui.LIGHT, 7));
         paste.setEnabled(!locked);
@@ -475,7 +478,7 @@ final class KeyboardView extends LinearLayout {
     private void updateExpandButton() {
         expandCandidates.setVisibility(candidateItems.size() > 1 ? VISIBLE : GONE);
         expandCandidates.setText(candidatesExpanded ? "⌃" : "⌄");
-        expandCandidates.setContentDescription(candidatesExpanded ? "收起候选" : "展开候选");
+        expandCandidates.setContentDescription(t(candidatesExpanded ? "收起候选" : "展开候选"));
     }
 
     private void showCandidatePanel() {
@@ -574,6 +577,8 @@ final class KeyboardView extends LinearLayout {
         return true;
     }
 
+    private String t(String value) { return UiLanguage.text(getContext(), value); }
+
     void showPanel(String title, Consumer<LinearLayout> contents) {
         showPanel(title, body -> {}, contents);
     }
@@ -625,8 +630,8 @@ final class KeyboardView extends LinearLayout {
         LinearLayout styles = row();
         styles.setBaselineAligned(false);
         Switch subject = new Switch(getContext());
-        subject.setText("主语敬语 -(으)시");
-        subject.setContentDescription("主语敬语 -(으)시");
+        subject.setText(t("主语敬语 -(으)시"));
+        subject.setContentDescription(t("主语敬语 -(으)시"));
         subject.setTextSize(14);
         subject.setPadding(dp(4), 0, dp(4), 0);
         subject.setMinHeight(dp(32));

@@ -33,7 +33,7 @@ import io.github.aetherionnox.koreanroman.core.Hangul;
 
 
 final class DictionaryIndex implements AutoCloseable {
-    enum Source { RR2000, MOE1959, PINYIN, LOAN, HANJA, HANGUL }
+    enum Source { RR2000, MOE1959, PINYIN, LOAN, HANJA, HANGUL, JAPANESE }
     record Quality(int tier, int position) implements Comparable<Quality> {
         @Override public int compareTo(Quality other) {
             int order = Integer.compare(tier, other.tier);
@@ -47,7 +47,9 @@ final class DictionaryIndex implements AutoCloseable {
             for (Source source : new Source[]{Source.RR2000, Source.MOE1959, Source.HANGUL})
                 if (quality.equals(channels.get(source))) return 0;
             int flags = quality.equals(channels.get(Source.PINYIN)) ? DictionaryStore.PINYIN_BADGE : 0;
-            return quality.equals(channels.get(Source.LOAN)) ? flags | DictionaryStore.LOAN_BADGE : flags;
+            if (quality.equals(channels.get(Source.LOAN))) flags |= DictionaryStore.LOAN_BADGE;
+            if (quality.equals(channels.get(Source.JAPANESE))) flags |= DictionaryStore.JAPANESE_BADGE;
+            return flags;
         }
     }
     record Key(Source source, String text) {}
@@ -419,7 +421,7 @@ final class DictionaryIndex implements AutoCloseable {
     }
 
     List<Match> search(String raw, Romanizer.Scheme scheme, boolean korean, boolean pinyin, boolean loan,
-                       boolean exactOnly, FuzzyConfig options, CancellationSignal signal) {
+                       boolean exactOnly, FuzzyConfig options, JapaneseReadings japanese, CancellationSignal signal) {
         List<Key> inputs = new ArrayList<>();
         String roman = Pinyin.latinKey(raw);
         boolean hangul = raw.codePoints().anyMatch(Hangul::isSyllable);
@@ -444,6 +446,7 @@ final class DictionaryIndex implements AutoCloseable {
 
         RankedMatches ranked = new RankedMatches(MAX_MATCHES, Collections.emptySet());
         if (!inputs.isEmpty()) query(ranked, inputs, exactOnly, signal);
+        if (japanese != null) queryJapanese(ranked, japanese.find(raw, false, exactOnly, options, signal), signal);
         if (korean) {
             String composed = hangul ? raw : Romanizer.compose(raw, scheme);
             if (!composed.isEmpty()) findComponents(ranked, composed, signal);
@@ -452,7 +455,8 @@ final class DictionaryIndex implements AutoCloseable {
     }
 
     List<Match> searchFuzzy(String raw, Romanizer.Scheme scheme, boolean roman, boolean pinyin, boolean loan,
-                            FuzzyConfig options, List<DictionaryStore.Hit> normal, CancellationSignal signal) {
+                            FuzzyConfig options, List<DictionaryStore.Hit> normal, JapaneseReadings japanese,
+                            CancellationSignal signal) {
         List<FuzzyLookup.Probe> probes = FuzzyLookup.probes(db, hasSpellingIndex, raw, scheme,
                 roman, pinyin, loan, options, signal);
         Set<String> normalWords = new LinkedHashSet<>();
@@ -484,6 +488,8 @@ final class DictionaryIndex implements AutoCloseable {
                     + " GROUP BY k.entry,k.variant,k.kind) " + MATCH_COLUMNS;
             readMatches(ranked, sql, args, signal);
         }
+        if (japanese != null && options.enabled(FuzzyConfig.JAPANESE))
+            queryJapanese(ranked, japanese.find(raw, true, false, options, signal), signal);
         List<Match> combined = new ArrayList<>();
         for (DictionaryStore.Hit hit : normal) combined.add(ranked.forCandidate(hit.candidate()));
         for (Match match : ranked.matches()) if (match.quality().tier() > 0) combined.add(match);
@@ -598,6 +604,21 @@ final class DictionaryIndex implements AutoCloseable {
     private static final String MATCH_COLUMNS = "SELECT m.entry,m.variant,w.word,w.pos,w.homonym,w.target,w.language,"
             + "w.definition,w.native_status,v.segments,m.quality,m.kind FROM matched m"
             + " JOIN words w ON w.id=m.entry JOIN variants v ON v.entry=m.entry AND v.variant=m.variant";
+
+    private void queryJapanese(RankedMatches out, Map<String, Integer> readings, CancellationSignal signal) {
+        if (readings.isEmpty()) return;
+        List<String> args = new ArrayList<>();
+        readings.forEach((key, quality) -> {
+            args.add(key);
+            args.add(Integer.toString(quality));
+        });
+        String rows = android.text.TextUtils.join(",", Collections.nCopies(readings.size(), "(?,?)"));
+        String sql = "WITH inputs(key,quality) AS (VALUES " + rows + "), matched AS (SELECT k.entry,k.variant,"
+                + Source.JAPANESE.ordinal() + " AS kind, MIN(CAST(i.quality AS INTEGER)) AS quality"
+                + " FROM inputs i CROSS JOIN lookup k ON k.kind=" + Source.HANJA.ordinal() + " AND k.key=i.key"
+                + " GROUP BY k.entry,k.variant) " + MATCH_COLUMNS;
+        readMatches(out, sql, args, signal);
+    }
 
     private void query(RankedMatches out, List<Key> inputs, boolean exactOnly, CancellationSignal signal) {
         List<String> args = new ArrayList<>();

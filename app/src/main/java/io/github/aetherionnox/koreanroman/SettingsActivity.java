@@ -47,7 +47,7 @@ public final class SettingsActivity extends Activity {
     private DictionaryStore dictionary;
     private LinearLayout content;
     private TextView indexState;
-    private Button importButton, rebuildButton, deleteButton;
+    private Button importButton, restoreButton, rebuildButton, deleteButton;
     private Switch jamo;
     private Spinner schemeSelection, styleSelection;
     private SeekBar keyboardOffsetSlider;
@@ -97,10 +97,19 @@ public final class SettingsActivity extends Activity {
         TextView title = text("韩语罗马字输入法", 27);
         title.setTypeface(Typeface.DEFAULT_BOLD);
         content.addView(title);
-        TextView version = text("Android 输入法 · v0.1.15", 13);
+        TextView version = text("Android 输入法 · v1.0.0", 13);
         version.setTextColor(0xFF47576E);
         content.addView(version);
 
+        choice("界面语言 / Language", Arrays.stream(UiLanguage.values()).map(v -> v.label).toArray(String[]::new),
+                prefs.uiLanguage().ordinal(), selected -> {
+                    UiLanguage next = UiLanguage.values()[selected];
+                    if (next != prefs.uiLanguage()) {
+                        prefs.set(UiLanguage.KEY, next);
+                        recreate();
+                    }
+                });
+        content.addView(text(UiLanguage.LANGUAGE_NAMES, 11));
         LinearLayout system = new LinearLayout(this);
         Button enable = button("启用输入法", () -> startActivity(new Intent(Settings.ACTION_INPUT_METHOD_SETTINGS)));
         Button picker = button("切换输入法", () -> ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
@@ -116,7 +125,7 @@ public final class SettingsActivity extends Activity {
         test.setMinLines(2);
         test.setMaxLines(4);
         test.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
-        test.setHint("试试 hanguk、jingji 或 computer");
+        test.setHint(t("试试 hanguk、jingji 或 computer"));
         test.setPadding(dp(12), dp(9), dp(12), dp(9));
         GradientDrawable frame = new GradientDrawable();
         frame.setColor(Color.WHITE);
@@ -134,6 +143,7 @@ public final class SettingsActivity extends Activity {
                 i -> prefs.set("strict", i == 1));
         toggle("韩语罗马字候选", "roman", true);
         toggle("汉语拼音与汉字候选", "pinyin", true);
+        toggle("日语罗马音候选", "japanese", true);
         toggle("外来语原型候选", "loan", true);
         jamo = toggle("独立字母模式", "jamo", false);
 
@@ -143,6 +153,7 @@ public final class SettingsActivity extends Activity {
         LinearLayout badgeRules = settingsBranch(content, "显示候选词检索来源角标", "badge.enabled");
         toggleIn(badgeRules, "显示拼音角标「拼」", "badge.pinyin", true);
         toggleIn(badgeRules, "显示外来语角标「外」", "badge.loan", true);
+        toggleIn(badgeRules, "显示日语角标「日」", "badge.japanese", true);
 
         section("词源与活用");
         toggle("汉谚混写", "mixedHanja", false);
@@ -159,16 +170,18 @@ public final class SettingsActivity extends Activity {
         indexState.setPadding(0, dp(5), 0, dp(6));
         content.addView(indexState);
         importButton = fullButton("导入或替换词典", this::pickFile);
+        if (dictionary.hasBuiltin()) restoreButton = fullButton("恢复内置词典", () -> showBusy(dictionary.restoreBuiltin()));
         rebuildButton = fullButton("重新建立索引", () -> showBusy(dictionary.rebuild()));
         deleteButton = fullButton("删除词典", () -> new AlertDialog.Builder(this)
-                .setTitle("删除导入词典")
-                .setMessage("删除后可通过原文件重新导入。")
-                .setNegativeButton("取消", null)
-                .setPositiveButton("删除", (dialog, which) -> showBusy(dictionary.remove())).show());
+                .setTitle(t("删除导入词典"))
+                .setMessage(t("删除后可通过原文件重新导入。"))
+                .setNegativeButton(t("取消"), null)
+                .setPositiveButton(t("删除"), (dialog, which) -> showBusy(dictionary.remove())).show());
         TextView formats = text("支持国立国语院官方 JSON ZIP 和解压后的 hanja_dict.db。", 13);
         formats.setPadding(0, dp(5), 0, 0);
         formats.setTextColor(0xFF47576E);
         content.addView(formats);
+        fullButton("词典来源与许可", this::showDictionaryLicenses);
         content.requestFocus();
     }
 
@@ -186,6 +199,22 @@ public final class SettingsActivity extends Activity {
         prefs.stopObserving(syncKeyboardSettings);
         main.removeCallbacks(update);
         super.onStop();
+    }
+
+    private void showDictionaryLicenses() {
+        TextView sources = text("국립국어원 한국어기초사전 · CC BY-SA 2.0 KR\nhttps://krdict.korean.go.kr/\n"
+                + "https://creativecommons.org/licenses/by-sa/2.0/kr/\n\n"
+                + "Korean Web Annotator · hanja_dict.db\n"
+                + "https://github.com/aetherion-nox/korean-web-annotator/releases/tag/v1.1.24\n\n"
+                + "JMdict · Electronic Dictionary Research and Development Group · CC BY-SA 4.0\n"
+                + "https://www.edrdg.org/edrdg/licence.html\n\nOpenCC · Apache-2.0\n"
+                + "https://github.com/BYVoid/OpenCC", 15);
+        sources.setPadding(dp(20), dp(12), dp(20), dp(12));
+        android.text.util.Linkify.addLinks(sources, android.text.util.Linkify.WEB_URLS);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(sources);
+        new AlertDialog.Builder(this).setTitle(t("词典来源与许可")).setView(scroll)
+                .setPositiveButton(android.R.string.ok, null).show();
     }
 
     private void pickFile() {
@@ -210,26 +239,27 @@ public final class SettingsActivity extends Activity {
     }
 
     private void showBusy(boolean accepted) {
-        if (!accepted) Toast.makeText(this, "词典任务正在进行", Toast.LENGTH_SHORT).show();
-        else indexState.setText("正在处理词典…");
+        if (!accepted) Toast.makeText(this, t("词典任务正在进行"), Toast.LENGTH_SHORT).show();
+        else indexState.setText(t("正在处理词典…"));
     }
 
     private void refreshDictionary() {
         DictionaryStore.State state = dictionary.state();
         boolean busy = !state.phase().isEmpty();
-        String message = state.count() == 0 ? (busy ? "" : "尚未导入词典") : state.name() + "\n"
-                + String.format(java.util.Locale.CHINA, "%,d 条 · %s", state.count(),
-                        state.basicOnly() ? "普通检索可用" : "索引就绪");
+        String message = state.count() == 0 ? (busy ? "" : t("尚未导入词典")) : state.name() + "\n"
+                + String.format(java.util.Locale.CHINA, t("%,d 条 · %s"), state.count(),
+                        state.basicOnly() ? t("普通检索可用") : t("索引就绪"));
         if (busy) {
             if (!message.isEmpty()) message += "\n";
-            message += state.phase() + (state.percent() < 0 ? "" : " · " + state.percent() + "%")
+            message += t(state.phase()) + (state.percent() < 0 ? "" : " · " + state.percent() + "%")
                     + (state.processed() == 0 ? "" : String.format(java.util.Locale.CHINA, " · %,d %s",
                             state.processed(), state.phase().contains("模糊") || state.phase().contains("拼写")
-                                    ? "个拼写" : "条"));
+                                    ? t("个拼写") : t("条")));
         }
-        if (!state.error().isEmpty()) message += "\n" + state.error();
+        if (!state.error().isEmpty()) message += "\n" + t(state.error());
         indexState.setText(message);
         importButton.setEnabled(!busy);
+        if (restoreButton != null) restoreButton.setEnabled(!busy);
         rebuildButton.setEnabled(!busy && (state.count() > 0 || !state.error().isEmpty()));
         deleteButton.setEnabled(!busy && (state.count() > 0 || !state.error().isEmpty()));
     }
@@ -252,7 +282,7 @@ public final class SettingsActivity extends Activity {
         slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             @Override public void onProgressChanged(SeekBar bar, int value, boolean fromUser) {
                 if (fromUser) prefs.setKeyboardOffsetPx(value);
-                position.setText(positionLabel(value));
+                position.setText(t(positionLabel(value)));
             }
             @Override public void onStartTrackingTouch(SeekBar bar) {}
             @Override public void onStopTrackingTouch(SeekBar bar) {}
@@ -270,9 +300,11 @@ public final class SettingsActivity extends Activity {
         content.addView(view);
     }
 
+    private String t(String value) { return UiLanguage.text(this, value); }
+
     private TextView text(String value, int sp) {
         TextView view = new TextView(this);
-        view.setText(value);
+        view.setText(t(value));
         view.setTextSize(sp);
         view.setTextColor(0xFF19283F);
         return view;
@@ -281,7 +313,7 @@ public final class SettingsActivity extends Activity {
     private Button button(String name, Runnable click) {
         Button control = new Button(this);
         control.setAllCaps(false);
-        control.setText(name);
+        control.setText(t(name));
         control.setOnClickListener(view -> click.run());
         return control;
     }
@@ -304,6 +336,7 @@ public final class SettingsActivity extends Activity {
         choiceIn(english, "模糊匹配强度", new String[]{"保守", "均衡", "宽松"}, prefs.fuzzyStrength().ordinal(),
                 i -> prefs.set("fuzzy.strength", FuzzyConfig.Strength.values()[i]));
         ruleSettings(settingsBranch(content, "韩语罗马音模糊匹配", FuzzyConfig.KOREAN), FuzzyConfig.KOREAN);
+        ruleSettings(settingsBranch(content, "日语模糊音", FuzzyConfig.JAPANESE), FuzzyConfig.JAPANESE);
     }
 
     private LinearLayout settingsBranch(LinearLayout parent, String label, String key) {
@@ -320,7 +353,7 @@ public final class SettingsActivity extends Activity {
         disclosure.setOnClickListener(ignored -> {
             boolean open = body.getVisibility() != View.VISIBLE;
             body.setVisibility(open ? View.VISIBLE : View.GONE);
-            disclosure.setText(open ? "收起" : "展开");
+            disclosure.setText(t(open ? "收起" : "展开"));
             disclosure.setContentDescription((open ? "收起" : "展开") + label);
         });
         row.addView(disclosure, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)));
@@ -356,7 +389,7 @@ public final class SettingsActivity extends Activity {
 
     private Switch toggleControl(String label, String key, boolean fallback) {
         Switch control = new Switch(this);
-        control.setText(label);
+        control.setText(t(label));
         control.setTextSize(15);
         control.setMinHeight(dp(43));
         control.setChecked(prefs.flag(key, fallback));
@@ -374,7 +407,8 @@ public final class SettingsActivity extends Activity {
         row.addView(text(label, 15), new LinearLayout.LayoutParams(0, dp(30), 1));
         Spinner spinner = new Spinner(this);
         spinner.setContentDescription(label);
-        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item, values);
+        ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item,
+                Arrays.stream(values).map(this::t).toArray(String[]::new));
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         spinner.setAdapter(adapter);
         spinner.setSelection(selected);

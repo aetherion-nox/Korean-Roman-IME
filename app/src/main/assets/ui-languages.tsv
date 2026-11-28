@@ -1,0 +1,183 @@
+韩语罗马字输入法	韓語羅馬字輸入法	Korean Roman IME	韓国語ローマ字入力	한국어 로마자 입력기
+Android 输入法	Android 輸入法	Android input method	Android 入力システム	Android 입력기
+启用输入法	啟用輸入法	Enable keyboard	入力方法を有効にする	입력기 사용 설정
+切换输入法	切換輸入法	Switch keyboard	入力方法を切り替える	입력기 전환
+键盘测试	鍵盤測試	Try the keyboard	キーボードのテスト	키보드 테스트
+试试 hanguk、jingji 或 computer	試試 hanguk、jingji 或 computer	Try hanguk, jingji, or computer	hanguk、jingji、computer を入力	hanguk, jingji 또는 computer 입력
+键盘	鍵盤	Keyboard	キーボード	키보드
+罗马字方案	羅馬字方案	Romanization	ローマ字方式	로마자 표기법
+1959 文教部式	1959 文教部式	1959 Ministry of Education	1959 文教部式	1959 문교부식
+2000 文化观光部式	2000 文化觀光部式	2000 Revised Romanization	2000 文化観光部式	2000 문화관광부식
+输入方式	輸入方式	Input mode	入力モード	입력 방식
+词典辅助	詞典輔助	Dictionary suggestions	辞書候補	사전 후보
+严格转写	嚴格轉寫	Transliteration only	厳密な翻字	로마자 변환만
+韩语罗马字候选	韓語羅馬字候選	Korean romaji lookup	韓国語ローマ字候補	한국어 로마자 후보
+汉语拼音与汉字候选	漢語拼音與漢字候選	Pinyin and Han-character lookup	中国語ピンイン・漢字候補	중국어 병음·한자 후보
+日语罗马音候选	日語羅馬音候選	Japanese romaji lookup	日本語ローマ字候補	일본어 로마자 후보
+外来语原型候选	外來語原型候選	Latin loanword lookup	外来語の原綴り候補	외래어 원어 철자 후보
+独立字母模式	獨立字母模式	Separate jamo mode	字母を分けて入力	낱자 입력 모드
+候选显示	候選顯示	Candidate display	候補の表示	후보 표시
+显示候选词检索来源角标	顯示候選詞檢索來源角標	Show lookup-source badges	検索元のバッジを表示	검색 출처 배지 표시
+显示拼音角标「拼」	顯示拼音角標「拼」	Show Pinyin badge 「拼」	ピンインの「拼」を表示	병음 「拼」 배지 표시
+显示外来语角标「外」	顯示外來語角標「外」	Show loanword badge 「外」	外来語の「外」を表示	외래어 「外」 배지 표시
+显示日语角标「日」	顯示日語角標「日」	Show Japanese badge 「日」	日本語の「日」を表示	일본어 「日」 배지 표시
+词源与活用	詞源與活用	Origins and conjugation	語源と活用	어원과 활용
+汉谚混写	漢諺混寫	Mixed Hanja and Hangul	漢字・ハングル混用	한자·한글 혼용
+开启时，点选候选直接输出汉字部分。外来语原文可长按输出。	開啟時，點選候選直接輸出漢字部分。外來語原文可長按輸出。	Tap a candidate to keep its Hanja. Hold it for the original loanword spelling.	オンにすると候補の漢字部分をそのまま入力できます。長押しで外来語の原綴りを入力できます。	켜면 후보의 한자 부분을 그대로 입력합니다. 길게 눌러 외래어 원어를 입력할 수 있습니다.
+长按词源功能	長按詞源功能	Show origins on hold	長押しで語源を表示	길게 눌러 어원 표시
+长按活用功能	長按活用功能	Show conjugation on hold	長押しで活用を表示	길게 눌러 활용 표시
+默认活用语体	預設活用語體	Default speech level	既定の活用文体	기본 활용 문체
+词典	詞典	Dictionary	辞書	사전
+导入或替换词典	匯入或替換詞典	Import or replace dictionary	辞書を取り込む・差し替える	사전 가져오기 또는 교체
+恢复内置词典	還原內建詞典	Restore built-in dictionary	内蔵辞書に戻す	내장 사전 복원
+重新建立索引	重新建立索引	Rebuild index	索引を再構築	색인 다시 만들기
+删除词典	刪除詞典	Remove dictionary	辞書を削除	사전 삭제
+删除导入词典	刪除匯入詞典	Remove active dictionary	使用中の辞書を削除	사용 중인 사전 삭제
+删除后可通过原文件重新导入。	刪除後可從原檔重新匯入。	You can import the source file again.	元のファイルから再度取り込めます。	원본 파일을 다시 가져올 수 있습니다.
+取消	取消	Cancel	キャンセル	취소
+删除	刪除	Remove	削除	삭제
+支持国立国语院官方 JSON ZIP 和解压后的 hanja_dict.db。	支援國立國語院官方 JSON ZIP 及解壓後的 hanja_dict.db。	Accepts the official NIKL JSON ZIP or an extracted hanja_dict.db.	国立国語院の公式 JSON ZIP と展開済みの hanja_dict.db に対応します。	국립국어원 공식 JSON ZIP 또는 압축을 푼 hanja_dict.db를 지원합니다.
+词典任务正在进行	詞典作業正在進行	A dictionary task is running	辞書の処理中です	사전 작업 중
+正在处理词典…	正在處理詞典…	Processing dictionary…	辞書を処理しています…	사전 처리 중…
+尚未导入词典	尚未匯入詞典	No active dictionary	使用中の辞書はありません	활성화된 사전 없음
+%,d 条 · %s	%,d 筆 · %s	%,d entries · %s	%,d 件 · %s	%,d개 · %s
+普通检索可用	一般檢索可用	Basic lookup ready	通常検索が利用可能	일반 검색 가능
+索引就绪	索引就緒	Index ready	索引の準備完了	색인 완료
+个拼写	種拼寫	spellings	件の綴り	개 철자
+条	筆	entries	件	개 항목
+键盘上移距离	鍵盤上移距離	Keyboard elevation	キーボードの高さ調整	키보드 위로 이동
+恢复默认	還原預設	Reset	既定値に戻す	기본값 복원
+键盘位置 · 原位	鍵盤位置 · 原位	Keyboard position · Baseline	キーボード位置 · 元の位置	키보드 위치 · 기본
+键盘位置 · 上移	鍵盤位置 · 上移	Keyboard raised	キーボード位置 · 上へ	키보드 위치 · 위로
+模糊输入	模糊輸入	Fuzzy input	あいまい入力	유사 입력
+模糊输入总开关	模糊輸入總開關	Enable fuzzy input	あいまい入力を有効化	유사 입력 사용
+汉语拼音模糊匹配	漢語拼音模糊比對	Fuzzy Pinyin	あいまいピンイン	병음 유사 검색
+英语模糊匹配	英語模糊比對	Fuzzy English	あいまい英語	영어 유사 검색
+日语模糊音	日語模糊音	Fuzzy Japanese readings	日本語のあいまい読み	일본어 유사 발음
+拼写纠错	拼寫修正	Spelling correction	綴りの補正	철자 교정
+近似发音匹配	近似發音比對	Similar pronunciations	似た発音で検索	유사 발음 검색
+英美拼写兼容	英美拼寫相容	UK and US spellings	英米の綴りに対応	영국·미국 철자 호환
+模糊前缀匹配	模糊前綴比對	Fuzzy prefix matching	あいまい前方一致	유사 접두 검색
+模糊匹配强度	模糊比對強度	Fuzzy matching strength	あいまい検索の強さ	유사 검색 강도
+保守	保守	Conservative	控えめ	낮음
+均衡	均衡	Balanced	標準	보통
+宽松	寬鬆	Loose	広め	높음
+韩语罗马音模糊匹配	韓語羅馬音模糊比對	Fuzzy Korean romaji	韓国語ローマ字のあいまい検索	한국어 로마자 유사 검색
+展开	展開	Expand	展開	펼치기
+收起	收合	Collapse	折りたたむ	접기
+全部开启	全部開啟	Enable all	すべて有効	모두 켜기
+全部关闭	全部關閉	Disable all	すべて無効	모두 끄기
+界面语言 / Language	介面語言 / Language	Interface language / Language	表示言語 / Language	화면 언어 / Language
+切换罗马字方案	切換羅馬字方案	Switch romanization	ローマ字方式の切り替え	로마자 표기법 전환
+韩	韓	KO	韓	한
+切换韩语或英文	切換韓語或英文	Switch Korean or English input	韓国語と英語の入力を切り替える	한국어·영어 입력 전환
+字母	字母	Jamo	字母	낱자
+切换独立字母模式	切換獨立字母模式	Toggle separate jamo	字母単独入力を切り替える	낱자 입력 전환
+粘贴	貼上	Paste	貼付	붙여넣기
+粘贴查词	貼上查詞	Paste to look up	貼り付けて検索	붙여넣어 검색
+分字	分字	Split	分割	분절
+分字 ·	分字 ·	Split ·	分割 ·	분절 ·
+查看分字候选	查看分字候選	See syllable splits	音節の分け方を表示	음절 분절 후보 보기
+系统输入法切换	系統輸入法切換	System keyboard picker	システムの入力方法選択	시스템 입력기 선택
+输入法设置	輸入法設定	Input method settings	入力方法の設定	입력기 설정
+上下拖动键盘	上下拖曳鍵盤	Drag keyboard vertically	キーボードを上下にドラッグ	키보드를 위아래로 끌기
+按住 ↕ 上下拖动键盘	按住 ↕ 上下拖曳鍵盤	Hold ↕ and drag the keyboard up or down	↕ を押したまま上下にドラッグ	↕를 누른 채 위아래로 끌기
+切换数字和标点	切換數字和標點	Switch to numbers and punctuation	数字・記号に切り替える	숫자 및 문장 부호로 전환
+返回字母键盘	返回字母鍵盤	Back to letters	文字キーに戻る	문자 키보드로 돌아가기
+连字符或音节边界	連字號或音節界線	Hyphen or syllable boundary	ハイフン・音節境界	붙임표 또는 음절 경계
+常用符号	常用符號	Common symbols	よく使う記号	자주 쓰는 기호
+更多符号	更多符號	More symbols	その他の記号	기호 더 보기
+逗号	逗號	Comma	コンマ	쉼표
+空格	空格	Space	空白	공백
+句号	句號	Period	ピリオド	마침표
+回车	換行	Enter	改行	입력
+大写	大寫	Shift	シフト	대문자
+退格	退格	Backspace	削除	지우기
+单次大写	單次大寫	Shift once	一文字だけ大文字	한 글자 대문자
+持续大写	持續大寫	Caps lock	大文字固定	대문자 고정
+收起候选	收合候選	Collapse candidates	候補を閉じる	후보 접기
+展开候选	展開候選	Expand candidates	候補を展開	후보 펼치기
+候选	候選	Candidates	候補	후보
+返回	返回	Back	戻る	뒤로
+关闭候选菜单	關閉候選選單	Close candidate menu	候補メニューを閉じる	후보 메뉴 닫기
+主语敬语 -(으)시	主語敬語 -(으)시	Subject honorific -(으)시	主体敬語 -(으)시	주체 높임 -(으)시
+读取词条…	讀取詞條…	Loading entry…	項目を読み込み中…	표제어 불러오는 중…
+输出谚文	輸出諺文	Insert Hangul	ハングルを入力	한글 입력
+活用	活用	Conjugation	活用	활용
+输出词源	輸出詞源	Insert origin	語源を入力	어원 입력
+输出外来语原文	輸出外來語原文	Insert original loanword	外来語の原綴りを入力	외래어 원어 입력
+谚文及词源	諺文及詞源	Hangul and origin	ハングルと語源	한글과 어원
+词源及谚文	詞源及諺文	Origin and Hangul	語源とハングル	어원과 한글
+查看词义和来源	查看詞義和來源	Meanings and sources	語義と出典を見る	뜻과 출처 보기
+候选操作	候選操作	Candidate actions	候補の操作	후보 동작
+词源语言	詞源語言	Source language	語源の言語	어원 언어
+· 同形词	· 同形詞	· Homograph	· 同形語	· 동형어
+해体	해體	해 style	해体	해체
+해요体	해요體	해요 style	해요体	해요체
+합쇼体	합쇼體	합쇼 style	합쇼体	합쇼체
+해라体	해라體	해라 style	해라体	해라체
+하게体	하게體	하게 style	하게体	하게체
+하오体	하오體	하오 style	하오体	하오체
+하소서体	하소서體	하소서 style	하소서体	하소서체
+基本形	基本形	Dictionary form	基本形	기본형
+现在形	現在形	Present	現在形	현재형
+疑问形	疑問形	Question	疑問形	의문형
+过去形	過去形	Past	過去形	과거형
+否定形	否定形	Negative	否定形	부정형
+过去否定形	過去否定形	Past negative	過去の否定形	과거 부정형
+连接形 · -고	連接形 · -고	Connective · -고	接続形 · -고	연결형 · -고
+连接形 · -아서/-어서	連接形 · -아서/-어서	Connective · -아서/-어서	接続形 · -아서/-어서	연결형 · -아서/-어서
+条件形	條件形	Conditional	条件形	조건형
+进行形	進行形	Progressive	進行形	진행형
+可能形	可能形	Potential	可能形	가능형
+定语形 · 现在	定語形 · 現在	Adnominal · present	連体形 · 現在	관형형 · 현재
+定语形 · 过去	定語形 · 過去	Adnominal · past	連体形 · 過去	관형형 · 과거
+定语形 · 回顾	定語形 · 回顧	Adnominal · retrospective	連体形 · 回想	관형형 · 회상
+定语形 · 将来	定語形 · 將來	Adnominal · future	連体形 · 未来	관형형 · 미래
+名词化 · -기	名詞化 · -기	Nominalization · -기	名詞化 · -기	명사형 · -기
+名词化 · -(으)ㅁ	名詞化 · -(으)ㅁ	Nominalization · -(으)ㅁ	名詞化 · -(으)ㅁ	명사형 · -(으)ㅁ
+祈愿形	祈願形	Request or wish	祈願形	기원형
+命令形	命令形	Imperative	命令形	명령형
+共动形	共動形	Propositive	勧誘形	청유형
+禁止形	禁止形	Prohibitive	禁止形	금지형
+被动形	被動形	Passive	受動形	피동형
+使役形 · 派生	使役形 · 派生	Derived causative	派生使役形	파생 사동형
+使役形 · -게 하다	使役形 · -게 하다	Causative · -게 하다	使役形 · -게 하다	사동형 · -게 하다
+将来形 · -(으)ㄹ 것이다	將來形 · -(으)ㄹ 것이다	Future · -(으)ㄹ 것이다	未来形 · -(으)ㄹ 것이다	미래형 · -(으)ㄹ 것이다
+推测／意志形	推測／意志形	Conjecture or intention	推量・意志形	추측·의지형
+字母遗漏	字母遺漏	Missing letter	文字の抜け	글자 누락
+多余字母	多餘字母	Extra letter	余分な文字	불필요한 글자
+字母替换	字母替換	Letter substitution	文字の置換	글자 치환
+相邻字母颠倒	相鄰字母顛倒	Adjacent letters swapped	隣接文字の入れ替え	인접 글자 순서 바뀜
+双写与单写辅音	雙寫與單寫輔音	Single or double consonants	子音の単記・重記	자음 겹자 쓰기
+不发音字母与弱读省略	不發音字母與弱讀省略	Silent letters and reductions	黙字や弱い音の省略	묵음 및 약음 생략
+促音（っ）	促音（っ）	Geminate consonants (っ)	促音（っ）	촉음（っ）
+片假名长音（ー）	片假名長音（ー）	Katakana long mark (ー)	カタカナの長音（ー）	가타카나 장음（ー）
+平假名长音	平假名長音	Hiragana long vowels	ひらがなの長音	히라가나 장음
+读取索引	讀取索引	Opening index	索引を読み込み中	색인 여는 중
+已导入词典	已匯入詞典	Imported dictionary	取り込んだ辞書	가져온 사전
+准备模糊索引	準備模糊索引	Preparing fuzzy index	あいまい検索索引を準備中	유사 검색 색인 준비 중
+恢复词典导入	繼續匯入詞典	Resuming dictionary import	辞書の取り込みを再開中	사전 가져오기 재개 중
+复制词典	複製詞典	Copying dictionary	辞書をコピー中	사전 복사 중
+读取官方 JSON	讀取官方 JSON	Reading official JSON	公式 JSON を読み込み中	공식 JSON 읽는 중
+检查 SQLite	檢查 SQLite	Checking SQLite	SQLite を確認中	SQLite 확인 중
+处理词条	處理詞條	Indexing dictionary entries	辞書項目を処理中	사전 항목 처리 중
+完成基础查询索引	完成基礎檢索索引	Finishing basic lookup index	通常検索索引を仕上げ中	일반 검색 색인 마무리 중
+词典为空	詞典為空	Dictionary is empty	辞書が空です	사전이 비어 있습니다
+内置词典格式错误	內建詞典格式錯誤	Invalid built-in dictionary format	内蔵辞書の形式が不正です	내장 사전 형식 오류
+暂无可重新索引的词典	沒有可重新索引的詞典	No dictionary to reindex	再構築できる辞書がありません	다시 색인할 사전이 없습니다
+词典状态损坏，请重新导入	詞典狀態損壞，請重新匯入	Dictionary state is damaged. Import it again.	辞書の状態が壊れています。再度取り込んでください。	사전 상태가 손상되었습니다. 다시 가져오세요.
+无法创建词典目录	無法建立詞典目錄	Cannot create dictionary storage	辞書の保存先を作成できません	사전 저장 공간을 만들 수 없습니다
+无法建立词典目录	無法建立詞典目錄	Cannot create dictionary storage	辞書の保存先を作成できません	사전 저장 공간을 만들 수 없습니다
+词典索引版本已更改，请重新建立索引	詞典索引版本已變更，請重新建立索引	Dictionary format changed. Rebuild the index.	辞書形式が変わりました。索引を再構築してください。	사전 형식이 변경되었습니다. 색인을 다시 만드세요.
+词典索引缺少状态	詞典索引缺少狀態	Dictionary index is missing metadata	辞書の索引情報がありません	사전 색인 정보가 없습니다
+来源词条：	來源詞條：	Source entry	出典項目	원본 표제어
+· 词义属于完整词条：	· 詞義屬於完整詞條：	· Meaning applies to the full entry	· 語義は元の項目全体に対応	· 뜻은 원본 표제어 전체에 해당
+词典索引的词源数据损坏	詞典索引的詞源資料損壞	Dictionary origin data is damaged	辞書の語源データが壊れています	사전 어원 데이터가 손상되었습니다
+词典索引的词条数据损坏	詞典索引的詞條資料損壞	Dictionary entry data is damaged	辞書の項目データが壊れています	사전 항목 데이터가 손상되었습니다
+系统文件选择器无法打开词典	系統檔案選擇器無法開啟詞典	The file picker could not open the dictionary	ファイル選択画面から辞書を開けません	파일 선택기에서 사전을 열 수 없습니다
+请选择官方 JSON ZIP 或解压后的 hanja_dict.db	請選擇官方 JSON ZIP 或解壓後的 hanja_dict.db	Choose an official JSON ZIP or an extracted hanja_dict.db	公式 JSON ZIP または展開済みの hanja_dict.db を選んでください	공식 JSON ZIP 또는 압축을 푼 hanja_dict.db를 선택하세요
+统计待索引的拼写	統計待索引的拼寫	Counting spellings	綴りを集計中	철자 집계 중
+建立模糊检索索引	建立模糊檢索索引	Building fuzzy lookup index	あいまい検索索引を構築中	유사 검색 색인 만드는 중
+启用模糊检索	啟用模糊檢索	Enabling fuzzy lookup	あいまい検索を有効化中	유사 검색 활성화 중
+词典来源与许可	詞典來源與授權	Dictionary sources and licenses	辞書の出典とライセンス	사전 출처 및 라이선스

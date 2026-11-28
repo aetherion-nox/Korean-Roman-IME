@@ -1,15 +1,25 @@
-# 韩语罗马字输入法 Demo v0.1.15
+# 韩语罗马字输入法 v1.0.0
+
+[简体中文](README.md) · [繁體中文](docs/README.zh-Hant.md) · [English](docs/README.en.md) · [日本語](docs/README.ja.md) · [한국어](docs/README.ko.md)
 
 原生 Android 系统输入法，使用 QWERTY 拉丁字母键盘。Android 7.0（API 24）起可安装。默认使用 2000 文化观光部式、词典辅助模式及纯谚文提交。应用首次安装后即可进行罗马字组字。
 
 自 v0.1.14 起，GitHub 发布包使用固定的发布签名，后续同签名版本可直接覆盖安装并保留词典和设置。此前使用临时调试签名的 GitHub 版本需要一次重新安装。自行构建的调试 APK 使用本机调试密钥。发布者可使用 `bash scripts/sign-published-apk.sh INPUT_APK OUTPUT_APK KEYSTORE PASSWORD_FILE` 签名并校验发布证书。
 
+## 1.0.0
+
+- GitHub APK 内置网页标注器 v1.1.24 的完整 `hanja_dict.db`（56,555 条）。首次使用时在设备上解包并分批建立索引，已经入库的条目可先查。设置可替换词典、恢复内置词典或删除当前词典。覆盖安装会保留已选词典。安装包约 168 MiB，首次建库需为解包和索引留出额外空间。
+- 设置页顶部的「界面语言 / Language」和键盘工具栏的 **UI** 都能切换语言。长按键盘的韩语／英文键也能打开同一菜单。菜单一直显示 **简体中文 · 繁體中文 · English · 日本語 · 한국어**。
+- 日语罗马音查的是日语汉字所对应的韩语词。例如 `hatten` → 發展（발전），`kekkon` → 結婚（결혼）。通过日语检索命中的候选可显示「日」。促音和长音规则可独立调整，例如 `kekon` 和 `tokyo`。假名专用词或当前韩语词典没有对应汉字的词不一定会出现。
+- **拼音、日语罗马音、拉丁字词源**各有独立的联想开关和模糊音开关，六个开关默认开启。匹配与索引全部离线运行。
+- **不带词典版**不预装韩语词典 DB，仍带有日语读音索引。导入自选韩语词典后即可使用三个联想通道。两个 APK 同包名、同签名，覆盖安装保留已有词典和设置。
+
 ## 开始使用
 
-1. 安装 `Korean-Roman-IME-v0.1.15-debug.apk`，打开「韩语罗马字输入法」。
+1. 从[发布页](https://github.com/aetherion-nox/Korean-Roman-IME/releases/tag/v1.0.0)选择「带词典」或「不带词典」APK，打开「韩语罗马字输入法」。
 2. 点「启用输入法」，在系统设置中启用该输入法。返回后点「切换输入法」选择它。
 3. 点设置页的测试框，输入 `hanguk`，按回车提交 `한국`。再按回车执行当前输入框的正常动作。
-4. 到「词典」选择「导入或替换词典」。选择国立国语院的官方 JSON ZIP，或者先解压标注器发布的 `hanja_dict.zip`，再选择其中的 `hanja_dict.db`。看到「普通检索可用」后即可先按完整拼写或词首查询已入库的词条。词中、词尾和完整模糊检索在后台索引完成后可用。复制源文件后，处理词条和建立模糊索引都会保存断点。应用进程被终止后，重新打开即可继续，最多重做上次未提交的一批。
+4. 到「词典」选择「导入或替换词典」。选择国立国语院的官方 JSON ZIP，或者先解压标注器发布的 `hanja_dict.zip`，再选择其中的 `hanja_dict.db`。不换词典时可以直接用内置词库。看到「普通检索可用」后即可先按完整拼写或词首查询已入库的词条。词中、词尾和完整模糊检索在后台索引完成后可用。复制源文件后，处理词条和建立模糊索引都会保存断点。应用进程被终止后，重新打开即可继续，最多重做上次未提交的一批。
 
 [国立国语院词典下载页](https://krdict.korean.go.kr/download/downloadPopup) · [标注器词典发布页](https://github.com/aetherion-nox/korean-web-annotator/releases/tag/v1.1.18)
 
@@ -103,3 +113,10 @@ APK 位于 `app/build/outputs/apk/debug/app-debug.apk`。设备上的测试步�
 - 拼音多音字索引为有上限的候选组合，长串多音字可能需要用原字或谚文查找。拼音目前没有分词和句子级纠错。
 - 活用面向有词性标记的词条。已处理常见不规则和同形词词典证据，部分低频特例和语境相关的表达仍需核对。
 - Android 版本及验证环境见 [测试结果](docs/TEST_RESULTS.md)。
+
+
+## 内置数据来源
+
+- [韩国语基础词典](https://krdict.korean.go.kr/)（韩国国立国语院），经[网页标注器 v1.1.24](https://github.com/aetherion-nox/korean-web-annotator/releases/tag/v1.1.24) 制作成 SQLite。内置原发布 ZIP，文本适用 [CC BY-SA 2.0 KR](https://creativecommons.org/licenses/by-sa/2.0/kr/)。图片和音频链接并不改变各自许可。
+- [JMdict](https://www.edrdg.org/jmdict/j_jmdict.html)，James William Breen 和 Electronic Dictionary Research and Development Group，依据 [CC BY-SA 4.0 与 EDRDG 署名要求](https://www.edrdg.org/edrdg/licence.html)。本应用从 [JMdict Simplified 英文快照](https://github.com/scriptin/jmdict-simplified/releases/tag/3.6.2%2B20261123231529) 提取假名与汉字对应，转换为罗马音索引。衍生索引同样采用 CC BY-SA 4.0。
+- 日本新字体与旧字体转换使用 [OpenCC](https://github.com/BYVoid/OpenCC) 的字形表，依据 [Apache-2.0](third_party/OpenCC-LICENSE.txt)。

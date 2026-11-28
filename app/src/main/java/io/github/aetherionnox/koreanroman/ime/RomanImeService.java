@@ -17,6 +17,7 @@ import android.view.inputmethod.InputMethodManager;
 import android.widget.LinearLayout;
 
 import io.github.aetherionnox.koreanroman.Prefs;
+import io.github.aetherionnox.koreanroman.UiLanguage;
 import io.github.aetherionnox.koreanroman.SettingsActivity;
 import io.github.aetherionnox.koreanroman.core.Candidate;
 import io.github.aetherionnox.koreanroman.core.FuzzyConfig;
@@ -74,7 +75,10 @@ public final class RomanImeService extends InputMethodService {
     };
     private final SharedPreferences.OnSharedPreferenceChangeListener keyboardPositionChanged =
             (ignored, key) -> {
-                if (Prefs.KEYBOARD_OFFSET.equals(key) && keyboard != null) {
+                if (UiLanguage.KEY.equals(key) && keyboard != null) {
+                    keyboard.stopBackspaceRepeat();
+                    setInputView(onCreateInputView());
+                } else if (Prefs.KEYBOARD_OFFSET.equals(key) && keyboard != null) {
                     keyboard.setBottomOffsetPx(prefs.keyboardOffsetPx());
                 } else if (key != null && key.startsWith("badge.") && keyboard != null) {
                     display();
@@ -85,7 +89,7 @@ public final class RomanImeService extends InputMethodService {
             };
 
     private record Request(String text, Romanizer.Scheme scheme, boolean roman, boolean pinyin,
-                           boolean loan, long revision, long generation, FuzzyConfig fuzzy) {}
+                           boolean loan, boolean japanese, long revision, long generation, FuzzyConfig fuzzy) {}
 
     @Override public void onCreate() {
         super.onCreate();
@@ -187,6 +191,16 @@ public final class RomanImeService extends InputMethodService {
                         ? Romanizer.Scheme.MOE1959 : Romanizer.Scheme.RR2000);
                 mode();
             });
+            case "ui-language" -> {
+                if (keyboard != null) keyboard.showPanel("界面语言 / Language", stack -> {
+                    for (UiLanguage choice : UiLanguage.values()) {
+                        keyboard.textAction(stack, choice.label, () -> {
+                            dismissPanel();
+                            prefs.set(UiLanguage.KEY, choice);
+                        });
+                    }
+                });
+            }
             case "language" -> {
                 if (!protectedField) finishThen(() -> { english = !english; mode(); });
             }
@@ -323,7 +337,7 @@ public final class RomanImeService extends InputMethodService {
         if (prefs.flag("strict", false) || (!pastedWord && (prefs.flag("jamo", false) || english))
                 || protectedField || state.count() == 0 || raw.length() == 0) return null;
         return new Request(raw.toString(), prefs.scheme(), prefs.flag("roman", true),
-                prefs.flag("pinyin", true), prefs.flag("loan", true), state.revision(), generation, fuzzyConfig);
+                prefs.flag("pinyin", true), prefs.flag("loan", true), prefs.flag("japanese", true), state.revision(), generation, fuzzyConfig);
     }
 
     private void search(Request request, boolean exactOnly, Consumer<List<DictionaryStore.Hit>> apply) {
@@ -335,7 +349,7 @@ public final class RomanImeService extends InputMethodService {
             List<DictionaryStore.Hit> result;
             try {
                 result = dictionary.find(request.text, request.scheme, request.roman, request.pinyin,
-                        request.loan, exactOnly, request.revision, request.fuzzy, signal);
+                        request.loan, request.japanese, exactOnly, request.revision, request.fuzzy, signal);
             } catch (RuntimeException unavailable) {
                 result = Collections.emptyList();
             }
@@ -345,7 +359,7 @@ public final class RomanImeService extends InputMethodService {
                     || request.generation != generation) return;
             try {
                 List<DictionaryStore.Hit> combined = dictionary.findFuzzy(request.text, request.scheme, request.roman,
-                        request.pinyin, request.loan, request.revision, request.fuzzy, normal, signal);
+                        request.pinyin, request.loan, request.japanese, request.revision, request.fuzzy, normal, signal);
                 if (combined.isEmpty() || combined.equals(normal) || signal.isCanceled()) return;
                 postResults(request, signal, apply, combined, true);
             } catch (RuntimeException unavailable) {
@@ -372,6 +386,7 @@ public final class RomanImeService extends InputMethodService {
         if (prefs.flag("badge.enabled", true)) {
             if (prefs.flag("badge.pinyin", true)) mask |= DictionaryStore.PINYIN_BADGE;
             if (prefs.flag("badge.loan", true)) mask |= DictionaryStore.LOAN_BADGE;
+            if (prefs.flag("badge.japanese", true)) mask |= DictionaryStore.JAPANESE_BADGE;
         }
         if (raw.length() > 0) {
             String literal = raw.toString();
