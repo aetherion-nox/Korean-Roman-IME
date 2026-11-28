@@ -55,5 +55,5 @@ jobs:
 
           [测试记录](https://github.com/aetherion-nox/Korean-Roman-IME/blob/v0.1.14/docs/TEST_RESULTS.md)
           EOF
-          gh release create "$tag" dist/* --target "$RELEASE_COMMIT" --prerelease \
+          gh release create "$tag" dist/* --repo "$GITHUB_REPOSITORY" --target "$RELEASE_COMMIT" --prerelease \
             --title 'v0.1.14 · 退格优化与固定发布签名' --notes-file "$RUNNER_TEMP/release-notes.md"
