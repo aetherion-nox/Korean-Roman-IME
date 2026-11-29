@@ -193,7 +193,7 @@ public final class KeyboardOnDeviceTest {
     }
 
     @Test public void literalHangulOpensConjugationFromFirstCandidate() throws Exception {
-        Fixtures.install(store, Fixtures.asset("dictionary-test.zip"), 24);
+        assertTrue(store.saveCustom(0, "공부하다", "工夫하다", "", "동사", false).saved());
         Prefs prefs = new Prefs(context);
         prefs.set("roman", false);
         prefs.set("strict", false);
