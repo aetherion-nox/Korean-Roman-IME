@@ -251,6 +251,9 @@ public final class KeyboardOnDeviceTest {
 
     @Test public void literalHangulOpensConjugationFromFirstCandidate() throws Exception {
         assertTrue(store.saveCustom(0, "공부하다", "工夫하다", "", "동사", false).saved());
+        long fixtureId = store.listCustom("공부하다", 0, 20).stream()
+                .filter(entry -> entry.prototype().equals("공부하다") && entry.origin().equals("工夫하다"))
+                .findFirst().orElseThrow().id();
         Prefs prefs = new Prefs(context);
         prefs.set("roman", false);
         prefs.set("strict", false);
@@ -280,6 +283,7 @@ public final class KeyboardOnDeviceTest {
         } finally {
             instr.runOnMainSync(activity::finish);
             prefs.set("roman", true);
+            assertTrue(store.deleteCustom(fixtureId));
         }
     }
 

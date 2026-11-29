@@ -10,7 +10,9 @@ import org.junit.rules.TemporaryFolder;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
 import java.nio.file.Path;
+import java.sql.DriverManager;
 import static org.junit.Assert.*;
 
 public class DictionaryEngineTest {
@@ -18,7 +20,9 @@ public class DictionaryEngineTest {
 
     @Test public void sameIndexAndJsonAsAndroid() throws Exception {
         Path repo = Path.of(System.getProperty("ime.root"));
-        Engine engine = new Engine(storage.newFolder().toPath(), repo.resolve("app/src/main/assets"));
+        Path home = storage.newFolder().toPath();
+        Path assets = repo.resolve("app/src/main/assets");
+        Engine engine = new Engine(home, assets);
         try {
             waitForDictionary(engine.dictionary);
             Engine.Result offline = engine.query("hada", -1, false, "");
@@ -63,11 +67,31 @@ public class DictionaryEngineTest {
             var options = engine.dictionary.find("gongbuhaeyo", Romanizer.Scheme.RR2000, true, false,
                     false, true, engine.dictionary.state().revision());
             assertTrue(options.stream().anyMatch(hit -> hit.candidate().entryId() < 0));
-            assertTrue(engine.dictionary.remove());
-            waitForDictionary(engine.dictionary);
-            assertEquals(1, engine.dictionary.listCustom("", 0, 20).size());
         } finally {
             engine.dictionary.close();
+        }
+
+        Path dictionaries = home.resolve("dictionaries");
+        Path pointer = dictionaries.resolve("active");
+        String oldGeneration = Files.readString(pointer);
+        Path index = dictionaries.resolve(oldGeneration).resolve("index.db");
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + index);
+             var statement = connection.createStatement()) {
+            statement.execute("PRAGMA user_version = 0");
+        }
+        Engine reopened = new Engine(home, assets);
+        try {
+            waitForDictionary(reopened.dictionary);
+            assertNotEquals(oldGeneration, Files.readString(pointer));
+            assertEquals(24, reopened.dictionary.state().count());
+            assertTrue(reopened.query("deureoyo", -1, false, "").options().stream()
+                    .anyMatch(option -> option.output().equals("듣다")));
+            assertEquals("공부하다", reopened.dictionary.listCustom("", 0, 20).get(0).prototype());
+            assertTrue(reopened.dictionary.remove());
+            waitForDictionary(reopened.dictionary);
+            assertEquals(1, reopened.dictionary.listCustom("", 0, 20).size());
+        } finally {
+            reopened.dictionary.close();
         }
     }
 

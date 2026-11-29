@@ -24,5 +24,5 @@ cmake --install out/native --config Release --prefix out/bin
 ## 验证范围
 
 - JVM 测试覆盖共用转写、日语模糊音、活用和词源。桌面集成测试使用 Android 的词典样本，验证 SQLite 构建、查询、活用反查、自建词典校验与 JSON 往返。
-- Windows 构建检查 x64 的 DLL 和 COM 导出，并打包离线安装程序。CI 的注册检查脚本安装、检查注册项并卸载。
-- 当前交付在 Linux 环境交叉编译。Windows 11 桌面上实际切换输入法、编辑器内组字、候选窗位置、键盘/鼠标操作和卸载体验需要 Windows 11 交互验证。初版面向普通 x64 桌面进程，32 位进程、安全桌面、应用容器和触摸键盘不在本次验证范围。
+- GitHub Actions 在 Windows runner 上使用 MSVC x64 构建 TSF DLL 和离线安装程序。已发布的安装包通过了该 runner 的安装、COM/TSF 注册和卸载检查。
+- Windows 11 桌面上实际切换输入法、编辑器内组字、候选窗位置及键盘和鼠标操作仍待交互验证。初版面向普通 x64 桌面进程，32 位进程、安全桌面、应用容器和触摸键盘未验证。
