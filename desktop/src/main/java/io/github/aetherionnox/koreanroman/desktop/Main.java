@@ -1,0 +1,104 @@
+package io.github.aetherionnox.koreanroman.desktop;
+
+import java.io.*;
+import java.net.*;
+import java.nio.channels.FileChannel;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.security.MessageDigest;
+import java.security.SecureRandom;
+import java.util.HexFormat;
+import java.util.concurrent.*;
+import javax.swing.SwingUtilities;
+
+public final class Main {
+    private static final int PROTOCOL = 1;
+    private static final int QUERY = 1, MENU = 2, SETTINGS = 3, COMPOSE = 4, SHUTDOWN = 5;
+    private Main() {}
+
+    public static void main(String[] args) throws IOException {
+        if (args.length != 2) throw new IllegalArgumentException("Expected data and asset directories");
+        Path root = Path.of(args[0]), assets = Path.of(args[1]);
+        Files.createDirectories(root);
+        try (var lockFile = FileChannel.open(root.resolve("engine.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+             var lock = lockFile.tryLock()) {
+            if (lock == null) return;
+            serve(root, assets);
+        }
+    }
+
+    private static void serve(Path root, Path assets) throws IOException {
+        byte[] key = new byte[32];
+        new SecureRandom().nextBytes(key);
+        String token = HexFormat.of().formatHex(key);
+        var executor = new ThreadPoolExecutor(1, 2, 20, TimeUnit.SECONDS, new ArrayBlockingQueue<>(32));
+        try (var server = new ServerSocket(0, 32, InetAddress.getByName("127.0.0.1"))) {
+            Engine engine = new Engine(root, assets);
+            Path temporary = root.resolve("engine.endpoint.new");
+            Files.writeString(temporary, server.getLocalPort() + " " + token + "\n", StandardCharsets.US_ASCII);
+            Files.move(temporary, root.resolve("engine.endpoint"), StandardCopyOption.REPLACE_EXISTING,
+                    StandardCopyOption.ATOMIC_MOVE);
+            Settings window = new Settings(engine);
+            while (!server.isClosed()) {
+                Socket client = server.accept();
+                try { executor.execute(() -> handle(client, token, engine, window, root)); }
+                catch (RejectedExecutionException tooMany) { client.close(); }
+            }
+        } finally {
+            executor.shutdownNow();
+            Files.deleteIfExists(root.resolve("engine.endpoint"));
+        }
+    }
+
+    private static void handle(Socket client, String token, Engine engine, Settings window, Path root) {
+        try (client) {
+            client.setSoTimeout(1500);
+            var input = new DataInputStream(new BufferedInputStream(client.getInputStream()));
+            var output = new DataOutputStream(new BufferedOutputStream(client.getOutputStream()));
+            if (input.readInt() != PROTOCOL || !MessageDigest.isEqual(
+                    read(input, 64).getBytes(StandardCharsets.US_ASCII), token.getBytes(StandardCharsets.US_ASCII))) return;
+            int operation = input.readInt();
+            if (operation == SETTINGS) {
+                SwingUtilities.invokeLater(window::show);
+                output.writeInt(PROTOCOL);
+            } else if (operation == SHUTDOWN) {
+                output.writeInt(PROTOCOL);
+                output.flush();
+                Files.deleteIfExists(root.resolve("engine.endpoint"));
+                System.exit(0);
+            } else if (operation == QUERY || operation == MENU || operation == COMPOSE) {
+                String raw = read(input, 640);
+                int selection = input.readInt();
+                String expected = read(input, 4096);
+                if (raw.length() > 160) return;
+                Engine.Result result = engine.query(raw, selection, operation == MENU, expected, operation != COMPOSE);
+                output.writeInt(PROTOCOL);
+                write(output, result.composition());
+                output.writeInt(result.menuKey());
+                output.writeInt(result.initializing() ? 1 : 0);
+                output.writeInt(result.options().size());
+                for (Engine.Option option : result.options()) {
+                    write(output, option.label());
+                    write(output, option.output());
+                }
+            }
+            output.flush();
+        } catch (IOException | RuntimeException error) {
+            if (!(error instanceof EOFException)) System.err.println(error.getMessage());
+        }
+    }
+
+    private static String read(DataInputStream input, int max) throws IOException {
+        int length = input.readInt();
+        if (length < 0 || length > max) throw new IOException("Invalid message length");
+        byte[] bytes = input.readNBytes(length);
+        if (bytes.length != length) throw new EOFException();
+        return new String(bytes, StandardCharsets.UTF_8);
+    }
+
+    private static void write(DataOutputStream output, String value) throws IOException {
+        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+        output.writeInt(bytes.length);
+        output.write(bytes);
+    }
+}

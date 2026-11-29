@@ -1,0 +1,63 @@
+name: Android and Windows
+
+on:
+  workflow_dispatch:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  android:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - run: bash gradlew :app:testDebugUnitTest :app:assembleRelease :app:assembleDebugAndroidTest
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android-unsigned
+          path: app/build/outputs/apk/release/*.apk
+
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build the shared engine and run tests
+        run: .\gradlew.bat :desktop:test :desktop:installDist
+      - name: Build native TSF DLL and settings launcher
+        run: |
+          cmake -S windows -B out/native -A x64
+          cmake --build out/native --config Release
+          cmake --install out/native --config Release --prefix out/bin
+      - name: Fetch the same dictionary sources used by Android
+        shell: bash
+        run: bash scripts/fetch-release-dictionaries.sh out/dictionaries
+      - name: Package an offline installer
+        run: |
+          choco install nsis --yes --no-progress
+          jlink --add-modules java.desktop,java.sql,java.naming,java.prefs,jdk.charsets,jdk.crypto.ec --output out/runtime
+          python scripts/stage-windows.py --native out/bin --desktop desktop/build/install/desktop --runtime out/runtime --hanja out/dictionaries/hanja_dict.zip --readings out/dictionaries/japanese --stage out/stage
+          $stage = (Resolve-Path out/stage).Path
+          $output = Join-Path $PWD 'out/Korean-Roman-IME-Windows-x64-Setup.exe'
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" "/DSTAGE=$stage" "/DOUTPUT=$output" windows/installer.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-installer
+          path: out/Korean-Roman-IME-Windows-x64-Setup.exe
+      - name: Verify TSF registration and uninstall on Windows
+        run: windows/verify-registration.ps1 -Installer out/Korean-Roman-IME-Windows-x64-Setup.exe

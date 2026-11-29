@@ -1,0 +1,103 @@
+package io.github.aetherionnox.koreanroman.desktop;
+
+import android.app.Application;
+import io.github.aetherionnox.koreanroman.core.*;
+import io.github.aetherionnox.koreanroman.dict.*;
+import java.nio.file.Path;
+import java.util.*;
+import java.util.prefs.Preferences;
+
+final class Engine {
+    record Option(String label, String output) {}
+    record Result(String composition, List<Option> options, int menuKey, boolean initializing) {}
+    private record Search(String raw, Romanizer.Scheme scheme, long revision, boolean fuzzy,
+                          boolean roman, boolean pinyin, boolean loan, boolean japanese, int count, String phase) {}
+    final DictionaryStore dictionary;
+    final Preferences settings = Preferences.userNodeForPackage(Engine.class);
+    private final Map<Search, List<DictionaryStore.Hit>> cache = new LinkedHashMap<>(128, .75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<Search, List<DictionaryStore.Hit>> entry) {
+            return size() > 128;
+        }
+    };
+
+    Engine(Path home, Path assets) { dictionary = DictionaryStore.get(new Application(home, assets)); }
+
+    synchronized Result query(String raw, int selection, boolean menu, String expected) {
+        return query(raw, selection, menu, expected, true);
+    }
+
+    synchronized Result query(String raw, int selection, boolean menu, String expected, boolean useDictionary) {
+        Romanizer.Scheme scheme = settings.getBoolean("moe", false) ? Romanizer.Scheme.MOE1959 : Romanizer.Scheme.RR2000;
+        boolean jamo = settings.getBoolean("jamo", false);
+        boolean roman = settings.getBoolean("roman", true);
+        boolean pinyin = settings.getBoolean("pinyin", true);
+        boolean loan = settings.getBoolean("loan", true);
+        boolean japanese = settings.getBoolean("japanese", true);
+        boolean fuzzy = settings.getBoolean("fuzzy", true);
+        Candidate.Output mode = settings.getBoolean("mixed", false) ? Candidate.Output.MIXED : Candidate.Output.HANGUL;
+        String mechanical = jamo ? Romanizer.standalone(raw, scheme) : roman ? Romanizer.compose(raw, scheme) : "";
+        String composition = mechanical.isEmpty() ? raw : mechanical;
+        var state = dictionary.state();
+        var key = new Search(raw, scheme, state.revision(), fuzzy, roman, pinyin, loan, japanese, state.count(), state.phase());
+        List<DictionaryStore.Hit> hits = Collections.emptyList();
+        if (useDictionary && !jamo && !raw.isEmpty() && dictionary.hasSearchableWords()) {
+            try {
+                hits = cache.computeIfAbsent(key, search -> {
+                    FuzzyConfig config = search.fuzzy ? FuzzyConfig.DEFAULT : FuzzyConfig.OFF;
+                    var normal = dictionary.find(raw, scheme, roman, pinyin, loan, japanese, false, state.revision(), config, null);
+                    if (!search.fuzzy) return normal;
+                    var expanded = dictionary.findFuzzy(raw, scheme, roman, pinyin, loan, japanese,
+                            state.revision(), config, normal, null);
+                    return expanded.isEmpty() ? normal : expanded;
+                });
+            } catch (RuntimeException unavailable) {
+                // The mechanical candidates still work if the reader cannot open the index.
+            }
+        }
+        var rows = Candidates.rows(raw, mechanical, hits);
+        List<Option> options = new ArrayList<>();
+        for (Candidates.Row row : rows) {
+            Candidate candidate = row.candidate();
+            String label = candidate.word();
+            if (!candidate.origin().isEmpty()) label += " · " + candidate.origin();
+            if ((row.badges() & DictionaryStore.PINYIN_BADGE) != 0) label += " [拼]";
+            if ((row.badges() & DictionaryStore.LOAN_BADGE) != 0) label += " [外]";
+            if ((row.badges() & DictionaryStore.JAPANESE_BADGE) != 0) label += " [日]";
+            options.add(new Option(label, candidate.output(mode)));
+        }
+        if (menu && selection >= 0 && selection < rows.size()
+                && options.get(selection).label().equals(expected)) {
+            Candidate item = rows.get(selection).candidate();
+            options = optionsFor(item, hits, raw, mechanical, scheme, mode, state.revision(), jamo);
+        }
+        return new Result(composition, options, settings.getInt("menuKey", 118), dictionary.isBusy());
+    }
+
+    private List<Option> optionsFor(Candidate item, List<DictionaryStore.Hit> hits, String raw, String mechanical,
+                                    Romanizer.Scheme scheme, Candidate.Output mode, long revision, boolean jamo) {
+        List<Option> options = new ArrayList<>();
+        String surface = item.word();
+        if (!jamo && surface.equals("다") && mechanical.equals("다")) {
+            for (String ending : BuiltinPredicates.ENDINGS) options.add(new Option(ending, ending));
+            return options;
+        }
+        options.add(new Option("谚文 · " + surface, surface));
+        if (!item.origin().isEmpty()) options.add(new Option("词源 · " + item.origin(), item.origin()));
+        Candidate predicate = item;
+        if (item.segments().isEmpty() && surface.equals(mechanical)) {
+            Candidate resolved = Candidates.menuPredicate(item, hits, raw, scheme, true);
+            if (resolved != null) predicate = resolved;
+        }
+        String pos = Candidates.predicatePos(predicate);
+        if (jamo || !Conjugator.supports(predicate.word(), pos)) return options;
+        var builtin = BuiltinPredicates.find(predicate.word());
+        var style = Conjugator.Style.valueOf(settings.get("style", Conjugator.Style.POLITE.name()));
+        boolean honorific = settings.getBoolean("honorific", false);
+        List<DictionaryStore.Detail> details = builtin == null && predicate.entryId() != 0
+                ? dictionary.details(predicate, revision) : Collections.emptyList();
+        var forms = Candidates.forms(predicate, details, style, honorific);
+        for (Conjugator.Form form : forms)
+            options.add(new Option(form.label() + " · " + form.text(), predicate.output(form.text(), mode)));
+        return options;
+    }
+}

@@ -1,0 +1,177 @@
+#include <winsock2.h>
+#include <ws2tcpip.h>
+#include <shlobj.h>
+#include "broker.h"
+
+#include <algorithm>
+#include <chrono>
+#include <fstream>
+#include <thread>
+
+using namespace std::chrono_literals;
+
+namespace {
+struct Socket {
+    SOCKET handle = socket(AF_INET, SOCK_STREAM, IPPROTO_TCP);
+    ~Socket() { if (handle != INVALID_SOCKET) closesocket(handle); }
+};
+struct Winsock {
+    WSADATA data{};
+    const bool ready = WSAStartup(MAKEWORD(2, 2), &data) == 0;
+    ~Winsock() { if (ready) WSACleanup(); }
+};
+
+std::filesystem::path UserDirectory() {
+    PWSTR path = nullptr;
+    if (FAILED(SHGetKnownFolderPath(FOLDERID_LocalAppData, 0, nullptr, &path))) return {};
+    std::filesystem::path result(path);
+    CoTaskMemFree(path);
+    return result / L"KoreanRomanIME";
+}
+
+bool Launch(const std::filesystem::path& executable, std::wstring arguments, DWORD flags) {
+    std::wstring command = L"\"" + executable.wstring() + L"\" " + arguments;
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION process{};
+    if (!CreateProcessW(executable.c_str(), command.data(), nullptr, nullptr, FALSE,
+                        flags, nullptr, executable.parent_path().c_str(), &startup, &process)) return false;
+    CloseHandle(process.hThread);
+    CloseHandle(process.hProcess);
+    return true;
+}
+
+bool StartEngine(const std::filesystem::path& installation, const std::filesystem::path& user) {
+    return Launch(installation / L"runtime/bin/javaw.exe",
+        L"-Xms16m -Xmx384m -cp \"" + (installation / L"engine/lib/*").wstring()
+        + L"\" io.github.aetherionnox.koreanroman.desktop.Main \"" + user.wstring()
+        + L"\" \"" + (installation / L"assets").wstring() + L"\"", CREATE_NO_WINDOW);
+}
+
+bool Send(SOCKET socket, const char* data, int remaining) {
+    while (remaining > 0) {
+        int sent = send(socket, data, remaining, 0);
+        if (sent <= 0) return false;
+        remaining -= sent;
+        data += sent;
+    }
+    return true;
+}
+
+bool Receive(SOCKET socket, char* buffer, int remaining) {
+    while (remaining > 0) {
+        int received = recv(socket, buffer, remaining, 0);
+        if (received <= 0) return false;
+        remaining -= received;
+        buffer += received;
+    }
+    return true;
+}
+
+bool PutInt(SOCKET socket, uint32_t value) {
+    value = htonl(value);
+    return Send(socket, reinterpret_cast<const char*>(&value), sizeof(value));
+}
+
+bool GetInt(SOCKET socket, uint32_t& value) {
+    if (!Receive(socket, reinterpret_cast<char*>(&value), sizeof(value))) return false;
+    value = ntohl(value);
+    return true;
+}
+
+std::string Utf8(const std::wstring& value) {
+    if (value.empty()) return {};
+    int size = WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value.data(),
+                                  static_cast<int>(value.size()), nullptr, 0, nullptr, nullptr);
+    std::string output(size, '\0');
+    if (size) WideCharToMultiByte(CP_UTF8, WC_ERR_INVALID_CHARS, value.data(),
+                                  static_cast<int>(value.size()), output.data(), size, nullptr, nullptr);
+    return output;
+}
+
+bool PutString(SOCKET socket, const std::string& bytes) {
+    return PutInt(socket, static_cast<uint32_t>(bytes.size()))
+        && Send(socket, bytes.data(), static_cast<int>(bytes.size()));
+}
+
+bool GetString(SOCKET socket, std::wstring& result) {
+    uint32_t size = 0;
+    if (!GetInt(socket, size) || size > 65536) return false;
+    if (size == 0) { result.clear(); return true; }
+    std::string data(size, '\0');
+    if (!Receive(socket, data.data(), static_cast<int>(size))) return false;
+    int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, data.data(), static_cast<int>(size), nullptr, 0);
+    if (!length) return false;
+    result.resize(length);
+    return MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, data.data(), static_cast<int>(size),
+                               result.data(), length) == length;
+}
+
+std::optional<Reply> Exchange(const std::filesystem::path& user, const Request& request) {
+    unsigned port = 0;
+    std::string token;
+    if (!(std::ifstream(user / L"engine.endpoint") >> port >> token)
+        || port == 0 || port > 65535 || token.size() != 64
+        || token.find_first_not_of("0123456789abcdef") != std::string::npos) return std::nullopt;
+    Socket socket;
+    if (socket.handle == INVALID_SOCKET) return std::nullopt;
+    const DWORD timeout = 1400;
+    const char* setting = reinterpret_cast<const char*>(&timeout);
+    setsockopt(socket.handle, SOL_SOCKET, SO_RCVTIMEO, setting, sizeof(timeout));
+    setsockopt(socket.handle, SOL_SOCKET, SO_SNDTIMEO, setting, sizeof(timeout));
+    sockaddr_in address{};
+    address.sin_family = AF_INET;
+    address.sin_port = htons(static_cast<uint16_t>(port));
+    address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (connect(socket.handle, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0)
+        return std::nullopt;
+    if (!PutInt(socket.handle, 1) || !PutString(socket.handle, token) || !PutInt(socket.handle, request.operation))
+        return std::nullopt;
+    if (request.operation != 3 && request.operation != 5 && (!PutString(socket.handle, Utf8(request.text))
+        || !PutInt(socket.handle, static_cast<uint32_t>(request.selection))
+        || !PutString(socket.handle, Utf8(request.expected)))) return std::nullopt;
+    uint32_t protocol;
+    if (!GetInt(socket.handle, protocol) || protocol != 1) return std::nullopt;
+    Reply reply;
+    if (request.operation == 3 || request.operation == 5) return reply;
+    uint32_t count, initializing, menuKey;
+    if (!GetString(socket.handle, reply.composition) || !GetInt(socket.handle, menuKey)
+        || !GetInt(socket.handle, initializing) || !GetInt(socket.handle, count) || count > 256)
+        return std::nullopt;
+    reply.menuKey = menuKey >= VK_F6 && menuKey <= VK_F9 ? menuKey : VK_F7;
+    reply.initializing = initializing != 0;
+    for (uint32_t i = 0; i < count; i++) {
+        Option option;
+        if (!GetString(socket.handle, option.label) || !GetString(socket.handle, option.output)) return std::nullopt;
+        reply.options.push_back(std::move(option));
+    }
+    return reply;
+}
+}
+
+std::filesystem::path ModuleDirectory(HMODULE module) {
+    std::wstring file(32768, L'\0');
+    DWORD size = GetModuleFileNameW(module, file.data(), static_cast<DWORD>(file.size()));
+    if (!size || size == file.size()) return {};
+    file.resize(size);
+    return std::filesystem::path(file).parent_path();
+}
+
+std::optional<Reply> AskBroker(HMODULE module, const Request& request, std::stop_token stop) {
+    Winsock winsock;
+    if (!winsock.ready) return std::nullopt;
+    auto user = UserDirectory();
+    auto installation = ModuleDirectory(module);
+    if (user.empty() || installation.empty()) return std::nullopt;
+    if (auto result = Exchange(user, request)) return result;
+    if (request.operation == 5 || stop.stop_requested() || !StartEngine(installation, user)) return std::nullopt;
+    for (int i = 0; i < 60 && !stop.stop_requested(); ++i) {
+        std::this_thread::sleep_for(100ms);
+        if (auto result = Exchange(user, request)) return result;
+    }
+    return std::nullopt;
+}
+
+void StartSettings(HMODULE module) {
+    Launch(ModuleDirectory(module) / L"KoreanRomanSettings.exe", L"", CREATE_NO_WINDOW);
+}

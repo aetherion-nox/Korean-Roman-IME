@@ -29,7 +29,7 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.regex.Pattern;
 
-public final class DictionaryStore {
+public final class DictionaryStore implements AutoCloseable {
     public record State(String name, int count, String phase, int processed, String error, long revision, int percent, boolean basicOnly) {
         State(String name, int count, String phase, int processed, String error, long revision) {
             this(name, count, phase, processed, error, revision, phase.isEmpty() && count > 0 ? 100 : -1, false);
@@ -86,6 +86,8 @@ public final class DictionaryStore {
         pending = new AtomicFile(new File(root, "pending"));
         writer.execute(() -> runJob(this::load));
     }
+
+    public boolean isBusy() { return busy.get(); }
 
     public State state() {
         State snapshot = status;
@@ -374,6 +376,17 @@ public final class DictionaryStore {
         }
     }
 
+    static String bundledRevision(Context context, String asset) throws IOException {
+        var metadata = new java.util.Properties();
+        try (InputStream input = context.getAssets().open("dictionary-release.version")) {
+            metadata.load(input);
+        } catch (FileNotFoundException absent) {
+            return "";
+        }
+        String value = metadata.getProperty(asset, "");
+        return value.matches("[0-9a-f]{64}") ? value : "";
+    }
+
     private void load() throws IOException {
         try {
             japanese = JapaneseReadings.prepare(context, root);
@@ -389,14 +402,32 @@ public final class DictionaryStore {
         File target = readPointer(pending);
         DictionaryIndex.Info info = null;
         if (active != null) {
-            DictionaryIndex loaded = new DictionaryIndex(new File(active, "index.db"));
+            File marker = new File(active, "bundled-version");
+            String bundled = bundledRevision(context, "hanja");
+            if (target == null && marker.isFile() && !bundled.isEmpty()) {
+                try (InputStream saved = new FileInputStream(marker)) {
+                    byte[] value = new byte[64];
+                    int length = saved.read(value);
+                    if (length != value.length || !bundled.equals(new String(value, StandardCharsets.US_ASCII))) {
+                        install("hanja_dict.db", null, false);
+                        return;
+                    }
+                }
+            }
+            File indexFile = new File(active, "index.db");
+            if (!DictionaryIndex.compatible(indexFile)) {
+                version = active;
+                install("已导入词典", null, true);
+                return;
+            }
+            DictionaryIndex loaded = new DictionaryIndex(indexFile);
             try {
                 info = loaded.info();
             } catch (RuntimeException e) {
                 loaded.close();
                 throw e;
             }
-            boolean incomplete = loaded.spellingPending();
+            boolean incomplete = loaded.spellingPending() || loaded.inflectionsPending();
             synchronized (access) {
                 index = loaded;
                 version = active;
@@ -411,8 +442,14 @@ public final class DictionaryStore {
             if (personalIndex() != null) notifySearchable();
         }
         if (target != null && !target.equals(active)) {
+            File targetIndex = new File(target, "index.db");
+            if (!DictionaryIndex.compatible(targetIndex)) {
+                version = target;
+                install("已导入词典", null, true);
+                return;
+            }
             String name;
-            try (DictionaryIndex partial = new DictionaryIndex(new File(target, "index.db"))) {
+            try (DictionaryIndex partial = new DictionaryIndex(targetIndex)) {
                 name = partial.info().name();
             }
             finishInstall(target, name);
@@ -466,6 +503,19 @@ public final class DictionaryStore {
                 try (InputStream contents = context.getContentResolver().openInputStream(input)) {
                     if (contents == null) throw new IOException("系统文件选择器无法打开词典");
                     copy(contents, original);
+                }
+            }
+            if (fromExisting) {
+                File marker = new File(version, "bundled-version");
+                if (marker.isFile()) {
+                    try (InputStream stamp = new FileInputStream(marker)) { copy(stamp, new File(target, "bundled-version")); }
+                }
+            } else if (input == null) {
+                String bundled = bundledRevision(context, "hanja");
+                if (!bundled.isEmpty()) {
+                    try (var stamp = new java.io.ByteArrayInputStream(bundled.getBytes(StandardCharsets.US_ASCII))) {
+                        copy(stamp, new File(target, "bundled-version"));
+                    }
                 }
             }
             boolean zip = isZip(original);
@@ -548,6 +598,26 @@ public final class DictionaryStore {
         State previous = status;
         status = new State(previous.name, previous.count, phase, processed, "", previous.revision, percent,
                 previous.basicOnly);
+    }
+
+    @Override public void close() {
+        writer.shutdown();
+        try {
+            if (!writer.awaitTermination(30, java.util.concurrent.TimeUnit.SECONDS))
+                throw new IllegalStateException("Dictionary writer is still active");
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(interrupted);
+        }
+        synchronized (access) {
+            if (index != null) index.close();
+            if (custom != null) custom.close();
+            index = null;
+            custom = null;
+        }
+        synchronized (DictionaryStore.class) {
+            if (instance == this) instance = null;
+        }
     }
 
     private void ensureRoot() throws IOException {

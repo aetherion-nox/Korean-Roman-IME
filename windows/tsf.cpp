@@ -1,0 +1,726 @@
+#ifndef UNICODE
+#define UNICODE
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <msctf.h>
+#include <oleauto.h>
+#include <windowsx.h>
+
+#include "broker.h"
+
+#include <algorithm>
+#include <atomic>
+#include <condition_variable>
+#include <functional>
+#include <mutex>
+#include <new>
+#include <thread>
+#include <utility>
+
+namespace {
+constexpr CLSID ServiceId{0xcffd653c, 0x7de8, 0x4267, {0x88,0x63,0xb6,0x2a,0x4f,0x96,0xc7,0x83}};
+constexpr GUID ProfileId{0x451af125, 0x0a46, 0x46a0, {0x80,0x20,0x87,0x25,0xe4,0x8f,0xcc,0x77}};
+constexpr LANGID Korean = MAKELANGID(LANG_KOREAN, SUBLANG_KOREAN);
+constexpr wchar_t DisplayName[] = L"Korean Roman IME";
+constexpr wchar_t WindowClass[] = L"KoreanRomanIME.Candidates.cffd653c";
+constexpr UINT ResponseMessage = WM_APP + 1;
+constexpr UINT_PTR RefreshTimer = 1;
+constexpr int PageSize = 9;
+HMODULE module;
+std::atomic<long> objects{0};
+
+template<class T>
+class Com {
+    T* pointer = nullptr;
+public:
+    Com() = default;
+    explicit Com(T* value) : pointer(value) { if (pointer) pointer->AddRef(); }
+    Com(const Com& value) : Com(value.get()) {}
+    Com(Com&& value) noexcept : pointer(std::exchange(value.pointer, nullptr)) {}
+    Com& operator=(Com value) noexcept { std::swap(pointer, value.pointer); return *this; }
+    ~Com() { if (pointer) pointer->Release(); }
+    T* get() const { return pointer; }
+    T** put() { *this = {}; return &pointer; }
+    T* operator->() const { return pointer; }
+    explicit operator bool() const { return pointer != nullptr; }
+    template<class U> HRESULT as(Com<U>& value) const {
+        return pointer ? pointer->QueryInterface(__uuidof(U), reinterpret_cast<void**>(value.put())) : E_POINTER;
+    }
+};
+
+class Edit final : public ITfEditSession {
+    std::atomic<ULONG> references{1};
+    std::function<HRESULT(TfEditCookie)> callback;
+public:
+    explicit Edit(std::function<HRESULT(TfEditCookie)> value) : callback(std::move(value)) { ++objects; }
+    ~Edit() { --objects; }
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** result) override {
+        if (!result) return E_POINTER;
+        *result = nullptr;
+        if (iid != IID_IUnknown && iid != __uuidof(ITfEditSession)) return E_NOINTERFACE;
+        *result = static_cast<ITfEditSession*>(this);
+        AddRef();
+        return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++references; }
+    ULONG STDMETHODCALLTYPE Release() override {
+        ULONG remaining = --references;
+        if (!remaining) delete this;
+        return remaining;
+    }
+    HRESULT STDMETHODCALLTYPE DoEditSession(TfEditCookie cookie) override {
+        try { return callback(cookie); } catch (...) { return E_FAIL; }
+    }
+};
+
+struct Worker {
+    std::mutex mutex;
+    std::condition_variable_any ready;
+    std::optional<Request> pending;
+    std::optional<std::pair<Request, std::optional<Reply>>> answer;
+    std::jthread thread;
+
+    void start(HWND window) {
+        thread = std::jthread([this, window](std::stop_token stop) {
+            while (!stop.stop_requested()) {
+                Request request;
+                {
+                    std::unique_lock lock(mutex);
+                    if (!ready.wait(lock, stop, [this] { return pending.has_value(); })) return;
+                    request = std::move(*pending);
+                    pending.reset();
+                }
+                if (request.operation == 1 && !request.text.empty()) {
+                    auto immediate = request;
+                    immediate.operation = 4;
+                    std::optional<Reply> composed;
+                    try { composed = AskBroker(module, immediate, stop); } catch (...) { }
+                    if (composed && !stop.stop_requested()) {
+                        {
+                            std::scoped_lock lock(mutex);
+                            answer.emplace(std::move(immediate), std::move(composed));
+                        }
+                        PostMessageW(window, ResponseMessage, 0, 0);
+                    }
+                    std::scoped_lock lock(mutex);
+                    if (pending) continue;
+                }
+                std::optional<Reply> reply;
+                try { reply = AskBroker(module, request, stop); } catch (...) { }
+                if (stop.stop_requested()) return;
+                {
+                    std::scoped_lock lock(mutex);
+                    answer.emplace(std::move(request), std::move(reply));
+                }
+                PostMessageW(window, ResponseMessage, 0, 0);
+            }
+        });
+    }
+
+    void send(Request request) {
+        std::scoped_lock lock(mutex);
+        pending = std::move(request);
+        ready.notify_one();
+    }
+
+    auto take() {
+        std::scoped_lock lock(mutex);
+        return std::exchange(answer, std::nullopt);
+    }
+
+    void stop() {
+        if (!thread.joinable()) return;
+        thread.request_stop();
+        thread.join();
+        pending.reset();
+        answer.reset();
+    }
+};
+
+class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
+                          public ITfThreadMgrEventSink, public ITfCompositionSink {
+    std::atomic<ULONG> references{1};
+    Com<ITfThreadMgr> manager;
+    Com<ITfContext> context;
+    Com<ITfComposition> composition;
+    TfClientId client = 0;
+    DWORD threadSink = TF_INVALID_COOKIE;
+    HWND window = nullptr;
+    Worker worker;
+
+    std::wstring input, rendered;
+    std::vector<Option> options;
+    unsigned generation = 0, menuKey = VK_F7;
+    int selection = 0, deferredDigit = -1;
+    bool menu = false, awaiting = false, pendingCommit = false, foreground = true;
+    bool needsRender = false;
+    std::wstring suffix;
+    RECT anchor{};
+    bool hasAnchor = false;
+    int rowHeight = 28;
+
+    template<class Action>
+    HRESULT edit(ITfContext* target, DWORD flags, Action&& action) {
+        if (!target || client == 0) return E_FAIL;
+        Edit* session = new (std::nothrow) Edit(std::forward<Action>(action));
+        if (!session) return E_OUTOFMEMORY;
+        HRESULT result = E_FAIL;
+        HRESULT request = target->RequestEditSession(client, session, TF_ES_SYNC | flags, &result);
+        session->Release();
+        return FAILED(request) ? request : result;
+    }
+
+    static bool blocked(ITfContext* target) {
+        Com<ITfCompartmentMgr> compartments;
+        if (!target || FAILED(target->QueryInterface(__uuidof(ITfCompartmentMgr),
+                reinterpret_cast<void**>(compartments.put())))) return false;
+        for (const GUID* id : {&GUID_COMPARTMENT_KEYBOARD_DISABLED, &GUID_COMPARTMENT_EMPTYCONTEXT}) {
+            Com<ITfCompartment> compartment;
+            if (FAILED(compartments->GetCompartment(*id, compartment.put()))) continue;
+            VARIANT value;
+            VariantInit(&value);
+            HRESULT read = compartment->GetValue(&value);
+            bool disabled = SUCCEEDED(read) && value.vt == VT_I4 && value.lVal != 0;
+            VariantClear(&value);
+            if (disabled) return true;
+        }
+        return false;
+    }
+
+    void position(TfEditCookie cookie, ITfRange* range) {
+        Com<ITfContextView> view;
+        Com<ITfRange> end;
+        BOOL clipped = FALSE;
+        RECT bounds{};
+        hasAnchor = SUCCEEDED(context->GetActiveView(view.put()))
+                 && SUCCEEDED(range->Clone(end.put()))
+                 && SUCCEEDED(end->Collapse(cookie, TF_ANCHOR_END))
+                 && SUCCEEDED(view->GetTextExt(cookie, end.get(), &bounds, &clipped)) && !clipped
+                 && (bounds.left != bounds.right || bounds.top != bounds.bottom);
+        if (hasAnchor) anchor = bounds;
+    }
+
+    HRESULT updateText(TfEditCookie cookie, const std::wstring& text, bool finish) {
+        Com<ITfRange> range;
+        if (composition) {
+            HRESULT result = composition->GetRange(range.put());
+            if (FAILED(result)) return result;
+            result = range->SetText(cookie, 0, text.data(), static_cast<LONG>(text.size()));
+            if (FAILED(result)) return result;
+        } else {
+            if (text.empty()) return S_OK;
+            Com<ITfInsertAtSelection> insert;
+            HRESULT result = context.as(insert);
+            if (FAILED(result)) return result;
+            result = insert->InsertTextAtSelection(cookie, TF_IAS_QUERYONLY, nullptr, 0, range.put());
+            if (FAILED(result)) return result;
+            if (!finish) {
+                Com<ITfContextComposition> owner;
+                if (FAILED(context.as(owner))) return E_NOINTERFACE;
+                result = owner->StartComposition(cookie, range.get(), this, composition.put());
+                if (FAILED(result) || !composition) return FAILED(result) ? result : E_FAIL;
+                result = composition->GetRange(range.put());
+                if (FAILED(result)) return result;
+            }
+            result = range->SetText(cookie, 0, text.data(), static_cast<LONG>(text.size()));
+            if (FAILED(result)) return result;
+        }
+        if (!finish) position(cookie, range.get());
+        Com<ITfRange> caret;
+        if (SUCCEEDED(range->Clone(caret.put())) && SUCCEEDED(caret->Collapse(cookie, TF_ANCHOR_END))) {
+            TF_SELECTION selected{};
+            selected.range = caret.get();
+            selected.style.ase = TF_AE_NONE;
+            context->SetSelection(cookie, 1, &selected);
+        }
+        if (finish && composition) {
+            auto active = std::move(composition);
+            active->EndComposition(cookie);
+        }
+        return S_OK;
+    }
+
+    bool replace(const std::wstring& text, bool finish) {
+        auto result = edit(context.get(), TF_ES_READWRITE, [&](TfEditCookie cookie) {
+            return updateText(cookie, text, finish);
+        });
+        return SUCCEEDED(result);
+    }
+
+    void reset() {
+        ++generation;
+        input.clear();
+        rendered.clear();
+        options.clear();
+        suffix.clear();
+        context = {};
+        composition = {};
+        pendingCommit = awaiting = menu = hasAnchor = needsRender = false;
+        selection = 0;
+        deferredDigit = -1;
+        if (window) {
+            KillTimer(window, RefreshTimer);
+            ShowWindow(window, SW_HIDE);
+        }
+    }
+
+    bool finish(const std::wstring& text) {
+        if (!replace(text, true)) return false;
+        reset();
+        return true;
+    }
+
+    std::wstring selectedText() const {
+        return selection >= 0 && selection < static_cast<int>(options.size())
+            ? options[selection].output : rendered;
+    }
+
+    void refresh() {
+        menu = false;
+        options.clear();
+        selection = 0;
+        awaiting = true;
+        worker.send({++generation, 1, input, -1, {}});
+        ShowWindow(window, SW_HIDE);
+    }
+
+    void openMenu() {
+        if (menu || awaiting || options.empty()) return;
+        awaiting = true;
+        worker.send({++generation, 2, input, selection, options[selection].label});
+    }
+
+    void onReply() {
+        auto envelope = worker.take();
+        if (!envelope || envelope->first.generation != generation || input.empty()) return;
+        bool partial = envelope->first.operation == 4;
+        awaiting = partial;
+        auto& answer = envelope->second;
+        if (!answer) {
+            if (pendingCommit) finish(rendered + suffix);
+            return;
+        }
+        menuKey = answer->menuKey;
+        menu = envelope->first.operation == 2;
+        options = std::move(answer->options);
+        selection = 0;
+        if (deferredDigit >= 0 && deferredDigit < static_cast<int>(options.size()))
+            selection = deferredDigit;
+        deferredDigit = -1;
+        rendered = std::move(answer->composition);
+        if (pendingCommit && !partial) {
+            if (!finish(selectedText() + suffix)) SetTimer(window, RefreshTimer, 100, nullptr);
+            return;
+        }
+        needsRender = !replace(rendered, false);
+        if (!needsRender) showCandidates();
+        SetTimer(window, RefreshTimer, 150, nullptr);
+    }
+
+    void tick() {
+        if (input.empty() || !foreground) return;
+        if (pendingCommit) {
+            if (!awaiting) finish(selectedText() + suffix);
+            return;
+        }
+        if (needsRender) needsRender = !replace(rendered, false);
+        // Ask TSF for the position again after the editor has laid out the composition.
+        if (composition) edit(context.get(), TF_ES_READ, [&](TfEditCookie cookie) {
+            Com<ITfRange> range;
+            if (SUCCEEDED(composition->GetRange(range.put()))) position(cookie, range.get());
+            return S_OK;
+        });
+        showCandidates();
+    }
+
+    int firstRow() const { return selection / PageSize * PageSize; }
+
+    void showCandidates() {
+        if (!foreground || !hasAnchor || options.empty() || input.empty()) { ShowWindow(window, SW_HIDE); return; }
+        int visible = std::min(PageSize, static_cast<int>(options.size()) - firstRow());
+        UINT dpi = GetDpiForWindow(window);
+        rowHeight = MulDiv(28, dpi ? dpi : 96, 96);
+        MONITORINFO info{sizeof(info)};
+        GetMonitorInfoW(MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST), &info);
+        int width = std::min<int>(MulDiv(375, dpi ? dpi : 96, 96), info.rcWork.right - info.rcWork.left);
+        int height = rowHeight * visible;
+        if (width <= 0 || height <= 0) return;
+        int x = std::clamp(static_cast<int>(anchor.left), static_cast<int>(info.rcWork.left),
+                           static_cast<int>(info.rcWork.right - width));
+        int y = anchor.bottom + height <= info.rcWork.bottom ? anchor.bottom : anchor.top - height;
+        y = std::max(y, static_cast<int>(info.rcWork.top));
+        SetWindowPos(window, HWND_TOPMOST, x, y, width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        InvalidateRect(window, nullptr, FALSE);
+    }
+
+    void paint() {
+        PAINTSTRUCT paint{};
+        HDC canvas = BeginPaint(window, &paint);
+        RECT area{};
+        GetClientRect(window, &area);
+        FillRect(canvas, &area, GetSysColorBrush(COLOR_WINDOW));
+        HGDIOBJ oldFont = SelectObject(canvas, GetStockObject(DEFAULT_GUI_FONT));
+        SetBkMode(canvas, TRANSPARENT);
+        int first = firstRow();
+        int count = std::min(PageSize, static_cast<int>(options.size()) - first);
+        for (int i = 0; i < count; ++i) {
+            RECT row{0, i * rowHeight, area.right, (i + 1) * rowHeight};
+            bool active = first + i == selection;
+            FillRect(canvas, &row, GetSysColorBrush(active ? COLOR_HIGHLIGHT : COLOR_WINDOW));
+            SetTextColor(canvas, GetSysColor(active ? COLOR_HIGHLIGHTTEXT : COLOR_WINDOWTEXT));
+            row.left += 8;
+            row.right -= 7;
+            auto text = std::to_wstring(i + 1) + L"  " + options[first + i].label;
+            DrawTextW(canvas, text.c_str(), -1, &row, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+        }
+        SelectObject(canvas, oldFont);
+        EndPaint(window, &paint);
+    }
+
+    void chooseMouse(int y, bool right) {
+        if (y < 0 || awaiting) return;
+        int row = firstRow() + y / rowHeight;
+        if (row >= static_cast<int>(options.size())) return;
+        selection = row;
+        if (right) openMenu(); else finish(selectedText());
+    }
+
+    static LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
+        auto* service = reinterpret_cast<TextService*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+        if (message == WM_NCCREATE) {
+            service = static_cast<TextService*>(reinterpret_cast<CREATESTRUCTW*>(lparam)->lpCreateParams);
+            SetWindowLongPtrW(hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(service));
+        }
+        if (!service) return DefWindowProcW(hwnd, message, wparam, lparam);
+        try {
+            switch (message) {
+            case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
+            case WM_PAINT: service->paint(); return 0;
+            case WM_LBUTTONUP: service->chooseMouse(GET_Y_LPARAM(lparam), false); return 0;
+            case WM_RBUTTONUP: service->chooseMouse(GET_Y_LPARAM(lparam), true); return 0;
+            case WM_TIMER: service->tick(); return 0;
+            case ResponseMessage: service->onReply(); return 0;
+            default: return DefWindowProcW(hwnd, message, wparam, lparam);
+            }
+        } catch (...) { return 0; }
+    }
+
+    static std::wstring character(WPARAM key, LPARAM lparam) {
+        if (key >= 'A' && key <= 'Z') {
+            bool uppercase = (GetKeyState(VK_SHIFT) < 0) != ((GetKeyState(VK_CAPITAL) & 1) != 0);
+            return std::wstring(1, static_cast<wchar_t>(uppercase ? key : key + (L'a' - L'A')));
+        }
+        BYTE keyboard[256]{};
+        if (!GetKeyboardState(keyboard)) return {};
+        wchar_t text[8]{};
+        int length = ToUnicodeEx(static_cast<UINT>(key), (lparam >> 16) & 0xff,
+                                 keyboard, text, 8, 4, GetKeyboardLayout(0));
+        return length == 1 && text[0] >= L' ' ? std::wstring(text, 1) : L"";
+    }
+
+    static bool commandModified() {
+        return (GetKeyState(VK_CONTROL) | GetKeyState(VK_MENU) | GetKeyState(VK_LWIN) | GetKeyState(VK_RWIN)) < 0;
+    }
+
+    bool wants(ITfContext* target, WPARAM key, LPARAM lparam) const {
+        if (commandModified() || blocked(target)) return false;
+        if (key == VK_F10) return true;
+        if (key >= 'A' && key <= 'Z') return !character(key, lparam).empty();
+        if (input.empty()) return false;
+        if (key == VK_DELETE || key == VK_LEFT || key == VK_RIGHT || key == VK_HOME || key == VK_END)
+            return false;
+        return key == VK_ESCAPE || key == VK_BACK || key == VK_UP || key == VK_DOWN
+            || key == VK_SPACE || key == VK_RETURN || key == menuKey || !character(key, lparam).empty();
+    }
+
+    bool process(ITfContext* target, WPARAM key, LPARAM lparam) {
+        if (key == VK_F10) { StartSettings(module); return true; }
+        if (context && target != context.get()) {
+            if (!finish(rendered)) return false;
+        }
+        if (key == VK_ESCAPE) {
+            if (menu) { refresh(); return true; }
+            return finish(L"");
+        }
+        if (key == menuKey && !input.empty()) { openMenu(); return true; }
+        if (key == VK_UP || key == VK_DOWN) {
+            if (!options.empty()) {
+                int count = static_cast<int>(options.size());
+                selection = (selection + (key == VK_DOWN ? 1 : count - 1)) % count;
+                showCandidates();
+            }
+            return true;
+        }
+        if (key == VK_RETURN || key == VK_SPACE) {
+            if (awaiting && !menu) { pendingCommit = true; suffix.clear(); return true; }
+            return finish(selectedText());
+        }
+        auto text = character(key, lparam);
+        if (text.size() == 1 && text[0] >= L'1' && text[0] <= L'9') {
+            int index = firstRow() + text[0] - L'1';
+            if (index < static_cast<int>(options.size())) return finish(options[index].output);
+            if (awaiting) { deferredDigit = index; pendingCommit = true; return true; }
+        }
+        if (pendingCommit) {
+            if (!finish(rendered + suffix)) return false;
+        }
+        bool letter = key >= 'A' && key <= 'Z';
+        bool boundary = !input.empty() && (text == L"-" || text == L"'");
+        if (key == VK_BACK || letter || boundary) {
+            if (!context) context = Com<ITfContext>(target);
+            auto next = input;
+            if (key == VK_BACK) {
+                if (!next.empty()) next.pop_back();
+                if (next.empty()) return finish(L"");
+            } else if (next.size() < 160) next += text;
+            else return true;
+            // Place the raw input under a TSF composition immediately. The worker replaces it
+            // with the shared engine's Hangul surface on the UI thread.
+            if (!replace(next, false)) return false;
+            input = next;
+            rendered = next;
+            refresh();
+            return true;
+        }
+        if (!input.empty() && !text.empty()) {
+            if (awaiting && !menu) { pendingCommit = true; suffix = text; return true; }
+            return finish(selectedText() + text);
+        }
+        return false;
+    }
+
+public:
+    TextService() { ++objects; }
+    ~TextService() { worker.stop(); if (window) DestroyWindow(window); --objects; }
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** result) override {
+        if (!result) return E_POINTER;
+        *result = nullptr;
+        if (iid == IID_IUnknown || iid == __uuidof(ITfTextInputProcessor))
+            *result = static_cast<ITfTextInputProcessor*>(this);
+        else if (iid == __uuidof(ITfKeyEventSink)) *result = static_cast<ITfKeyEventSink*>(this);
+        else if (iid == __uuidof(ITfThreadMgrEventSink)) *result = static_cast<ITfThreadMgrEventSink*>(this);
+        else if (iid == __uuidof(ITfCompositionSink)) *result = static_cast<ITfCompositionSink*>(this);
+        else return E_NOINTERFACE;
+        AddRef();
+        return S_OK;
+    }
+
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++references; }
+    ULONG STDMETHODCALLTYPE Release() override {
+        ULONG remaining = --references;
+        if (!remaining) delete this;
+        return remaining;
+    }
+
+    HRESULT STDMETHODCALLTYPE Activate(ITfThreadMgr* owner, TfClientId id) override {
+        try {
+            WNDCLASSW definition{};
+            definition.hInstance = module;
+            definition.lpfnWndProc = windowProc;
+            definition.lpszClassName = WindowClass;
+            definition.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+            if (!RegisterClassW(&definition) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
+                return HRESULT_FROM_WIN32(GetLastError());
+            window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, WindowClass, DisplayName,
+                                     WS_POPUP | WS_BORDER, 0, 0, 1, 1, nullptr, nullptr, module, this);
+            if (!window) return HRESULT_FROM_WIN32(GetLastError());
+            manager = Com<ITfThreadMgr>(owner);
+            client = id;
+            Com<ITfKeystrokeMgr> keys;
+            Com<ITfSource> events;
+            HRESULT result = manager.as(keys);
+            if (SUCCEEDED(result)) result = manager.as(events);
+            if (SUCCEEDED(result)) result = keys->AdviseKeyEventSink(client, this, TRUE);
+            if (SUCCEEDED(result)) result = events->AdviseSink(__uuidof(ITfThreadMgrEventSink),
+                    static_cast<ITfThreadMgrEventSink*>(this), &threadSink);
+            if (FAILED(result)) { Deactivate(); return result; }
+            worker.start(window);
+            worker.send({0, 1, {}, -1, {}});
+            return S_OK;
+        } catch (...) { Deactivate(); return E_FAIL; }
+    }
+
+    HRESULT STDMETHODCALLTYPE Deactivate() override {
+        try { if (context) finish(rendered); } catch (...) { }
+        reset();
+        worker.stop();
+        if (window) { DestroyWindow(window); window = nullptr; }
+        Com<ITfKeystrokeMgr> keys;
+        if (SUCCEEDED(manager.as(keys))) keys->UnadviseKeyEventSink(client);
+        Com<ITfSource> events;
+        if (threadSink != TF_INVALID_COOKIE && SUCCEEDED(manager.as(events))) events->UnadviseSink(threadSink);
+        threadSink = TF_INVALID_COOKIE;
+        manager = {};
+        client = 0;
+        return S_OK;
+    }
+
+    HRESULT STDMETHODCALLTYPE OnTestKeyDown(ITfContext* target, WPARAM key, LPARAM flags, BOOL* eaten) override {
+        if (!eaten) return E_POINTER;
+        try { *eaten = wants(target, key, flags); } catch (...) { *eaten = FALSE; }
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnKeyDown(ITfContext* target, WPARAM key, LPARAM flags, BOOL* eaten) override {
+        if (!eaten) return E_POINTER;
+        *eaten = FALSE;
+        try {
+            if (wants(target, key, flags)) *eaten = process(target, key, flags);
+            else if (!input.empty() && (commandModified() || key == VK_LEFT || key == VK_RIGHT
+                    || key == VK_HOME || key == VK_END || key == VK_DELETE)) finish(rendered);
+        } catch (...) { }
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnTestKeyUp(ITfContext*, WPARAM, LPARAM, BOOL* eaten) override {
+        if (!eaten) return E_POINTER;
+        *eaten = FALSE;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnKeyUp(ITfContext* target, WPARAM key, LPARAM flags, BOOL* eaten) override {
+        return OnTestKeyUp(target, key, flags, eaten);
+    }
+    HRESULT STDMETHODCALLTYPE OnPreservedKey(ITfContext*, REFGUID, BOOL* eaten) override {
+        if (!eaten) return E_POINTER;
+        *eaten = FALSE;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnSetFocus(BOOL foreground) override {
+        this->foreground = foreground != FALSE;
+        if (!this->foreground) ShowWindow(window, SW_HIDE);
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnSetFocus(ITfDocumentMgr*, ITfDocumentMgr*) override {
+        try { if (context && !finish(rendered)) reset(); } catch (...) { reset(); }
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnInitDocumentMgr(ITfDocumentMgr*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE OnUninitDocumentMgr(ITfDocumentMgr*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE OnPushContext(ITfContext*) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE OnPopContext(ITfContext* popped) override {
+        if (context.get() == popped) reset();
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnCompositionTerminated(TfEditCookie, ITfComposition* stopped) override {
+        if (composition.get() == stopped) reset();
+        return S_OK;
+    }
+};
+
+class Factory final : public IClassFactory {
+    std::atomic<ULONG> references{1};
+public:
+    Factory() { ++objects; }
+    ~Factory() { --objects; }
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** result) override {
+        if (!result) return E_POINTER;
+        *result = nullptr;
+        if (iid != IID_IUnknown && iid != IID_IClassFactory) return E_NOINTERFACE;
+        *result = static_cast<IClassFactory*>(this);
+        AddRef();
+        return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++references; }
+    ULONG STDMETHODCALLTYPE Release() override {
+        ULONG remaining = --references;
+        if (!remaining) delete this;
+        return remaining;
+    }
+    HRESULT STDMETHODCALLTYPE CreateInstance(IUnknown* outer, REFIID iid, void** result) override {
+        if (!result) return E_POINTER;
+        *result = nullptr;
+        if (outer) return CLASS_E_NOAGGREGATION;
+        auto* service = new (std::nothrow) TextService;
+        if (!service) return E_OUTOFMEMORY;
+        HRESULT status = service->QueryInterface(iid, result);
+        service->Release();
+        return status;
+    }
+    HRESULT STDMETHODCALLTYPE LockServer(BOOL lock) override { if (lock) ++objects; else --objects; return S_OK; }
+};
+
+std::wstring RegistryPath() {
+    wchar_t guid[40]{};
+    StringFromGUID2(ServiceId, guid, 40);
+    return std::wstring(L"Software\\Classes\\CLSID\\") + guid;
+}
+
+HRESULT RegisterClassServer() {
+    auto keyName = RegistryPath() + L"\\InprocServer32";
+    auto path = ModuleDirectory(module) / L"KoreanRomanTIP.dll";
+    HKEY key = nullptr;
+    LONG status = RegCreateKeyExW(HKEY_LOCAL_MACHINE, keyName.c_str(), 0, nullptr, 0,
+                                  KEY_SET_VALUE, nullptr, &key, nullptr);
+    if (status != ERROR_SUCCESS) return HRESULT_FROM_WIN32(status);
+    status = RegSetValueExW(key, nullptr, 0, REG_SZ, reinterpret_cast<const BYTE*>(path.c_str()),
+                            static_cast<DWORD>((path.native().size() + 1) * sizeof(wchar_t)));
+    if (status == ERROR_SUCCESS) {
+        constexpr wchar_t model[] = L"Apartment";
+        status = RegSetValueExW(key, L"ThreadingModel", 0, REG_SZ,
+                                reinterpret_cast<const BYTE*>(model), sizeof(model));
+    }
+    RegCloseKey(key);
+    return HRESULT_FROM_WIN32(status);
+}
+
+HRESULT RegisterProfiles(bool add) {
+    HRESULT apartment = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    if (FAILED(apartment) && apartment != RPC_E_CHANGED_MODE) return apartment;
+    HRESULT status;
+    {
+        Com<ITfInputProcessorProfiles> profiles;
+        Com<ITfCategoryMgr> categories;
+        status = CoCreateInstance(CLSID_TF_InputProcessorProfiles, nullptr, CLSCTX_INPROC_SERVER,
+                                  __uuidof(ITfInputProcessorProfiles), reinterpret_cast<void**>(profiles.put()));
+        if (SUCCEEDED(status)) status = CoCreateInstance(CLSID_TF_CategoryMgr, nullptr, CLSCTX_INPROC_SERVER,
+                                  __uuidof(ITfCategoryMgr), reinterpret_cast<void**>(categories.put()));
+        if (SUCCEEDED(status) && add) {
+            status = profiles->Register(ServiceId);
+            if (SUCCEEDED(status)) status = profiles->AddLanguageProfile(
+                ServiceId, Korean, ProfileId, DisplayName, static_cast<ULONG>(std::size(DisplayName) - 1),
+                nullptr, 0, 0);
+            if (SUCCEEDED(status)) status = categories->RegisterCategory(ServiceId, GUID_TFCAT_TIP_KEYBOARD, ServiceId);
+            if (SUCCEEDED(status)) status = profiles->EnableLanguageProfileByDefault(ServiceId, Korean, ProfileId, TRUE);
+            if (SUCCEEDED(status)) status = profiles->EnableLanguageProfile(ServiceId, Korean, ProfileId, TRUE);
+        } else if (SUCCEEDED(status)) {
+            categories->UnregisterCategory(ServiceId, GUID_TFCAT_TIP_KEYBOARD, ServiceId);
+            profiles->RemoveLanguageProfile(ServiceId, Korean, ProfileId);
+            status = profiles->Unregister(ServiceId);
+        }
+    }
+    if (SUCCEEDED(apartment)) CoUninitialize();
+    return status;
+}
+}
+
+BOOL WINAPI DllMain(HINSTANCE instance, DWORD reason, LPVOID) {
+    if (reason == DLL_PROCESS_ATTACH) { module = instance; DisableThreadLibraryCalls(instance); }
+    return TRUE;
+}
+extern "C" HRESULT WINAPI DllCanUnloadNow() {
+    return objects == 0 ? S_OK : S_FALSE;
+}
+extern "C" HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID iid, void** result) {
+    if (!result) return E_POINTER;
+    *result = nullptr;
+    if (clsid != ServiceId) return CLASS_E_CLASSNOTAVAILABLE;
+    auto* factory = new (std::nothrow) Factory;
+    if (!factory) return E_OUTOFMEMORY;
+    HRESULT status = factory->QueryInterface(iid, result);
+    factory->Release();
+    return status;
+}
+extern "C" HRESULT WINAPI DllUnregisterServer() {
+    HRESULT profile = RegisterProfiles(false);
+    LONG registry = RegDeleteTreeW(HKEY_LOCAL_MACHINE, RegistryPath().c_str());
+    if (registry != ERROR_SUCCESS && registry != ERROR_FILE_NOT_FOUND) return HRESULT_FROM_WIN32(registry);
+    return profile;
+}
+extern "C" HRESULT WINAPI DllRegisterServer() {
+    HRESULT status = RegisterClassServer();
+    if (SUCCEEDED(status)) status = RegisterProfiles(true);
+    if (FAILED(status)) DllUnregisterServer();
+    return status;
+}

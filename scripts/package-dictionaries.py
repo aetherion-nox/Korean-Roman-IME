@@ -4,6 +4,7 @@ import argparse
 from pathlib import Path
 import shutil
 from zipfile import ZipFile, ZipInfo, ZIP_STORED
+from dictionary_version import manifest
 
 SIGNATURE_SUFFIXES = (".SF", ".RSA", ".DSA", ".EC")
 
@@ -30,7 +31,11 @@ def main():
     parser.add_argument("readings", type=Path)
     parser.add_argument("destination", type=Path)
     args = parser.parse_args()
-    assets = {"assets/OpenCC-LICENSE.txt": Path(__file__).resolve().parents[1] / "third_party/OpenCC-LICENSE.txt"}
+    root = Path(__file__).resolve().parents[1]
+    assets = {
+        "assets/OpenCC-LICENSE.txt": root / "third_party/OpenCC-LICENSE.txt",
+        "assets/engine.version": root / "engine/VERSION",
+    }
     if str(args.hanja) != "-":
         assets["assets/builtin-hanja.zip"] = args.hanja
     for name in ("japanese-exact.tsv", "japanese-folded.tsv"):
@@ -40,6 +45,8 @@ def main():
             if not name.endswith("/") and name not in assets and not signature(name):
                 with base.open(name) as read:
                     add(output, name, read)
+        output.writestr("assets/dictionary-release.version",
+                        manifest(None if str(args.hanja) == "-" else args.hanja, args.readings))
         for name, source in sorted(assets.items()):
             with source.open("rb") as read:
                 add(output, name, read)

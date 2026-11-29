@@ -2,7 +2,21 @@
 
 [简体中文](README.md) · [繁體中文](docs/README.zh-Hant.md) · [English](docs/README.en.md) · [日本語](docs/README.ja.md) · [한국어](docs/README.ko.md)
 
-原生 Android 系统输入法，使用 QWERTY 拉丁字母键盘。Android 7.0（API 24）起可安装。默认使用 2000 文化观光部式、词典辅助模式及纯谚文提交。应用首次安装后即可进行罗马字组字。
+支持 Android 和 Windows 的韩语罗马字系统输入法。Android 版使用 QWERTY 拉丁字母键盘，Windows 版用原生 TSF 接入 Windows 输入框。Android 7.0（API 24）起可安装。默认使用 2000 文化观光部式、词典辅助模式及纯谚文提交。应用首次安装后即可进行罗马字组字。
+
+## Windows 11 x64
+
+从[发布页](https://github.com/aetherion-nox/Korean-Roman-IME/releases)下载安装程序。安装后在「设置 → 时间和语言 → 语言和区域 → 韩语 → 语言选项」检查键盘列表，必要时添加韩语和 Korean Roman IME。用 **Win + Space** 切换输入法。卸载入口在 Windows 已安装的应用列表。
+
+| 操作 | 按键 |
+| --- | --- |
+| 输入并编辑罗马字 | 字母键、Backspace |
+| 选择候选 | ↑、↓，或按候选前的 1–9 |
+| 提交与取消 | Enter / Space 提交，Esc 取消 |
+| 活用、独立词尾、词源 | 选中候选后按 F7，或右键候选。设置中可改为 F6–F9 |
+| 设置、导入词库、自建词典 | F10，或开始菜单里的 Korean Roman IME Settings |
+
+Windows 安装包含 Java 运行时及内置词库，运行时无需联网。首次启动会在本机逐步建立词典索引。可在设置里切换 1959 式、2000 式和独立字母模式。Windows 初版的可用范围与测试记录见 [Windows 构建与验证](docs/WINDOWS.md)。
 
 ## 主要功能
 

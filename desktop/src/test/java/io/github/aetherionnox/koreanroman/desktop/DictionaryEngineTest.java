@@ -1,0 +1,80 @@
+package io.github.aetherionnox.koreanroman.desktop;
+
+import android.net.Uri;
+import io.github.aetherionnox.koreanroman.core.Romanizer;
+import io.github.aetherionnox.koreanroman.dict.DictionaryStore;
+import org.json.JSONObject;
+import org.junit.Test;
+import org.junit.Rule;
+import org.junit.rules.TemporaryFolder;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Path;
+import static org.junit.Assert.*;
+
+public class DictionaryEngineTest {
+    @Rule public TemporaryFolder storage = new TemporaryFolder();
+
+    @Test public void sameIndexAndJsonAsAndroid() throws Exception {
+        Path repo = Path.of(System.getProperty("ime.root"));
+        Engine engine = new Engine(storage.newFolder().toPath(), repo.resolve("app/src/main/assets"));
+        try {
+            waitForDictionary(engine.dictionary);
+            Engine.Result offline = engine.query("hada", -1, false, "");
+            assertEquals("하다", offline.composition());
+            assertTrue(engine.query("hada", 0, true, offline.options().get(0).label())
+                    .options().stream().anyMatch(option -> option.output().equals("해요")));
+            Engine.Result ending = engine.query("da", -1, false, "");
+            assertTrue(engine.query("da", 0, true, ending.options().get(0).label())
+                    .options().stream().anyMatch(option -> option.output().equals("으니까")));
+
+            Path source = repo.resolve("app/src/androidTest/assets/dictionary-test.zip");
+            assertTrue(engine.dictionary.importFile(new Uri(source), "test.zip"));
+            waitForDictionary(engine.dictionary);
+            assertEquals(24, engine.dictionary.state().count());
+            assertTrue(engine.query("jingji", -1, false, "").options().stream()
+                    .anyMatch(option -> option.output().equals("경제")));
+            long revision = engine.dictionary.state().revision();
+            assertTrue(engine.dictionary.find("deureoyo", Romanizer.Scheme.RR2000, true,
+                    false, false, true, revision).stream().anyMatch(hit ->
+                    hit.candidate().word().equals("듣다") && hit.channels().stream()
+                            .anyMatch(channel -> channel.channel().equals("INFLECTED"))));
+
+            String json = """
+                    {"version":1,"entries":[
+                      {"prototype":"공부하다","origin":"工夫하다"},
+                      {"prototype":"공부","origin":"工"}
+                    ]}
+                    """;
+            try (var input = new ByteArrayInputStream(json.getBytes(StandardCharsets.UTF_8))) {
+                var imported = engine.dictionary.importCustom(input, false);
+                assertEquals(1, imported.added());
+                assertEquals(1, imported.issues().size());
+            }
+            var data = new ByteArrayOutputStream();
+            engine.dictionary.exportCustom(data);
+            var output = new JSONObject(data.toString(StandardCharsets.UTF_8));
+            assertEquals(1, output.getInt("version"));
+            var item = output.getJSONArray("entries").getJSONObject(0);
+            assertEquals("공부하다", item.getString("prototype"));
+            assertEquals("工夫하다", item.getString("origin"));
+            assertFalse(item.has("part_of_speech"));
+            var options = engine.dictionary.find("gongbuhaeyo", Romanizer.Scheme.RR2000, true, false,
+                    false, true, engine.dictionary.state().revision());
+            assertTrue(options.stream().anyMatch(hit -> hit.candidate().entryId() < 0));
+            assertTrue(engine.dictionary.remove());
+            waitForDictionary(engine.dictionary);
+            assertEquals(1, engine.dictionary.listCustom("", 0, 20).size());
+        } finally {
+            engine.dictionary.close();
+        }
+    }
+
+    private static void waitForDictionary(DictionaryStore dictionary) throws Exception {
+        long deadline = System.nanoTime() + 20_000_000_000L;
+        while (dictionary.isBusy() && System.nanoTime() < deadline) Thread.sleep(50);
+        assertFalse("Dictionary didn't become ready", dictionary.isBusy());
+        assertEquals("", dictionary.state().error());
+    }
+}

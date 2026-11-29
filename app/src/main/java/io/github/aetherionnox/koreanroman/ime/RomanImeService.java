@@ -27,6 +27,7 @@ import io.github.aetherionnox.koreanroman.core.Conjugator;
 import io.github.aetherionnox.koreanroman.core.Origin;
 import io.github.aetherionnox.koreanroman.core.Romanizer;
 import io.github.aetherionnox.koreanroman.dict.DictionaryStore;
+import io.github.aetherionnox.koreanroman.dict.Candidates;
 
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -391,30 +392,12 @@ public final class RomanImeService extends InputMethodService {
             if (prefs.flag("badge.loan", true)) mask |= DictionaryStore.LOAN_BADGE;
             if (prefs.flag("badge.japanese", true)) mask |= DictionaryStore.JAPANESE_BADGE;
         }
-        if (raw.length() > 0) {
-            String literal = raw.toString();
-            if (!mechanical.isEmpty()) list.add(plainCandidate(mechanical));
-            if (!literal.equals(mechanical)) list.add(plainCandidate(literal));
-            for (DictionaryStore.Hit hit : hits) {
-                Candidate item = hit.candidate();
-                boolean pinned = item.segments().isEmpty()
-                        && (item.word().equals(mechanical) || item.word().equals(literal));
-                if (!pinned) {
-                    list.add(item);
-                    badges.put(item, hit.badges() & mask);
-                }
-            }
+        for (Candidates.Row row : Candidates.rows(raw.toString(), mechanical, hits)) {
+            list.add(row.candidate());
+            badges.put(row.candidate(), row.badges() & mask);
         }
         keyboard.setCandidates(list, c -> commit(c.output(prefs.output()), ""), this::candidateMenu,
                 item -> badges.getOrDefault(item, 0));
-    }
-
-    private Candidate plainCandidate(String word) {
-        for (DictionaryStore.Hit hit : hits) {
-            Candidate item = hit.candidate();
-            if (item.segments().isEmpty() && item.word().equals(word)) return item;
-        }
-        return Candidate.plain(word);
     }
 
     private void finishWord(String suffix) { finishWith(value -> commit(value, suffix)); }
@@ -547,14 +530,6 @@ public final class RomanImeService extends InputMethodService {
         return super.onKeyDown(keyCode, event);
     }
 
-    private boolean canOpenPredicate(DictionaryStore.Hit hit, Candidate item) {
-        Candidate word = hit.candidate();
-        String surface = java.text.Normalizer.normalize(item.word(), java.text.Normalizer.Form.NFC);
-        return Conjugator.supports(word.word(), word.pos())
-                && ((hit.exact() && word.word().equals(surface))
-                || hit.channels().stream().anyMatch(channel -> channel.channel().equals("INFLECTED")));
-    }
-
     private void candidateMenu(Candidate item) {
         Request request = request();
         boolean literalHangul = item.word().contentEquals(raw)
@@ -570,34 +545,14 @@ public final class RomanImeService extends InputMethodService {
         }
         if (prefs.flag("conjugation", true) && item.segments().isEmpty()
                 && (item.word().equals(mechanical) || literalHangul)) {
-            for (DictionaryStore.Hit hit : hits) {
-                if (hit.exact() && hit.candidate().word().equals(item.word())
-                        && Conjugator.supports(hit.candidate().word(), hit.candidate().pos())) {
-                    menu(hit.candidate());
-                    return;
-                }
-            }
-            if (canConjugate(item)) {
-                menu(item);
+            Candidate predicate = Candidates.menuPredicate(item, hits, raw.toString(), prefs.scheme(), !literalHangul);
+            if (predicate != null) {
+                menu(predicate);
                 return;
             }
-            String alias = literalHangul ? null : BuiltinPredicates.romanAlias(raw.toString(), prefs.scheme());
-            if (alias != null) {
-                for (DictionaryStore.Hit hit : hits) {
-                    if (hit.exact() && hit.candidate().word().equals(alias)
-                            && Conjugator.supports(alias, hit.candidate().pos())) {
-                        menu(hit.candidate());
-                        return;
-                    }
-                }
-                menu(Candidate.plain(alias));
+            if (Candidates.hasExactNonPredicate(item, hits)) {
+                showPlainCandidateMenu(item);
                 return;
-            }
-            for (DictionaryStore.Hit hit : hits) {
-                if (canOpenPredicate(hit, item)) {
-                    menu(hit.candidate());
-                    return;
-                }
             }
         } else {
             menu(item);
@@ -618,14 +573,9 @@ public final class RomanImeService extends InputMethodService {
             long revision = dictionary.state().revision();
             if (request.generation == generation) {
                 try {
-                    for (DictionaryStore.Hit hit : dictionary.find(request.text, request.scheme, request.roman, false,
-                            false, true, revision)) {
-                        Candidate found = hit.candidate();
-                        if (canOpenPredicate(hit, item)) {
-                            verb = found;
-                            break;
-                        }
-                    }
+                    var matches = dictionary.find(request.text, request.scheme, request.roman, false,
+                            false, true, revision);
+                    verb = Candidates.menuPredicate(item, matches, request.text, request.scheme, false);
                 } catch (RuntimeException unavailable) {
                     // The fixed candidate can still be submitted in its original form.
                 }
@@ -656,10 +606,7 @@ public final class RomanImeService extends InputMethodService {
     }
 
     private static String predicatePos(Candidate item) {
-        if (Conjugator.supports(item.word(), item.pos())) return item.pos();
-        if (!item.pos().isEmpty() && !item.pos().equals("접사")) return item.pos();
-        BuiltinPredicates.Entry entry = BuiltinPredicates.find(item.word());
-        return entry == null ? item.pos() : entry.pos();
+        return Candidates.predicatePos(item);
     }
 
     private boolean canConjugate(Candidate item) {
@@ -801,21 +748,7 @@ public final class RomanImeService extends InputMethodService {
             void render(Conjugator.Style selected, boolean respectful) {
                 style = selected;
                 honorific = respectful;
-                Set<Conjugator.Form> forms = new LinkedHashSet<>();
-                for (DictionaryStore.Detail detail : details)
-                    forms.addAll(Conjugator.forms(item.word(), detail.pos(), detail.forms(), style, honorific));
-                if (forms.isEmpty() && BuiltinPredicates.find(item.word()) != null) {
-                    for (DictionaryStore.Detail detail : details)
-                        if (detail.pos().equals("접사") && !detail.forms().isEmpty())
-                            forms.addAll(Conjugator.forms(item.word(), predicatePos(item),
-                                    detail.forms(), style, honorific));
-                }
-                if (forms.isEmpty()) {
-                    BuiltinPredicates.Entry entry = BuiltinPredicates.find(item.word());
-                    List<String> attested = item.attestedForms();
-                    if (attested.isEmpty() && entry != null) attested = entry.forms();
-                    forms.addAll(Conjugator.forms(item.word(), predicatePos(item), attested, style, honorific));
-                }
+                Set<Conjugator.Form> forms = Candidates.forms(item, details, style, honorific);
                 if (forms.equals(displayed)) return;
                 displayed = forms;
                 rows.removeAllViews();

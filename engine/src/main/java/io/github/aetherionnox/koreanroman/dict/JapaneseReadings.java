@@ -54,7 +54,8 @@ final class JapaneseReadings {
     }
 
     private static File prepareFile(Context context, File root, String name) throws IOException {
-        File file = new File(root, "jmdict-20261123-" + name);
+        String hash = DictionaryStore.bundledRevision(context, name.substring(0, name.length() - 4));
+        File file = new File(root, "jmdict-" + (hash.isEmpty() ? "20261123" : hash) + "-" + name);
         if (file.isFile()) return file;
         InputStream input;
         try {
@@ -75,6 +76,9 @@ final class JapaneseReadings {
                 throw error;
             }
         }
+        File[] obsolete = root.listFiles((directory, filename) -> filename.startsWith("jmdict-")
+                && filename.endsWith("-" + name) && !filename.equals(file.getName()));
+        if (obsolete != null) for (File previous : obsolete) previous.delete();
         return file;
     }
 

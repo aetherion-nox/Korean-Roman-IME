@@ -5,14 +5,16 @@ plugins {
 android {
     namespace 'io.github.aetherionnox.koreanroman'
     compileSdk 35
+    sourceSets.main.java.srcDir rootProject.file('engine/src/main/java')
     buildToolsVersion '35.0.0'
 
     defaultConfig {
         applicationId 'io.github.aetherionnox.koreanroman'
         minSdk 24
         targetSdk 35
-        versionCode 21
-        versionName '1.0.6'
+        versionCode 22
+        versionName '1.0.7'
+        resValue 'string', 'app_version', versionName
         testInstrumentationRunner 'androidx.test.runner.AndroidJUnitRunner'
     }
 

@@ -68,6 +68,14 @@ final class DictionaryIndex implements AutoCloseable {
     private final boolean spellingPending;
     private final boolean hasInflections;
 
+    static boolean compatible(File file) {
+        if (!file.isFile()) return false;
+        try (SQLiteDatabase db = SQLiteDatabase.openDatabase(file.getPath(), null,
+                SQLiteDatabase.OPEN_READONLY | SQLiteDatabase.NO_LOCALIZED_COLLATORS)) {
+            return db.getVersion() == VERSION;
+        }
+    }
+
     DictionaryIndex(File index) {
         db = SQLiteDatabase.openDatabase(index.getPath(), null,
                 SQLiteDatabase.OPEN_READWRITE | SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING

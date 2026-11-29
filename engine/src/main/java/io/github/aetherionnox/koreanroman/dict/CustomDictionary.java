@@ -274,6 +274,8 @@ final class CustomDictionary implements AutoCloseable {
 
     static String conservativePos(String word) {
         if (!word.chars().allMatch(Hangul::isSyllable) || word.length() < 2) return "";
+        var builtin = io.github.aetherionnox.koreanroman.core.BuiltinPredicates.find(word);
+        if (builtin != null) return builtin.pos();
         if (word.endsWith("스럽다") || word.endsWith("답다") || word.endsWith("롭다")
                 || word.matches("크다|작다|좋다|나쁘다|덥다|춥다|어렵다|쉽다|예쁘다|아프다|기쁘다|슬프다|파랗다|하얗다|빨갛다"))
             return "형용사";

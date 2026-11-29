@@ -1,0 +1,27 @@
+plugins {
+    id 'application'
+}
+
+java {
+    sourceCompatibility = JavaVersion.VERSION_17
+    targetCompatibility = JavaVersion.VERSION_17
+}
+
+sourceSets.main.java.srcDir rootProject.file('engine/src/main/java')
+sourceSets.test.java.srcDir rootProject.file('app/src/test/java')
+
+application {
+    mainClass = 'io.github.aetherionnox.koreanroman.desktop.Main'
+}
+
+dependencies {
+    implementation 'org.xerial:sqlite-jdbc:3.46.1.3'
+    implementation 'org.json:json:20240303'
+    implementation 'com.google.code.gson:gson:2.11.0'
+    runtimeOnly 'org.slf4j:slf4j-nop:1.7.36'
+    testImplementation 'junit:junit:4.13.2'
+}
+
+tasks.named('test') {
+    systemProperty 'ime.root', rootProject.projectDir.absolutePath
+}
