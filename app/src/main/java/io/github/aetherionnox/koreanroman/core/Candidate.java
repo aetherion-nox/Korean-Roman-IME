@@ -6,7 +6,13 @@ import java.util.List;
 
 public record Candidate(long entryId, int variant, String word, String pos, String homonym,
                         String targetCode, String language, String definition, String nativeStatus,
-                        List<Origin.Segment> segments) {
+                        List<Origin.Segment> segments, List<String> attestedForms) {
+    public Candidate(long entryId, int variant, String word, String pos, String homonym,
+                     String targetCode, String language, String definition, String nativeStatus,
+                     List<Origin.Segment> segments) {
+        this(entryId, variant, word, pos, homonym, targetCode, language, definition, nativeStatus,
+                segments, Collections.emptyList());
+    }
     public enum Output { HANGUL, MIXED }
 
     public record RubyCell(String base, String romanization) {}

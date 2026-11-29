@@ -4,6 +4,7 @@ import android.database.Cursor;
 import android.database.sqlite.SQLiteDatabase;
 import android.database.sqlite.SQLiteStatement;
 
+import io.github.aetherionnox.koreanroman.core.BuiltinPredicates;
 import io.github.aetherionnox.koreanroman.core.Candidate;
 import io.github.aetherionnox.koreanroman.core.Conjugator;
 import io.github.aetherionnox.koreanroman.core.FuzzyConfig;
@@ -573,7 +574,7 @@ final class DictionaryIndex implements AutoCloseable {
             if (!inputs.isEmpty()) index.query(ranked, inputs, exactOnly, signal);
             index.queryJapanese(ranked, readings, exactOnly, signal);
             if (!composed.isEmpty()) index.findComponents(ranked, composed, signal);
-            if (korean && index.hasInflections) {
+            if (korean && index.hasInflections && !composed.equals("다")) {
                 String key = hangul ? Pinyin.koreanKey(raw) : FuzzyRules.koreanKey(raw);
                 if (!key.isEmpty()) index.queryInflections(ranked, key, signal);
             }
@@ -745,7 +746,7 @@ final class DictionaryIndex implements AutoCloseable {
     }
 
     private static final String MATCH_COLUMNS = "SELECT m.entry,m.variant,w.word,w.pos,w.homonym,w.target,w.language,"
-            + "w.definition,w.native_status,v.segments,m.quality,m.kind FROM matched m"
+            + "w.definition,w.native_status,v.segments,m.quality,m.kind,w.forms FROM matched m"
             + " JOIN words w ON w.id=m.entry JOIN variants v ON v.entry=m.entry AND v.variant=m.variant";
 
     private void queryInflections(RankedMatches out, String key, CancellationSignal signal) {
@@ -826,7 +827,8 @@ final class DictionaryIndex implements AutoCloseable {
                 if (!out.canPlace(word, length, quality / 4)) continue;
                 Candidate candidate = new Candidate(c.getLong(0), c.getInt(1), word,
                         c.getString(3), c.getString(4), c.getString(5), c.getString(6), c.getString(7),
-                        c.getString(8), decodeSegments(c.getString(9)));
+                        c.getString(8), decodeSegments(c.getString(9)),
+                        BuiltinPredicates.find(word) == null ? Collections.emptyList() : decodeForms(c.getString(12)));
                 out.add(candidate, length, new Quality(quality / 4, quality % 4), sources[c.getInt(11)]);
             }
         }
@@ -845,6 +847,17 @@ final class DictionaryIndex implements AutoCloseable {
             throw new IllegalStateException("词典索引的词源数据损坏", e);
         }
         return segments;
+    }
+
+    private static List<String> decodeForms(String json) {
+        try {
+            JSONArray items = new JSONArray(json);
+            List<String> forms = new ArrayList<>();
+            for (int i = 0; i < items.length(); i++) forms.add(items.getString(i));
+            return Collections.unmodifiableList(forms);
+        } catch (JSONException e) {
+            throw new IllegalStateException("词典索引的活用数据损坏", e);
+        }
     }
 
     Detail detail(long id) {

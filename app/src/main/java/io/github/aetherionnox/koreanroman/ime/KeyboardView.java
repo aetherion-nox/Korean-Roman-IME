@@ -63,6 +63,8 @@ final class KeyboardView extends LinearLayout {
     private List<Candidate> candidateItems = Collections.emptyList();
     private Consumer<Candidate> selectCandidate, holdCandidate;
     private boolean candidatesExpanded;
+    private boolean candidateGesture;
+    private Runnable pendingCandidateUpdate;
 
     KeyboardView(Context context, Consumer<String> action, IntConsumer savePosition) {
         super(context);
@@ -450,6 +452,12 @@ final class KeyboardView extends LinearLayout {
 
     void setCandidates(List<Candidate> items, Consumer<Candidate> click, Consumer<Candidate> longPress,
                        ToIntFunction<Candidate> badges) {
+        if (candidateGesture && !items.isEmpty() && !candidateItems.isEmpty()
+                && items.get(0).word().equals(candidateItems.get(0).word())) {
+            pendingCandidateUpdate = () -> setCandidates(items, click, longPress, badges);
+            return;
+        }
+        pendingCandidateUpdate = null;
         boolean appended = !candidateItems.isEmpty() && items.size() > candidateItems.size()
                 && items.subList(0, candidateItems.size()).equals(candidateItems);
         int existing = appended ? candidateItems.size() : 0;
@@ -513,11 +521,27 @@ final class KeyboardView extends LinearLayout {
         updateExpandButton();
     }
 
+    @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        boolean handled = super.dispatchTouchEvent(event);
+        int action = event.getActionMasked();
+        if (candidateGesture && (action == MotionEvent.ACTION_UP || action == MotionEvent.ACTION_CANCEL)) {
+            candidateGesture = false;
+            post(() -> {
+                if (!candidateGesture && pendingCandidateUpdate != null) pendingCandidateUpdate.run();
+            });
+        }
+        return handled;
+    }
+
     private RubyView candidateTile(Candidate item, boolean first) {
         RubyView tile = ruby(item, item.word());
         tile.setSourceBadges(candidateBadges.applyAsInt(item));
         tile.setBackground(Ui.tile(getContext(), first ? 0xFFF0F6FF : Ui.WHITE, 6));
         tile.setFocusable(true);
+        tile.setOnTouchListener((view, event) -> {
+            if (event.getActionMasked() == MotionEvent.ACTION_DOWN) candidateGesture = true;
+            return false;
+        });
         tile.setOnClickListener(v -> selectCandidate.accept(item));
         tile.setOnLongClickListener(v -> { holdCandidate.accept(item); return true; });
         return tile;

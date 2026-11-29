@@ -568,17 +568,44 @@ public final class RomanImeService extends InputMethodService {
             });
             return;
         }
-        if (request == null || !prefs.flag("conjugation", true) || !item.segments().isEmpty()
-                || (!item.word().equals(mechanical) && !literalHangul)
-                || canConjugate(item)) {
+        if (prefs.flag("conjugation", true) && item.segments().isEmpty()
+                && (item.word().equals(mechanical) || literalHangul)) {
+            for (DictionaryStore.Hit hit : hits) {
+                if (hit.exact() && hit.candidate().word().equals(item.word())
+                        && Conjugator.supports(hit.candidate().word(), hit.candidate().pos())) {
+                    menu(hit.candidate());
+                    return;
+                }
+            }
+            if (canConjugate(item)) {
+                menu(item);
+                return;
+            }
+            String alias = literalHangul ? null : BuiltinPredicates.romanAlias(raw.toString(), prefs.scheme());
+            if (alias != null) {
+                for (DictionaryStore.Hit hit : hits) {
+                    if (hit.exact() && hit.candidate().word().equals(alias)
+                            && Conjugator.supports(alias, hit.candidate().pos())) {
+                        menu(hit.candidate());
+                        return;
+                    }
+                }
+                menu(Candidate.plain(alias));
+                return;
+            }
+            for (DictionaryStore.Hit hit : hits) {
+                if (canOpenPredicate(hit, item)) {
+                    menu(hit.candidate());
+                    return;
+                }
+            }
+        } else {
             menu(item);
             return;
         }
-        for (DictionaryStore.Hit hit : hits) {
-            if (canOpenPredicate(hit, item)) {
-                menu(hit.candidate());
-                return;
-            }
+        if (request == null) {
+            showPlainCandidateMenu(item);
+            return;
         }
         long ticket = ++panelGeneration;
         keyboard.showPanel(item.word(), stack -> keyboard.note(stack, "读取词条…"));
@@ -630,6 +657,7 @@ public final class RomanImeService extends InputMethodService {
 
     private static String predicatePos(Candidate item) {
         if (Conjugator.supports(item.word(), item.pos())) return item.pos();
+        if (!item.pos().isEmpty() && !item.pos().equals("접사")) return item.pos();
         BuiltinPredicates.Entry entry = BuiltinPredicates.find(item.word());
         return entry == null ? item.pos() : entry.pos();
     }
@@ -647,20 +675,7 @@ public final class RomanImeService extends InputMethodService {
         keyboard.showPanel(item.word(), stack -> {
             if (verbs) keyboard.textAction(stack, "活用", () -> {
                 if (BuiltinPredicates.find(item.word()) != null || item.entryId() == 0) {
-                    showForms(item, Collections.emptyList());
-                    if (item.entryId() != 0) {
-                        long ticket = panelGeneration;
-                        long revision = hitRevision;
-                        reads.execute(() -> {
-                            List<DictionaryStore.Detail> details;
-                            try { details = dictionary.details(item, revision); }
-                            catch (RuntimeException unavailable) { details = Collections.emptyList(); }
-                            List<DictionaryStore.Detail> found = details;
-                            main.post(() -> {
-                                if (ticket == panelGeneration && !found.isEmpty()) showForms(item, found);
-                            });
-                        });
-                    }
+                    openBuiltinForms(item);
                 } else loadDetail(item, true);
             });
             keyboard.textAction(stack, "输出谚文  " + item.word(), () -> commit(item.word(), ""));
@@ -728,26 +743,96 @@ public final class RomanImeService extends InputMethodService {
         });
     }
 
-    private void showForms(Candidate item, List<DictionaryStore.Detail> details) {
-        Conjugator.Style defaultStyle = prefs.style();
+    private void openBuiltinForms(Candidate item) {
+        Request lookupRequest = request();
+        Candidate source = item;
+        for (DictionaryStore.Hit hit : hits) {
+            if (hit.exact() && hit.candidate().word().equals(item.word())
+                    && Conjugator.supports(item.word(), hit.candidate().pos())) {
+                source = hit.candidate();
+                break;
+            }
+        }
+        Candidate initial = source;
+        Consumer<List<DictionaryStore.Detail>> update = showForms(initial, Collections.emptyList());
+        long ticket = panelGeneration;
+        long wordGeneration = generation;
+        long initialRevision = hitRevision;
+        if (initial.entryId() == 0 && lookupRequest == null) return;
+        reads.execute(() -> {
+            Candidate matched = initial;
+            long revision = initialRevision;
+            try {
+                if (matched.entryId() == 0 && lookupRequest != null && wordGeneration == generation) {
+                    revision = lookupRequest.revision;
+                    for (DictionaryStore.Hit hit : dictionary.find(lookupRequest.text, lookupRequest.scheme,
+                            lookupRequest.roman, false, false, true, revision)) {
+                        if (hit.exact() && hit.candidate().word().equals(item.word())
+                                && Conjugator.supports(item.word(), hit.candidate().pos())) {
+                            matched = hit.candidate();
+                            break;
+                        }
+                    }
+                }
+                if (matched.entryId() == 0) return;
+                List<DictionaryStore.Detail> details = dictionary.details(matched, revision);
+                long resultRevision = revision;
+                main.post(() -> {
+                    if (ticket == panelGeneration && wordGeneration == generation
+                            && resultRevision == dictionary.state().revision() && !details.isEmpty())
+                        update.accept(details);
+                });
+            } catch (RuntimeException unavailable) {
+                // The built-in forms remain available.
+            }
+        });
+    }
+
+    private Consumer<List<DictionaryStore.Detail>> showForms(Candidate item, List<DictionaryStore.Detail> initialDetails) {
+        long ticket = ++panelGeneration;
         LinearLayout rows = new LinearLayout(this);
         rows.setOrientation(LinearLayout.VERTICAL);
-        BiConsumer<Conjugator.Style, Boolean> render = (style, honorific) -> {
-            Set<Conjugator.Form> forms = new LinkedHashSet<>();
-            for (DictionaryStore.Detail detail : details)
-                forms.addAll(Conjugator.forms(item.word(), detail.pos(), detail.forms(), style, honorific));
-            if (forms.isEmpty()) {
-                BuiltinPredicates.Entry entry = BuiltinPredicates.find(item.word());
-                forms.addAll(Conjugator.forms(item.word(), predicatePos(item),
-                        entry == null ? Collections.emptyList() : entry.forms(), style, honorific));
+        class FormPanel {
+            Conjugator.Style style = prefs.style();
+            boolean honorific;
+            List<DictionaryStore.Detail> details = initialDetails;
+            Set<Conjugator.Form> displayed = Collections.emptySet();
+
+            void render(Conjugator.Style selected, boolean respectful) {
+                style = selected;
+                honorific = respectful;
+                Set<Conjugator.Form> forms = new LinkedHashSet<>();
+                for (DictionaryStore.Detail detail : details)
+                    forms.addAll(Conjugator.forms(item.word(), detail.pos(), detail.forms(), style, honorific));
+                if (forms.isEmpty() && BuiltinPredicates.find(item.word()) != null) {
+                    for (DictionaryStore.Detail detail : details)
+                        if (detail.pos().equals("접사") && !detail.forms().isEmpty())
+                            forms.addAll(Conjugator.forms(item.word(), predicatePos(item),
+                                    detail.forms(), style, honorific));
+                }
+                if (forms.isEmpty()) {
+                    BuiltinPredicates.Entry entry = BuiltinPredicates.find(item.word());
+                    List<String> attested = item.attestedForms();
+                    if (attested.isEmpty() && entry != null) attested = entry.forms();
+                    forms.addAll(Conjugator.forms(item.word(), predicatePos(item), attested, style, honorific));
+                }
+                if (forms.equals(displayed)) return;
+                displayed = forms;
+                rows.removeAllViews();
+                for (Conjugator.Form form : forms)
+                    keyboard.conjugationRow(rows, form.label(), item, form.text(),
+                            () -> commit(item.output(form.text(), prefs.output()), ""));
             }
-            rows.removeAllViews();
-            for (Conjugator.Form form : forms)
-                keyboard.conjugationRow(rows, form.label(), item, form.text(),
-                        () -> commit(item.output(form.text(), prefs.output()), ""));
-        };
+        }
+        FormPanel panel = new FormPanel();
         keyboard.showPanel(item.word() + " · 活用",
-                controls -> keyboard.conjugationControls(controls, defaultStyle, render), stack -> stack.addView(rows));
-        render.accept(defaultStyle, false);
+                controls -> keyboard.conjugationControls(controls, panel.style, panel::render),
+                stack -> stack.addView(rows));
+        panel.render(panel.style, false);
+        return details -> {
+            if (ticket != panelGeneration) return;
+            panel.details = details;
+            panel.render(panel.style, panel.honorific);
+        };
     }
 }

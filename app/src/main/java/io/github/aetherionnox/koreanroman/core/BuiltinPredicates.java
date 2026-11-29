@@ -4,6 +4,8 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.EnumMap;
+import java.util.Locale;
 
 public final class BuiltinPredicates {
     public record Entry(String pos, List<String> forms) {}
@@ -11,7 +13,27 @@ public final class BuiltinPredicates {
             "아", "어", "아요", "어요", "요", "습니다", "ㅂ니다", "겠다", "겠습니다", "는", "은", "을", "ㄴ", "ㄹ");
     private static final Map<String, Entry> ENTRIES = entries();
 
+    private static final Map<Romanizer.Scheme, Map<String, String>> ALIASES = aliases();
+
     private BuiltinPredicates() {}
+
+    public static String romanAlias(String raw, Romanizer.Scheme scheme) {
+        return ALIASES.get(scheme).get(raw.toLowerCase(Locale.ROOT));
+    }
+
+    private static Map<Romanizer.Scheme, Map<String, String>> aliases() {
+        Map<Romanizer.Scheme, Map<String, String>> schemes = new EnumMap<>(Romanizer.Scheme.class);
+        for (Romanizer.Scheme scheme : Romanizer.Scheme.values()) {
+            Map<String, String> values = new HashMap<>();
+            for (String lemma : ENTRIES.keySet()) {
+                for (String spelling : Romanizer.spellings(lemma, scheme))
+                    values.merge(spelling, lemma, (first, other) -> first.equals(other) ? first : "");
+            }
+            values.values().removeAll(Collections.singleton(""));
+            schemes.put(scheme, values);
+        }
+        return schemes;
+    }
 
     public static Entry find(String word) {
         Entry entry = ENTRIES.get(word);

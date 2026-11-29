@@ -99,6 +99,22 @@ public final class KeyboardOnDeviceTest {
         expect("했어요");
 
         clear();
+        keys("da");
+        require(By.descStartsWith("다 · ")).longClick();
+        require(By.text("选择词尾"));
+        assertFalse(device.hasObject(By.text("读取词条…")));
+        tap(By.text("고"));
+        expect("고");
+
+        clear();
+        keys("gatda");
+        require(By.descStartsWith("갇다 · ")).longClick();
+        tap(By.text("活用"));
+        assertFalse(device.hasObject(By.text("读取词条…")));
+        tap(By.desc("现在形 · 같아요"));
+        expect("같아요");
+
+        clear();
         keys("doeda");
         require(By.descStartsWith("되다 · doe")).longClick();
         tap(By.text("活用"));

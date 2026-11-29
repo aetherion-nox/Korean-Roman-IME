@@ -51,7 +51,10 @@ public final class Conjugator {
         String honorStem = honorific ? honorificStem(bare, pattern) : bare;
         Pattern applied = honorific ? Pattern.REGULAR : pattern;
         String ae = ae(honorStem, applied);
-        if (!honorific) ae = preferredVowelForm(ae, bare, attested);
+        if (!honorific) {
+            if (copula || negativeCopula) ae = bare + "어";
+            else ae = preferredVowelForm(ae, bare, attested);
+        }
         String past = past(ae);
         if (!honorific && copula) past = "이었";
         if (!honorific && negativeCopula) past = "아니었";
