@@ -336,7 +336,9 @@ public final class RomanImeService extends InputMethodService {
         DictionaryStore.State state = dictionary.state();
         if (prefs.flag("strict", false) || (!pastedWord && (prefs.flag("jamo", false) || english))
                 || protectedField || !dictionary.hasSearchableWords() || raw.length() == 0) return null;
-        return new Request(raw.toString(), prefs.scheme(), prefs.flag("roman", true),
+        String text = java.text.Normalizer.normalize(raw, java.text.Normalizer.Form.NFC);
+        boolean hangul = text.codePoints().anyMatch(Hangul::isSyllable);
+        return new Request(text, prefs.scheme(), hangul || prefs.flag("roman", true),
                 prefs.flag("pinyin", true), prefs.flag("loan", true), prefs.flag("japanese", true), state.revision(), generation, fuzzyConfig);
     }
 
@@ -546,15 +548,20 @@ public final class RomanImeService extends InputMethodService {
 
     private boolean canOpenPredicate(DictionaryStore.Hit hit, Candidate item) {
         Candidate word = hit.candidate();
+        String surface = java.text.Normalizer.normalize(item.word(), java.text.Normalizer.Form.NFC);
         return Conjugator.supports(word.word(), word.pos())
-                && ((hit.exact() && word.word().equals(item.word()))
+                && ((hit.exact() && word.word().equals(surface))
                 || hit.channels().stream().anyMatch(channel -> channel.channel().equals("INFLECTED")));
     }
 
     private void candidateMenu(Candidate item) {
         Request request = request();
+        boolean literalHangul = item.word().contentEquals(raw)
+                && java.text.Normalizer.normalize(item.word(), java.text.Normalizer.Form.NFC)
+                        .codePoints().anyMatch(Hangul::isSyllable);
         if (request == null || !prefs.flag("conjugation", true) || !item.segments().isEmpty()
-                || !item.word().equals(mechanical) || Conjugator.supports(item.word(), item.pos())) {
+                || (!item.word().equals(mechanical) && !literalHangul)
+                || Conjugator.supports(item.word(), item.pos())) {
             menu(item);
             return;
         }
@@ -575,7 +582,7 @@ public final class RomanImeService extends InputMethodService {
             long revision = dictionary.state().revision();
             if (request.generation == generation) {
                 try {
-                    for (DictionaryStore.Hit hit : dictionary.find(request.text, request.scheme, true, false,
+                    for (DictionaryStore.Hit hit : dictionary.find(request.text, request.scheme, request.roman, false,
                             false, true, revision)) {
                         Candidate found = hit.candidate();
                         if (canOpenPredicate(hit, item)) {

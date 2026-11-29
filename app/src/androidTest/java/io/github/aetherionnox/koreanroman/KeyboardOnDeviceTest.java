@@ -192,6 +192,40 @@ public final class KeyboardOnDeviceTest {
         expect("gas");
     }
 
+    @Test public void literalHangulOpensConjugationFromFirstCandidate() throws Exception {
+        Fixtures.install(store, Fixtures.asset("dictionary-test.zip"), 24);
+        Prefs prefs = new Prefs(context);
+        prefs.set("roman", false);
+        prefs.set("strict", false);
+        prefs.set("jamo", false);
+        prefs.set("mixedHanja", false);
+        prefs.set("conjugation", true);
+        prefs.set("style", Conjugator.Style.POLITE);
+        InputMethodManager imm = (InputMethodManager) context.getSystemService(Context.INPUT_METHOD_SERVICE);
+        SettingsActivity activity = (SettingsActivity) instr.startActivitySync(new Intent(context, SettingsActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+        editor = activity.findViewById(SettingsActivity.TEST_EDITOR_ID);
+        try {
+            instr.runOnMainSync(() -> {
+                editor.requestFocus();
+                imm.showSoftInput(editor, InputMethodManager.SHOW_IMPLICIT);
+            });
+            for (String hangul : new String[]{"공부하다", "공부해요"}) {
+                clear();
+                instr.runOnMainSync(() -> context.getSystemService(android.content.ClipboardManager.class)
+                        .setPrimaryClip(android.content.ClipData.newPlainText("Hangul", hangul)));
+                tap(By.desc("粘贴查词"));
+                require(By.descStartsWith(hangul + " · gong")).longClick();
+                tap(By.text("活用"));
+                tap(By.desc("现在形 · 공부해요"));
+                expect("공부해요");
+            }
+        } finally {
+            instr.runOnMainSync(activity::finish);
+            prefs.set("roman", true);
+        }
+    }
+
     @Test public void splitShowsOnlyHangulComposition() throws Exception {
         java.io.File fixture = new java.io.File(context.getCacheDir(), "split-test.zip");
         try (var zip = new java.util.zip.ZipOutputStream(new java.io.FileOutputStream(fixture))) {
