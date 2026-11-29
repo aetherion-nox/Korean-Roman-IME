@@ -19,6 +19,7 @@ import android.widget.LinearLayout;
 import io.github.aetherionnox.koreanroman.Prefs;
 import io.github.aetherionnox.koreanroman.UiLanguage;
 import io.github.aetherionnox.koreanroman.SettingsActivity;
+import io.github.aetherionnox.koreanroman.core.BuiltinPredicates;
 import io.github.aetherionnox.koreanroman.core.Candidate;
 import io.github.aetherionnox.koreanroman.core.FuzzyConfig;
 import io.github.aetherionnox.koreanroman.core.Hangul;
@@ -559,9 +560,17 @@ public final class RomanImeService extends InputMethodService {
         boolean literalHangul = item.word().contentEquals(raw)
                 && java.text.Normalizer.normalize(item.word(), java.text.Normalizer.Form.NFC)
                         .codePoints().anyMatch(Hangul::isSyllable);
+        if (prefs.flag("conjugation", true) && item.word().equals("다")) {
+            panelGeneration++;
+            keyboard.showPanel("选择词尾", stack -> {
+                for (String ending : BuiltinPredicates.ENDINGS)
+                    keyboard.textAction(stack, ending, () -> commit(ending, ""));
+            });
+            return;
+        }
         if (request == null || !prefs.flag("conjugation", true) || !item.segments().isEmpty()
                 || (!item.word().equals(mechanical) && !literalHangul)
-                || Conjugator.supports(item.word(), item.pos())) {
+                || canConjugate(item)) {
             menu(item);
             return;
         }
@@ -620,15 +629,9 @@ public final class RomanImeService extends InputMethodService {
     }
 
     private static String predicatePos(Candidate item) {
-        String pos = item.pos();
-        return switch (pos) {
-            case "", "접사" -> switch (item.word()) {
-                // These also work as standalone verbs without a dictionary.
-                case "하다", "되다", "시키다" -> "동사";
-                default -> pos;
-            };
-            default -> pos;
-        };
+        if (Conjugator.supports(item.word(), item.pos())) return item.pos();
+        BuiltinPredicates.Entry entry = BuiltinPredicates.find(item.word());
+        return entry == null ? item.pos() : entry.pos();
     }
 
     private boolean canConjugate(Candidate item) {
@@ -643,8 +646,22 @@ public final class RomanImeService extends InputMethodService {
         panelGeneration++;
         keyboard.showPanel(item.word(), stack -> {
             if (verbs) keyboard.textAction(stack, "活用", () -> {
-                if (item.entryId() == 0) showForms(item, Collections.emptyList());
-                else loadDetail(item, true);
+                if (BuiltinPredicates.find(item.word()) != null || item.entryId() == 0) {
+                    showForms(item, Collections.emptyList());
+                    if (item.entryId() != 0) {
+                        long ticket = panelGeneration;
+                        long revision = hitRevision;
+                        reads.execute(() -> {
+                            List<DictionaryStore.Detail> details;
+                            try { details = dictionary.details(item, revision); }
+                            catch (RuntimeException unavailable) { details = Collections.emptyList(); }
+                            List<DictionaryStore.Detail> found = details;
+                            main.post(() -> {
+                                if (ticket == panelGeneration && !found.isEmpty()) showForms(item, found);
+                            });
+                        });
+                    }
+                } else loadDetail(item, true);
             });
             keyboard.textAction(stack, "输出谚文  " + item.word(), () -> commit(item.word(), ""));
             if (origins) {
@@ -719,8 +736,11 @@ public final class RomanImeService extends InputMethodService {
             Set<Conjugator.Form> forms = new LinkedHashSet<>();
             for (DictionaryStore.Detail detail : details)
                 forms.addAll(Conjugator.forms(item.word(), detail.pos(), detail.forms(), style, honorific));
-            if (forms.isEmpty()) forms.addAll(Conjugator.forms(item.word(), predicatePos(item),
-                    Collections.emptyList(), style, honorific));
+            if (forms.isEmpty()) {
+                BuiltinPredicates.Entry entry = BuiltinPredicates.find(item.word());
+                forms.addAll(Conjugator.forms(item.word(), predicatePos(item),
+                        entry == null ? Collections.emptyList() : entry.forms(), style, honorific));
+            }
             rows.removeAllViews();
             for (Conjugator.Form form : forms)
                 keyboard.conjugationRow(rows, form.label(), item, form.text(),
