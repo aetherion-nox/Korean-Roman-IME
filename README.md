@@ -6,7 +6,7 @@
 
 ## 主要功能
 
-- GitHub APK 内置网页标注器 v1.1.24 的完整 `hanja_dict.db`（56,555 条）。首次使用时在设备上解包并分批建立索引，已经入库的条目可先查。设置可替换词典、恢复内置词典或删除当前词典。覆盖安装会保留已选词典。安装包约 168 MiB，首次建库需为解包和索引留出额外空间。
+- GitHub APK 内置网页标注器 的完整 `hanja_dict.db`（56,555 条）。首次使用时在设备上解包并分批建立索引，已经入库的条目可先查。设置可替换词典、恢复内置词典或删除当前词典。覆盖安装会保留已选词典。安装包约 168 MiB，首次建库需为解包和索引留出额外空间。
 - 设置页顶部的「界面语言 / Language」和键盘工具栏的 **UI** 都能切换语言。长按键盘的韩语／英文键也能打开同一菜单。菜单一直显示 **简体中文 · 繁體中文 · English · 日本語 · 한국어**。
 - 日语罗马音查的是日语汉字所对应的韩语词。例如 `hatten` → 發展（발전），`kekkon` → 結婚（결혼）。通过日语检索命中的候选可显示「日」。促音和长音规则可独立调整，例如 `kekon` 和 `tokyo`。假名专用词或当前韩语词典没有对应汉字的词不一定会出现。
 - **拼音、日语罗马音、拉丁字词源**各有独立的联想开关和模糊音开关，六个开关默认开启。匹配与索引全部离线运行。
@@ -109,7 +109,7 @@ APK 位于 `app/build/outputs/apk/debug/app-debug.apk`。设备上的测试步�
 
 ## 内置数据来源
 
-- [韩国语基础词典](https://krdict.korean.go.kr/)（韩国国立国语院），经[网页标注器 v1.1.24](https://github.com/aetherion-nox/korean-web-annotator/releases/tag/v1.1.24) 制作成 SQLite。内置原发布 ZIP，文本适用 [CC BY-SA 2.0 KR](https://creativecommons.org/licenses/by-sa/2.0/kr/)。图片和音频链接并不改变各自许可。
+- [韩国语基础词典](https://krdict.korean.go.kr/)（韩国国立国语院），经[网页标注器](https://github.com/aetherion-nox/korean-web-annotator/releases/tag/v1.1.24) 制作成 SQLite。内置原发布 ZIP，文本适用 [CC BY-SA 2.0 KR](https://creativecommons.org/licenses/by-sa/2.0/kr/)。图片和音频链接并不改变各自许可。
 - [JMdict](https://www.edrdg.org/jmdict/j_jmdict.html)，James William Breen 和 Electronic Dictionary Research and Development Group，依据 [CC BY-SA 4.0 与 EDRDG 署名要求](https://www.edrdg.org/edrdg/licence.html)。本应用从 [JMdict Simplified 英文快照](https://github.com/scriptin/jmdict-simplified/releases/tag/3.6.2%2B20261123231529) 提取假名与汉字对应，转换为罗马音索引。衍生索引同样采用 CC BY-SA 4.0。
 - 日本新字体与旧字体转换使用 [OpenCC](https://github.com/BYVoid/OpenCC) 的字形表，依据 [Apache-2.0](third_party/OpenCC-LICENSE.txt)。
 

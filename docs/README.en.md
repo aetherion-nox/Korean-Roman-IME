@@ -14,7 +14,7 @@ Choose the with-dictionary or without-dictionary APK. Both retain Japanese readi
 
 ## Dictionary and lookup
 
-- The GitHub APK includes the exact Web Annotator 1.1.24 dictionary archive (56,555 entries). Initial setup unpacks and indexes it locally. Entries become searchable as they are imported. The APK is about 168 MiB. Indexing needs additional storage.
+- The GitHub APK includes the exact Web Annotator dictionary archive (56,555 entries). Initial setup unpacks and indexes it locally. Entries become searchable as they are imported. The APK is about 168 MiB. Indexing needs additional storage.
 - Use **Import or replace dictionary** to load an official NIKL JSON ZIP or an extracted `hanja_dict.db`. Use **Restore built-in dictionary** to return to the included dataset. Same-signer updates keep your selected dictionary and preferences.
 - Pinyin, Japanese romaji, and Latin loanword lookup are enabled by default and can be switched off separately. 「拼」, 「日」, and 「外」 identify their respective lookup channels.
 - Japanese romaji looks up shared kanji and offers the corresponding Korean entry. For example, `kekkon` and fuzzy `kekon` can find 결혼 (結婚), and `tokyo` can find 동경 (東京). Geminate consonants, the katakana long mark, and hiragana long vowels have separate fuzzy switches. Coverage depends on matching kanji in the Korean dictionary.
