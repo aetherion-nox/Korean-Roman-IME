@@ -153,7 +153,9 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
 
     std::wstring input, rendered;
     std::vector<Option> options;
-    unsigned generation = 0, menuKey = VK_F7;
+    unsigned generation = 0;
+    Shortcuts shortcuts;
+    ULONGLONG nextShortcutRead = 0;
     unsigned deferredMenu = 0;
     int selection = 0, deferredDigit = -1;
     bool menu = false, awaiting = false, pendingCommit = false, foreground = true;
@@ -308,7 +310,6 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             if (pendingCommit) finish(rendered + suffix);
             return;
         }
-        menuKey = answer->menuKey;
         bool menuReply = envelope->first.operation == 2 || envelope->first.operation == 6;
         if (menuReply && answer->options.empty()) {
             deferredMenu = 0;
@@ -437,19 +438,48 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         return (GetKeyState(VK_CONTROL) | GetKeyState(VK_MENU) | GetKeyState(VK_LWIN) | GetKeyState(VK_RWIN)) < 0;
     }
 
-    bool wants(ITfContext* target, WPARAM key, LPARAM lparam) const {
-        if (commandModified() || blocked(target)) return false;
-        if (key == VK_F10) return true;
+    static bool modifierKey(WPARAM key) {
+        return key == VK_SHIFT || key == VK_CONTROL || key == VK_MENU || key == VK_LWIN || key == VK_RWIN
+            || (key >= VK_LSHIFT && key <= VK_RMENU);
+    }
+
+    unsigned shortcut(WPARAM key) {
+        if (modifierKey(key) || key > 255 || GetKeyState(VK_LWIN) < 0 || GetKeyState(VK_RWIN) < 0
+            || GetKeyState(VK_RMENU) < 0) return 0;
+        auto now = GetTickCount64();
+        if (now >= nextShortcutRead) {
+            shortcuts = ReadShortcuts();
+            nextShortcutRead = now + 750;
+        }
+        auto chord = static_cast<unsigned>(key);
+        if (GetKeyState(VK_CONTROL) < 0) chord |= ModifierCtrl;
+        if (GetKeyState(VK_MENU) < 0) chord |= ModifierAlt;
+        if (GetKeyState(VK_SHIFT) < 0) chord |= ModifierShift;
+        if (chord == shortcuts.settings) return 7;
+        if (input.empty()) return 0;
+        if (chord == shortcuts.forms) return 6;
+        if (chord == shortcuts.candidate) return 2;
+        return 0;
+    }
+
+    bool wants(ITfContext* target, WPARAM key, LPARAM lparam) {
+        if (blocked(target)) return false;
+        if (shortcut(key)) return true;
+        if (commandModified() || modifierKey(key)) return false;
         if (key >= 'A' && key <= 'Z') return !character(key, lparam).empty();
         if (input.empty()) return false;
         if (key == VK_DELETE || key == VK_LEFT || key == VK_RIGHT || key == VK_HOME || key == VK_END)
             return false;
         return key == VK_ESCAPE || key == VK_BACK || key == VK_UP || key == VK_DOWN
-            || key == VK_SPACE || key == VK_RETURN || key == menuKey || !character(key, lparam).empty();
+            || key == VK_SPACE || key == VK_RETURN || !character(key, lparam).empty();
     }
 
     bool process(ITfContext* target, WPARAM key, LPARAM lparam) {
-        if (key == VK_F10) { StartSettings(module); return true; }
+        unsigned action = shortcut(key);
+        if (action == 7) {
+            if ((lparam & (1L << 30)) == 0) StartSettings(module);
+            return true;
+        }
         if (context && target != context.get()) {
             if (!finish(rendered)) return false;
         }
@@ -457,7 +487,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             if (menu) { refresh(); return true; }
             return finish(L"");
         }
-        if (key == menuKey && !input.empty()) { openMenu(GetKeyState(VK_SHIFT) < 0 ? 2 : 6); return true; }
+        if (action) { openMenu(action); return true; }
         if (key == VK_UP || key == VK_DOWN) {
             if (!options.empty()) {
                 int count = static_cast<int>(options.size());
@@ -581,7 +611,7 @@ public:
         *eaten = FALSE;
         try {
             if (wants(target, key, flags)) *eaten = process(target, key, flags);
-            else if (!input.empty() && (commandModified() || key == VK_LEFT || key == VK_RIGHT
+            else if (!input.empty() && !modifierKey(key) && (commandModified() || key == VK_LEFT || key == VK_RIGHT
                     || key == VK_HOME || key == VK_END || key == VK_DELETE)) finish(rendered);
         } catch (...) { }
         return S_OK;

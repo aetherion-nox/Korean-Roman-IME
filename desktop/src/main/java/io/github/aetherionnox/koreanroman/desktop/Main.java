@@ -107,7 +107,7 @@ public final class Main {
                         expected, operation != COMPOSE, operation == CONJUGATE);
                 output.writeInt(PROTOCOL);
                 write(output, result.composition());
-                output.writeInt(result.menuKey());
+                output.writeInt(118); // Legacy field for a Windows host that still has the old DLL loaded.
                 output.writeInt(result.initializing() ? 1 : 0);
                 output.writeInt(result.options().size());
                 for (Engine.Option option : result.options()) {

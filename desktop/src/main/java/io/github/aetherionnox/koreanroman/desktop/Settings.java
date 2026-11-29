@@ -77,14 +77,40 @@ final class Settings {
         styles.addActionListener(event -> engine.settings.put("style", ((Conjugator.Style) styles.getSelectedItem()).name()));
         panel.add(new JLabel("活用语体"));
         panel.add(styles);
-        var keys = new JComboBox<>(new String[]{"F6", "F7", "F8", "F9"});
-        keys.setSelectedIndex(Math.max(0, Math.min(3, engine.settings.getInt("menuKey", 118) - 117)));
-        keys.addActionListener(event -> engine.settings.putInt("menuKey", keys.getSelectedIndex() + 117));
-        panel.add(new JLabel("活用／词尾快捷键"));
-        panel.add(keys);
-        panel.add(new JLabel("Shift + 所选快捷键：候选和词源选项"));
-        panel.add(new JLabel("F10：打开设置"));
-        return panel;
+        Shortcuts saved = Shortcuts.load(engine.home);
+        var forms = new JTextField(Shortcuts.label(saved.forms()));
+        var candidate = new JTextField(Shortcuts.label(saved.candidate()));
+        var settings = new JTextField(Shortcuts.label(saved.settings()));
+        panel.add(new JLabel("活用／词尾"));
+        panel.add(forms);
+        panel.add(new JLabel("候选和词源选项"));
+        panel.add(candidate);
+        panel.add(new JLabel("打开设置"));
+        panel.add(settings);
+        button(panel, "保存快捷键", () -> {
+            try {
+                var updated = new Shortcuts(Shortcuts.parse(forms.getText()),
+                        Shortcuts.parse(candidate.getText()), Shortcuts.parse(settings.getText()));
+                updated.save(engine.home);
+                forms.setText(Shortcuts.label(updated.forms()));
+                candidate.setText(Shortcuts.label(updated.candidate()));
+                settings.setText(Shortcuts.label(updated.settings()));
+                message("快捷键已保存。");
+            } catch (IllegalArgumentException | java.io.IOException error) {
+                message(error.getMessage());
+            }
+        });
+        button(panel, "填入默认值", () -> {
+            forms.setText(Shortcuts.label(Shortcuts.DEFAULT.forms()));
+            candidate.setText(Shortcuts.label(Shortcuts.DEFAULT.candidate()));
+            settings.setText(Shortcuts.label(Shortcuts.DEFAULT.settings()));
+        });
+        var section = new JPanel(new BorderLayout(0, 12));
+        section.setBorder(BorderFactory.createEmptyBorder(18, 24, 18, 24));
+        section.add(panel, BorderLayout.CENTER);
+        section.add(new JLabel("例如 Ctrl + Shift + Space、Ctrl + Tab、Alt + CapsLock。填写后点保存。"),
+                BorderLayout.SOUTH);
+        return section;
     }
 
     private void toggle(JPanel panel, String title, String key, boolean fallback) {

@@ -9,10 +9,11 @@ import java.util.prefs.Preferences;
 
 final class Engine {
     record Option(String label, String output) {}
-    record Result(String composition, List<Option> options, int menuKey, boolean initializing) {}
+    record Result(String composition, List<Option> options, boolean initializing) {}
     private record Search(String raw, Romanizer.Scheme scheme, long revision, boolean fuzzy,
                           boolean roman, boolean pinyin, boolean loan, boolean japanese, int count, String phase) {}
     final DictionaryStore dictionary;
+    final Path home;
     final Preferences settings = Preferences.userNodeForPackage(Engine.class);
     private final Map<Search, List<DictionaryStore.Hit>> cache = new LinkedHashMap<>(128, .75f, true) {
         @Override protected boolean removeEldestEntry(Map.Entry<Search, List<DictionaryStore.Hit>> entry) {
@@ -20,7 +21,10 @@ final class Engine {
         }
     };
 
-    Engine(Path home, Path assets) { dictionary = DictionaryStore.get(new Application(home, assets)); }
+    Engine(Path home, Path assets) {
+        this.home = home;
+        dictionary = DictionaryStore.get(new Application(home, assets));
+    }
 
     synchronized Result query(String raw, int selection, boolean menu, String expected) {
         return query(raw, selection, menu, expected, true, false);
@@ -72,7 +76,7 @@ final class Engine {
                             state.revision(), jamo, formsOnly)
                     : List.of();
         }
-        return new Result(composition, options, settings.getInt("menuKey", 118), dictionary.isBusy());
+        return new Result(composition, options, dictionary.isBusy());
     }
 
     private List<Option> optionsFor(Candidate item, List<DictionaryStore.Hit> hits, String raw, String mechanical,

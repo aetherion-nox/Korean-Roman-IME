@@ -55,8 +55,15 @@ jobs:
           $output = Join-Path $PWD 'out/Korean-Roman-IME-Windows-x64-Setup.exe'
           & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" "/DSTAGE=$stage" "/DOUTPUT=$output" windows/installer.nsi
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Verify settings launch, TSF registration and uninstall on Windows
-        run: windows/verify-registration.ps1 -Installer out/Korean-Roman-IME-Windows-x64-Setup.exe
+      - name: Verify upgrade with a locked DLL, settings and uninstall
+        run: |
+          $previous = Join-Path $PWD 'out/previous.exe'
+          curl.exe --fail --silent --show-error --location --retry 2 -o $previous https://github.com/aetherion-nox/Korean-Roman-IME/releases/download/windows-v0.1.1/Korean-Roman-IME-Windows-v0.1.1-x64-Setup.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((Get-FileHash $previous).Hash -ne '2fa501a596f32e56ca270d5a820b23071fecc2beb54435f72c5c2758b090f37a') {
+            throw 'Previous installer integrity check failed'
+          }
+          windows/verify-registration.ps1 -Installer out/Korean-Roman-IME-Windows-x64-Setup.exe -PreviousInstaller $previous
       - uses: actions/upload-artifact@v4
         with:
           name: windows-x64-installer

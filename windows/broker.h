@@ -15,10 +15,18 @@ struct Option {
 struct Reply {
     std::wstring composition;
     std::vector<Option> options;
-    unsigned menuKey = VK_F7;
     bool initializing = false;
     bool settingsOpened = false;
 };
+
+inline constexpr unsigned ModifierCtrl = 0x100, ModifierAlt = 0x200, ModifierShift = 0x400;
+struct Shortcuts {
+    unsigned forms = ModifierCtrl | ModifierShift | VK_SPACE;
+    unsigned candidate = ModifierCtrl | ModifierAlt | VK_SPACE;
+    unsigned settings = ModifierCtrl | ModifierAlt | VK_OEM_COMMA;
+};
+
+Shortcuts ReadShortcuts();
 
 struct Request {
     unsigned generation = 0;

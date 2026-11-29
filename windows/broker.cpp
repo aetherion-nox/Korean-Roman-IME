@@ -48,6 +48,15 @@ bool StartEngine(const std::filesystem::path& installation, const std::filesyste
         + L"\" \"" + (installation / L"assets").wstring() + L"\"", CREATE_NO_WINDOW);
 }
 
+std::filesystem::path ActivePayload(HMODULE module) {
+    wchar_t value[32768]{};
+    DWORD size = sizeof(value);
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"Software\\KoreanRomanIME", L"PayloadDir",
+                     RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, nullptr, value, &size) == ERROR_SUCCESS
+        && value[0] != L'\0') return value;
+    return ModuleDirectory(module);
+}
+
 bool Send(SOCKET socket, const char* data, int remaining) {
     while (remaining > 0) {
         int sent = send(socket, data, remaining, 0);
@@ -141,11 +150,10 @@ std::optional<Reply> Exchange(const std::filesystem::path& user, const Request& 
         reply.settingsOpened = opened == 1;
         return reply;
     }
-    uint32_t count, initializing, menuKey;
-    if (!GetString(socket.handle, reply.composition) || !GetInt(socket.handle, menuKey)
+    uint32_t count, initializing, legacyMenuKey;
+    if (!GetString(socket.handle, reply.composition) || !GetInt(socket.handle, legacyMenuKey)
         || !GetInt(socket.handle, initializing) || !GetInt(socket.handle, count) || count > 256)
         return std::nullopt;
-    reply.menuKey = menuKey >= VK_F6 && menuKey <= VK_F9 ? menuKey : VK_F7;
     reply.initializing = initializing != 0;
     for (uint32_t i = 0; i < count; i++) {
         Option option;
@@ -154,6 +162,19 @@ std::optional<Reply> Exchange(const std::filesystem::path& user, const Request& 
     }
     return reply;
 }
+}
+
+Shortcuts ReadShortcuts() {
+    auto user = UserDirectory();
+    Shortcuts keys;
+    if (user.empty()) return keys;
+    auto file = std::ifstream(user / L"shortcuts.txt");
+    unsigned forms, candidate, settings;
+    if (file >> forms >> candidate >> settings && forms > 0 && forms <= 0x7ff
+        && candidate > 0 && candidate <= 0x7ff && settings > 0 && settings <= 0x7ff
+        && forms != candidate && candidate != settings && forms != settings)
+        return {forms, candidate, settings};
+    return keys;
 }
 
 std::filesystem::path ModuleDirectory(HMODULE module) {
@@ -168,7 +189,7 @@ std::optional<Reply> AskBroker(HMODULE module, const Request& request, std::stop
     Winsock winsock;
     if (!winsock.ready) return std::nullopt;
     auto user = UserDirectory();
-    auto installation = ModuleDirectory(module);
+    auto installation = ActivePayload(module);
     if (user.empty() || installation.empty()) return std::nullopt;
     if (auto result = Exchange(user, request)) return result;
     if (request.operation == 5 || stop.stop_requested() || !StartEngine(installation, user)) return std::nullopt;
@@ -180,5 +201,5 @@ std::optional<Reply> AskBroker(HMODULE module, const Request& request, std::stop
 }
 
 void StartSettings(HMODULE module) {
-    Launch(ModuleDirectory(module) / L"KoreanRomanSettings.exe", L"", CREATE_NO_WINDOW);
+    Launch(ActivePayload(module) / L"KoreanRomanSettings.exe", L"", CREATE_NO_WINDOW);
 }

@@ -1,18 +1,44 @@
-param([Parameter(Mandatory=$true)][string]$Installer)
+param(
+    [Parameter(Mandatory=$true)][string]$Installer,
+    [string]$PreviousInstaller
+)
 $ErrorActionPreference = 'Stop'
-$exe = (Resolve-Path $Installer).Path
-$installed = Start-Process -FilePath $exe -ArgumentList '/S' -PassThru -Wait
-if ($installed.ExitCode -ne 0) { throw "Installer returned $($installed.ExitCode)" }
+function Install-Silently($Path) {
+    $proc = Start-Process -FilePath (Resolve-Path $Path).Path -ArgumentList '/S' -PassThru
+    if (-not $proc.WaitForExit(90000)) {
+        $proc.Kill()
+        throw 'Installer timed out'
+    }
+    if ($proc.ExitCode -ne 0) { throw "Installer returned $($proc.ExitCode)" }
+}
+$lock = $null
+$previousDll = $null
 $clsid = 'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Classes\CLSID\{CFFD653C-7DE8-4267-8863-B62A4F96C783}\InprocServer32'
 $tip = 'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\{CFFD653C-7DE8-4267-8863-B62A4F96C783}'
-$install = (Get-ItemProperty 'HKLM:\Software\KoreanRomanIME').InstallDir
+$location = 'HKLM:\Software\KoreanRomanIME'
+$install = $null
 try {
-    if ((Get-Item $clsid).GetValue('') -ne "$install\KoreanRomanTIP.dll") { throw 'Unexpected COM server path' }
+    if ($PreviousInstaller) {
+        Install-Silently $PreviousInstaller
+        $install = (Get-ItemProperty $location).InstallDir
+        $previousDll = (Get-Item $clsid).GetValue('')
+        # Hold the old DLL open without write/delete sharing throughout the upgrade.
+        $lock = [IO.File]::Open($previousDll, 'Open', 'Read', 'Read')
+        Write-Host "Locked previous DLL: $previousDll"
+    }
+    Install-Silently $Installer
+    $app = Get-ItemProperty $location
+    if ($install -and $install -ne $app.InstallDir) { throw 'Upgrade changed the installation directory' }
+    $install = $app.InstallDir
+    $payload = $app.PayloadDir
+    $dll = "$payload\KoreanRomanTIP.dll"
+    if ((Get-Item $clsid).GetValue('') -ne $dll -or $dll -eq $previousDll) { throw 'Unexpected COM server path' }
+    Write-Host "Registered new DLL: $dll"
     if (-not (Test-Path $tip)) { throw 'TSF registration missing' }
-    if (-not (Test-Path "$install\assets\dictionary-release.version")) { throw 'Dictionary manifest missing' }
+    if (-not (Test-Path "$payload\assets\dictionary-release.version")) { throw 'Dictionary manifest missing' }
     $shortcut = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Korean Roman IME Settings.lnk'
     if (-not (Test-Path $shortcut)) { throw 'Start menu shortcut missing' }
-    $settings = Start-Process -FilePath "$install\KoreanRomanSettings.exe" -ArgumentList '--check' -PassThru
+    $settings = Start-Process -FilePath "$payload\KoreanRomanSettings.exe" -ArgumentList '--check' -PassThru
     if (-not $settings.WaitForExit(35000)) {
         $settings.Kill()
         throw 'Timed out while opening the settings window'
@@ -23,7 +49,10 @@ try {
         throw "Settings launcher returned $($settings.ExitCode)"
     }
 } finally {
-    $removed = Start-Process -FilePath "$install\Uninstall.exe" -ArgumentList '/S' -PassThru -Wait
-    if ($removed.ExitCode -ne 0) { throw "Uninstaller returned $($removed.ExitCode)" }
+    if ($lock) { $lock.Dispose() }
+    if ($install -and (Test-Path "$install\Uninstall.exe")) {
+        $removed = Start-Process -FilePath "$install\Uninstall.exe" -ArgumentList '/S' -PassThru -Wait
+        if ($removed.ExitCode -ne 0) { throw "Uninstaller returned $($removed.ExitCode)" }
+    }
 }
 if ((Test-Path $clsid) -or (Test-Path $tip)) { throw 'TSF registration survived uninstall' }
