@@ -1,4 +1,4 @@
-# 韓語羅馬字輸入法 1.0.2
+# 韓語羅馬字輸入法
 
 [简体中文](../README.md) · [繁體中文](README.zh-Hant.md) · [English](README.en.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
@@ -8,7 +8,7 @@
 
 ## 安裝及語言切換
 
-1. 安裝 [1.0.2 APK](https://github.com/aetherion-nox/Korean-Roman-IME/releases/tag/v1.0.2)，在應用程式中點「啟用輸入法」，再用「切換輸入法」選取。
+1. 安裝 [APK](https://github.com/aetherion-nox/Korean-Roman-IME/releases/latest)，在應用程式中點「啟用輸入法」，再用「切換輸入法」選取。
 2. 在「介面語言 / Language」可選简体中文、繁體中文、English、日本語、한국어。按鍵盤工具列的 **UI** 或長按韓語／英文鍵，也會開啟相同選單。短按韓語／英文鍵可切換輸入模式。
 3. 試試 `hanguk`（한국）、`jingji`（경제）、`hatten`（發展／발전）、`computer`（컴퓨터）。
 
@@ -24,3 +24,26 @@
 可選 1959／2000 式、獨立字母模式與嚴格轉寫。「分字」可選不同的諺文音節切法。長按候選可選詞源或活用形式。長按退格連續刪除，按住 **↕** 可拖曳鍵盤。
 
 [資料來源及授權](../README.md#内置数据来源) · [測試](TEST_RESULTS.md)
+
+### 自建詞典
+
+在設定的「詞典」中開啟「自建詞典」。輸入韓語諺文原型與詞源，釋義選填。可搜尋、編輯、刪除詞條，並以系統檔案選擇器匯入或匯出 JSON。兩種安裝包均支援自建詞典，更換或重建主詞典後仍可使用。
+
+詞條沿用既有聯想及模糊比對開關。編輯及匯入時會驗證漢字音與詞源分段，缺少可靠讀音時可在確認警告後儲存。JSON 逐條驗證，略過不合法或完全重複的詞條並回報原因。備份格式範例
+
+```json
+{
+  "version": 1,
+  "entries": [
+    {
+      "prototype": "두통",
+      "origin": "頭痛",
+      "definition": "headache"
+    },
+    {
+      "prototype": "인터넷은행",
+      "origin": "Internet銀行"
+    }
+  ]
+}
+```
