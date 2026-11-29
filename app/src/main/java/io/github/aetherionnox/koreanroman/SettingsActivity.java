@@ -249,13 +249,16 @@ public final class SettingsActivity extends Activity {
         boolean busy = !state.phase().isEmpty();
         String message = state.count() == 0 ? (busy ? "" : t("尚未导入词典")) : state.name() + "\n"
                 + String.format(java.util.Locale.CHINA, t("%,d 条 · %s"), state.count(),
-                        state.basicOnly() ? t("普通检索可用") : t("索引就绪"));
+                        state.basicOnly() ? t("基础检索和部分模糊匹配可用") : t("索引就绪"));
         if (busy) {
             if (!message.isEmpty()) message += "\n";
             message += t(state.phase()) + (state.percent() < 0 ? "" : " · " + state.percent() + "%")
                     + (state.processed() == 0 ? "" : String.format(java.util.Locale.CHINA, " · %,d %s",
                             state.processed(), state.phase().contains("模糊") || state.phase().contains("拼写")
                                     ? t("个拼写") : t("条")));
+            if (state.basicOnly()) {
+                message += "\n" + t("可继续输入。留在此页可减少系统暂停建库的机会。");
+            }
         }
         if (!state.error().isEmpty()) message += "\n" + t(state.error());
         indexState.setText(message);

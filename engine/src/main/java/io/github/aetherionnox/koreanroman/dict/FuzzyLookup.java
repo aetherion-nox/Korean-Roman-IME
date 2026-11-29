@@ -98,8 +98,8 @@ final class FuzzyLookup {
                 }
             }
         }
-        progress.update("启用模糊检索", seen, -1);
         db.execSQL("DELETE FROM spelling_build");
+        progress.update("建立模糊检索索引", seen, 100);
     }
 
     static void prepareCustom(SQLiteDatabase db) {

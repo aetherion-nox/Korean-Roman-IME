@@ -431,7 +431,7 @@ public final class DictionaryStore implements AutoCloseable {
             synchronized (access) {
                 index = loaded;
                 version = active;
-                status = new State(info.name(), info.words(), incomplete ? "准备模糊索引" : "",
+                status = new State(info.name(), info.words(), incomplete ? "检查索引进度" : "",
                         0, "", status.revision + 1, incomplete ? -1 : 100, incomplete);
             }
             notifySearchable();
@@ -543,7 +543,7 @@ public final class DictionaryStore implements AutoCloseable {
                     if (index != null) index.close();
                     index = built;
                     version = target;
-                    status = new State(name, count, "准备模糊索引", 0, "", status.revision + 1, -1, true);
+                    status = new State(name, count, "检查索引进度", 0, "", status.revision + 1, -1, true);
                     activated = true;
                 }
             } finally {
@@ -584,7 +584,8 @@ public final class DictionaryStore implements AutoCloseable {
 
     private void finishSpelling(File database, String name, int count) {
         DictionaryIndex.buildSpelling(database, this::stage);
-        DictionaryIndex.buildInflections(database);
+        DictionaryIndex.buildInflections(database, this::stage);
+        stage("正在启用新索引", 0, -1);
         DictionaryIndex ready = new DictionaryIndex(database);
         synchronized (access) {
             index.close();

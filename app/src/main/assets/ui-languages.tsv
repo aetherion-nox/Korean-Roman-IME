@@ -41,7 +41,8 @@ Android 输入法	Android 輸入法	Android input method	Android 入力システ
 正在处理词典…	正在處理詞典…	Processing dictionary…	辞書を処理しています…	사전 처리 중…
 尚未导入词典	尚未匯入詞典	No active dictionary	使用中の辞書はありません	활성화된 사전 없음
 %,d 条 · %s	%,d 筆 · %s	%,d entries · %s	%,d 件 · %s	%,d개 · %s
-普通检索可用	一般檢索可用	Basic lookup ready	通常検索が利用可能	일반 검색 가능
+基础检索和部分模糊匹配可用	基礎檢索和部分模糊比對可用	Basic lookup and some fuzzy matches available	通常検索と一部のあいまい検索が利用可能	기본 검색과 일부 유사 검색 가능
+可继续输入。留在此页可减少系统暂停建库的机会。	可繼續輸入。留在此頁可減少系統暫停建立索引的機會。	You can keep typing. Leaving this page open helps Android keep indexing.	入力は続けられます。この画面を開いておくと、索引の作成が中断されにくくなります。	입력을 계속할 수 있습니다. 이 화면을 열어 두면 색인 작업이 중단될 가능성이 줄어듭니다.
 索引就绪	索引就緒	Index ready	索引の準備完了	색인 완료
 个拼写	種拼寫	spellings	件の綴り	개 철자
 条	筆	entries	件	개 항목
@@ -156,7 +157,7 @@ Android 输入法	Android 輸入法	Android input method	Android 入力システ
 平假名长音	平假名長音	Hiragana long vowels	ひらがなの長音	히라가나 장음
 读取索引	讀取索引	Opening index	索引を読み込み中	색인 여는 중
 已导入词典	已匯入詞典	Imported dictionary	取り込んだ辞書	가져온 사전
-准备模糊索引	準備模糊索引	Preparing fuzzy index	あいまい検索索引を準備中	유사 검색 색인 준비 중
+检查索引进度	檢查索引進度	Checking saved index progress	索引の進捗を確認中	저장된 색인 진행률 확인 중
 恢复词典导入	繼續匯入詞典	Resuming dictionary import	辞書の取り込みを再開中	사전 가져오기 재개 중
 复制词典	複製詞典	Copying dictionary	辞書をコピー中	사전 복사 중
 读取官方 JSON	讀取官方 JSON	Reading official JSON	公式 JSON を読み込み中	공식 JSON 읽는 중
@@ -179,7 +180,9 @@ Android 输入法	Android 輸入法	Android input method	Android 入力システ
 请选择官方 JSON ZIP 或解压后的 hanja_dict.db	請選擇官方 JSON ZIP 或解壓後的 hanja_dict.db	Choose an official JSON ZIP or an extracted hanja_dict.db	公式 JSON ZIP または展開済みの hanja_dict.db を選んでください	공식 JSON ZIP 또는 압축을 푼 hanja_dict.db를 선택하세요
 统计待索引的拼写	統計待索引的拼寫	Counting spellings	綴りを集計中	철자 집계 중
 建立模糊检索索引	建立模糊檢索索引	Building fuzzy lookup index	あいまい検索索引を構築中	유사 검색 색인 만드는 중
-启用模糊检索	啟用模糊檢索	Enabling fuzzy lookup	あいまい検索を有効化中	유사 검색 활성화 중
+统计待检查的词条	統計待檢查的詞條	Counting entries to check	確認する項目を集計中	확인할 표제어 집계 중
+建立活用反查索引	建立活用反查索引	Indexing inflected forms	活用形の逆引き索引を構築中	활용형 역검색 색인 만드는 중
+正在启用新索引	正在啟用新索引	Activating the new index	新しい索引を有効化中	새 색인 활성화 중
 词典来源与许可	詞典來源與授權	Dictionary sources and licenses	辞書の出典とライセンス	사전 출처 및 라이선스
 自建词典	自建詞典	Personal dictionary	ユーザー辞書	사용자 사전
 搜索自建词条	搜尋自建詞條	Search personal entries	ユーザー辞書を検索	사용자 단어 검색

@@ -224,16 +224,26 @@ final class DictionaryIndex implements AutoCloseable {
                 + " PRIMARY KEY(key,entry)) WITHOUT ROWID");
     }
 
-    static void buildInflections(File file) {
+    static void buildInflections(File file, Progress progress) {
         try (SQLiteDatabase db = openWriter(file)) {
             try (Cursor table = db.rawQuery("SELECT 1 FROM sqlite_master WHERE name='inflections'", null)) {
                 if (table.moveToFirst()) return;
             }
+            progress.update("统计待检查的词条", 0, -1);
+            long total = android.database.DatabaseUtils.longForQuery(db,
+                    "SELECT count(*) FROM words WHERE word LIKE '%다'", null);
+            progress.update("建立活用反查索引", 0, 0);
+            int scanned = 0;
             db.beginTransactionNonExclusive();
             try {
                 prepareInflections(db);
                 try (Cursor words = db.rawQuery("SELECT id,word,pos,forms FROM words WHERE word LIKE '%다'", null)) {
                     while (words.moveToNext()) {
+                        int processed = scanned++;
+                        if (processed > 0 && processed % 256 == 0) {
+                            progress.update("建立活用反查索引", processed,
+                                    (int) Math.min(99, processed * 100L / Math.max(1, total)));
+                        }
                         String lemma = words.getString(1);
                         String pos = words.getString(2);
                         if (!Conjugator.supports(lemma, pos)) continue;
@@ -249,6 +259,7 @@ final class DictionaryIndex implements AutoCloseable {
             } finally {
                 db.endTransaction();
             }
+            progress.update("建立活用反查索引", scanned, 100);
         }
     }
 
