@@ -171,6 +171,15 @@ public final class CoreTest {
                 Conjugator.Style.FORMAL, false).stream().anyMatch(f -> f.label().equals("共动形")));
     }
 
+    @Test public void derivationalSuffixTagsUseTheirPredicateClass() {
+        assertEquals("시킵니다", select(Conjugator.forms("시키다", "XSV",
+                Collections.emptyList(), Conjugator.Style.FORMAL, false), "现在形"));
+        assertEquals("시켜요", form("시키다", "XSV", "现在形"));
+        assertEquals("스러워요", form("스럽다", "XSA", "现在形"));
+        assertEquals("스러운", form("스럽다", "XSA", "定语形 · 现在"));
+        assertFalse(Conjugator.supports("답니다", "어미"));
+    }
+
     @Test public void tableFormsUseTheEndingSpecificIrregularRules() {
         String[][] rows = {
                 {"가다", "동사", "간다", "갔다", "갈 수 있다", "감", "가라"},

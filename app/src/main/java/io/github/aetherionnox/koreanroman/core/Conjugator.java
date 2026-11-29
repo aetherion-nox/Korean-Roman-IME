@@ -20,9 +20,13 @@ public final class Conjugator {
         if (lemma.length() < 2 || !lemma.endsWith("다")
                 || !lemma.substring(0, lemma.length() - 1).chars().allMatch(Hangul::isSyllable)) return false;
         pos = normalizedPos(pos);
-        return pos.endsWith("동사") || pos.endsWith("형용사") || pos.equals("지정사")
-                || (lemma.equals("이다") && pos.equals("조사")) || pos.equals("VV") || pos.equals("VA")
-                || pos.equals("VX") || pos.equals("VCP") || pos.equals("VCN");
+        return isVerb(pos) || pos.endsWith("형용사") || pos.equals("VA") || pos.equals("XSA")
+                || pos.equals("지정사") || (lemma.equals("이다") && pos.equals("조사"))
+                || pos.equals("VCP") || pos.equals("VCN");
+    }
+
+    private static boolean isVerb(String pos) {
+        return pos.endsWith("동사") || pos.equals("VV") || pos.equals("VX") || pos.equals("XSV");
     }
 
     private static String normalizedPos(String pos) {
@@ -39,7 +43,7 @@ public final class Conjugator {
         List<Form> forms = new ArrayList<>();
         if (!supports(lemma, pos)) return forms;
         pos = normalizedPos(pos);
-        boolean verb = pos.endsWith("동사") || pos.equals("VV") || pos.equals("VX");
+        boolean verb = isVerb(pos);
         boolean copula = lemma.equals("이다") && !verb;
         boolean negativeCopula = lemma.equals("아니다");
         String bare = lemma.substring(0, lemma.length() - 1);

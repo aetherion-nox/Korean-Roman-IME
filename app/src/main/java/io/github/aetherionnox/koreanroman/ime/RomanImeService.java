@@ -611,7 +611,7 @@ public final class RomanImeService extends InputMethodService {
     }
 
     private void showPlainCandidateMenu(Candidate item) {
-        if (item.entryId() != 0) {
+        if (item.entryId() != 0 || canConjugate(item)) {
             menu(item);
         } else {
             keyboard.showPanel(item.word(), stack ->
@@ -619,14 +619,33 @@ public final class RomanImeService extends InputMethodService {
         }
     }
 
+    private static String predicatePos(Candidate item) {
+        String pos = item.pos();
+        return switch (pos) {
+            case "", "접사" -> switch (item.word()) {
+                // These also work as standalone verbs without a dictionary.
+                case "하다", "되다", "시키다" -> "동사";
+                default -> pos;
+            };
+            default -> pos;
+        };
+    }
+
+    private boolean canConjugate(Candidate item) {
+        return prefs.flag("conjugation", true) && Conjugator.supports(item.word(), predicatePos(item));
+    }
+
     private void menu(Candidate item) {
         if (keyboard == null || finishing || raw.length() == 0) return;
         boolean origins = prefs.flag("origins", true) && !item.origin().isEmpty();
-        boolean verbs = prefs.flag("conjugation", true) && Conjugator.supports(item.word(), item.pos());
+        boolean verbs = canConjugate(item);
         if (!origins && !verbs && item.entryId() == 0) return;
         panelGeneration++;
         keyboard.showPanel(item.word(), stack -> {
-            if (verbs) keyboard.textAction(stack, "活用", () -> loadDetail(item, true));
+            if (verbs) keyboard.textAction(stack, "活用", () -> {
+                if (item.entryId() == 0) showForms(item, Collections.emptyList());
+                else loadDetail(item, true);
+            });
             keyboard.textAction(stack, "输出谚文  " + item.word(), () -> commit(item.word(), ""));
             if (origins) {
                 String source = item.origin();
@@ -698,10 +717,10 @@ public final class RomanImeService extends InputMethodService {
         rows.setOrientation(LinearLayout.VERTICAL);
         BiConsumer<Conjugator.Style, Boolean> render = (style, honorific) -> {
             Set<Conjugator.Form> forms = new LinkedHashSet<>();
-            if (details.isEmpty()) forms.addAll(Conjugator.forms(item.word(), item.pos(),
-                    Collections.emptyList(), style, honorific));
             for (DictionaryStore.Detail detail : details)
                 forms.addAll(Conjugator.forms(item.word(), detail.pos(), detail.forms(), style, honorific));
+            if (forms.isEmpty()) forms.addAll(Conjugator.forms(item.word(), predicatePos(item),
+                    Collections.emptyList(), style, honorific));
             rows.removeAllViews();
             for (Conjugator.Form form : forms)
                 keyboard.conjugationRow(rows, form.label(), item, form.text(),

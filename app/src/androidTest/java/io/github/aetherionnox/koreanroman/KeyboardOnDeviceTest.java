@@ -79,6 +79,21 @@ public final class KeyboardOnDeviceTest {
         expect("한국\n");
 
         clear();
+        keys("hada");
+        require(By.descStartsWith("하다 · ha")).longClick();
+        tap(By.text("活用"));
+        require(By.desc("过去形 · 했어요"));
+        tap(By.desc("现在形 · 해요"));
+        expect("해요");
+
+        clear();
+        keys("doeda");
+        require(By.descStartsWith("되다 · doe")).longClick();
+        tap(By.text("活用"));
+        tap(By.desc("现在形 · 돼요"));
+        expect("돼요");
+
+        clear();
         tap(By.desc("切换罗马字方案"));
         require(By.text("1959"));
         keys("ddang");
@@ -129,6 +144,20 @@ public final class KeyboardOnDeviceTest {
         Fixtures.await("editor search action", 10_000, () -> searches.get() == 1);
 
         Fixtures.install(store, Fixtures.asset("dictionary-test.zip"), 24);
+        clear();
+        keys("deutda");
+        require(By.descStartsWith("듣다 · ")).longClick();
+        tap(By.text("活用"));
+        tap(By.desc("现在形 · 들어요"));
+        expect("들어요");
+
+        clear();
+        keys("chupda");
+        require(By.descStartsWith("춥다 · ")).longClick();
+        tap(By.text("活用"));
+        tap(By.desc("现在形 · 추워요"));
+        expect("추워요");
+
         clear();
         keys("jingji");
         require(By.descStartsWith("jingji"));
