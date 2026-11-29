@@ -150,6 +150,25 @@ public final class CustomDictionaryOnDeviceTest {
         }
     }
 
+    @Test public void preservesExplicitPosAndFindsInflectedRomanization() throws Exception {
+        File root = new File(context.getCacheDir(), "personal-pos-" + java.util.UUID.randomUUID());
+        assertTrue(root.mkdir());
+        assertTrue(new File(root, "active").createNewFile());
+        DictionaryStore store = new DictionaryStore(context, root);
+        String json = "{\"version\":1,\"entries\":[{\"prototype\":\"먹다\",\"origin\":\"먹다\","
+                + "\"part_of_speech\":\"verb\"},{\"prototype\":\"덥다\",\"origin\":\"덥다\"}]}";
+        assertEquals(2, store.importCustom(new ByteArrayInputStream(json.getBytes(StandardCharsets.UTF_8)), false).added());
+        ByteArrayOutputStream backup = new ByteArrayOutputStream();
+        store.exportCustom(backup);
+        assertTrue(backup.toString("UTF-8").contains("\"part_of_speech\": \"verb\""));
+        for (String[] pair : new String[][]{{"meogeoyo", "먹다"}, {"deowoyo", "덥다"}}) {
+            var hits = store.find(pair[0], Romanizer.Scheme.RR2000, true, false, false,
+                    true, store.state().revision());
+            assertTrue(pair[0], hits.stream().anyMatch(hit -> hit.candidate().word().equals(pair[1])
+                    && hit.channels().stream().anyMatch(channel -> channel.channel().equals("INFLECTED"))));
+        }
+    }
+
     private static boolean hasFuzzy(CustomDictionary dictionary, String query) {
         return !dictionary.index.searchFuzzy(query, Romanizer.Scheme.RR2000, false, false, true,
                 FuzzyConfig.DEFAULT, Collections.emptyList(), null, null).isEmpty();

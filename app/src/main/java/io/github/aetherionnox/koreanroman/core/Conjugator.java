@@ -19,15 +19,26 @@ public final class Conjugator {
     public static boolean supports(String lemma, String pos) {
         if (lemma.length() < 2 || !lemma.endsWith("다")
                 || !lemma.substring(0, lemma.length() - 1).chars().allMatch(Hangul::isSyllable)) return false;
+        pos = normalizedPos(pos);
         return pos.endsWith("동사") || pos.endsWith("형용사") || pos.equals("지정사")
                 || (lemma.equals("이다") && pos.equals("조사")) || pos.equals("VV") || pos.equals("VA")
                 || pos.equals("VX") || pos.equals("VCP") || pos.equals("VCN");
+    }
+
+    private static String normalizedPos(String pos) {
+        return switch (pos.trim().toLowerCase(java.util.Locale.ROOT)) {
+            case "verb", "동사", "動詞", "动词", "vv", "xsv", "보조동사", "auxiliary verb", "補助動詞", "补助动词" -> "VV";
+            case "adjective", "형용사", "形容詞", "形容词", "va", "xsa", "보조형용사", "auxiliary adjective", "補助形容詞", "补助形容词" -> "VA";
+            case "vx", "vcp", "vcn" -> pos.trim().toUpperCase(java.util.Locale.ROOT);
+            default -> pos.trim();
+        };
     }
 
     public static List<Form> forms(String lemma, String pos, List<String> attested,
                                    Style style, boolean honorific) {
         List<Form> forms = new ArrayList<>();
         if (!supports(lemma, pos)) return forms;
+        pos = normalizedPos(pos);
         boolean verb = pos.endsWith("동사") || pos.equals("VV") || pos.equals("VX");
         boolean copula = lemma.equals("이다") && !verb;
         boolean negativeCopula = lemma.equals("아니다");

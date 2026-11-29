@@ -222,3 +222,5 @@ JSON 词条需要字符串字段原型和词源	JSON 詞條需要字串欄位原
 相同的词条已存在	相同的詞條已存在	An identical entry already exists	同じ単語がすでに登録されています	같은 단어가 이미 등록되어 있습니다
 找不到该词条	找不到該詞條	Entry not found	単語が見つかりません	단어를 찾을 수 없습니다
 关闭	關閉	Close	閉じる	닫기
+词性（选填）	詞性（選填）	Part of speech (optional)	品詞（任意）	품사 (선택)
+词性须为 80 字以内的文本	詞性須為 80 字以內的文字	Part of speech must be at most 80 characters	品詞は80文字以内で入力してください	품사는 80자 이내로 입력하세요

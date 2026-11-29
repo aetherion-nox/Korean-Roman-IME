@@ -125,24 +125,29 @@ public final class CustomDictionaryActivity extends Activity {
         EditText prototype = field("原型（必填）", false);
         EditText origin = field("词源（必填）", false);
         EditText definition = field("释义（选填）", true);
+        EditText pos = field("词性（选填）", false);
         if (entry != null) {
             prototype.setText(entry.prototype());
             origin.setText(entry.origin());
             definition.setText(entry.definition());
+            pos.setText(entry.partOfSpeech());
         }
         inputs.addView(prototype);
         inputs.addView(origin);
         inputs.addView(definition);
+        inputs.addView(pos);
+        ScrollView editor = new ScrollView(this);
+        editor.addView(inputs);
         long id = entry == null ? 0 : entry.id();
         AlertDialog.Builder builder = new AlertDialog.Builder(this)
-                .setTitle(t(entry == null ? "新增词条" : "编辑词条")).setView(inputs)
+                .setTitle(t(entry == null ? "新增词条" : "编辑词条")).setView(editor)
                 .setNegativeButton(t("取消"), null).setPositiveButton(t("保存词条"), null);
         if (id != 0) builder.setNeutralButton(t("删除"), null);
         AlertDialog dialog = builder.create();
         dialog.setOnShowListener(ignored -> {
             Button save = dialog.getButton(AlertDialog.BUTTON_POSITIVE);
             save.setOnClickListener(view -> save(dialog, save, id, prototype.getText().toString(),
-                    origin.getText().toString(), definition.getText().toString(), false));
+                    origin.getText().toString(), definition.getText().toString(), pos.getText().toString(), false));
             if (id != 0) dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener(view ->
                     new AlertDialog.Builder(this).setTitle(t("删除自建词条？"))
                             .setMessage(entry.prototype() + " · " + entry.origin())
@@ -156,9 +161,9 @@ public final class CustomDictionaryActivity extends Activity {
     }
 
     private void save(AlertDialog dialog, Button save, long id, String prototype, String origin,
-                      String definition, boolean allowWarning) {
+                      String definition, String pos, boolean allowWarning) {
         save.setEnabled(false);
-        background(() -> dictionary.saveCustom(id, prototype, origin, definition, allowWarning), result -> {
+        background(() -> dictionary.saveCustom(id, prototype, origin, definition, pos, allowWarning), result -> {
             if (!dialog.isShowing()) return;
             save.setEnabled(true);
             if (result.saved()) {
@@ -169,7 +174,7 @@ public final class CustomDictionaryActivity extends Activity {
             } else {
                 new AlertDialog.Builder(this).setTitle(t("词源校验警告")).setMessage(t(result.warning()))
                         .setNegativeButton(t("取消"), null).setPositiveButton(t("仍然保存"), (d, which) ->
-                                save(dialog, save, id, prototype, origin, definition, true)).show();
+                                save(dialog, save, id, prototype, origin, definition, pos, true)).show();
             }
         }, () -> save.setEnabled(true));
     }

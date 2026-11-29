@@ -70,7 +70,7 @@ public final class DictionaryStore {
     private volatile long customRevision;
     private final Object customStartup = new Object();
 
-    public record CustomEntry(long id, String prototype, String origin, String definition) {}
+    public record CustomEntry(long id, String prototype, String origin, String definition, String partOfSpeech) {}
     public record CustomResult(boolean saved, String error, String warning) {}
     public record ImportIssue(int row, String message, boolean warning) {}
     public record CustomImport(int added, int duplicates, List<ImportIssue> issues) {}
@@ -130,7 +130,12 @@ public final class DictionaryStore {
 
     public CustomResult saveCustom(long id, String prototype, String origin, String definition,
                                    boolean allowWarning) throws IOException {
-        CustomResult result = customDictionary().save(id, prototype, origin, definition, allowWarning,
+        return saveCustom(id, prototype, origin, definition, "", allowWarning);
+    }
+
+    public CustomResult saveCustom(long id, String prototype, String origin, String definition,
+                                   String partOfSpeech, boolean allowWarning) throws IOException {
+        CustomResult result = customDictionary().save(id, prototype, origin, definition, partOfSpeech, allowWarning,
                 this::inferCustomPos);
         if (result.saved()) customChanged();
         return result;
@@ -148,7 +153,6 @@ public final class DictionaryStore {
     }
 
     private String inferCustomPos(String word) {
-        if (!word.endsWith("다")) return "";
         synchronized (access) {
             String pos = index == null ? "" : index.unambiguousPos(word);
             if (!pos.isEmpty()) return pos;
@@ -178,6 +182,10 @@ public final class DictionaryStore {
         try {
             for (int i = 0; i < rows.length(); i++) {
                 org.json.JSONObject row = rows.optJSONObject(i);
+                if (row != null && row.has("part_of_speech") && !(row.opt("part_of_speech") instanceof String)) {
+                    issues.add(new ImportIssue(i + 1, "词性须为 80 字以内的文本", false));
+                    continue;
+                }
                 if (row == null || !(row.opt("prototype") instanceof String)
                         || !(row.opt("origin") instanceof String)
                         || (!row.isNull("definition") && !(row.opt("definition") instanceof String))) {
@@ -186,7 +194,7 @@ public final class DictionaryStore {
                 }
                 CustomResult result = personal.save(0, row.optString("prototype"), row.optString("origin"),
                         row.isNull("definition") ? "" : row.optString("definition"),
-                        allowWarnings, this::inferCustomPos);
+                        row.optString("part_of_speech", ""), allowWarnings, this::inferCustomPos);
                 if (result.saved()) added++;
                 else if (result.error().equals("相同的词条已存在")) duplicates++;
                 else issues.add(new ImportIssue(i + 1, result.warning().isEmpty()
@@ -416,7 +424,7 @@ public final class DictionaryStore {
             install("hanja_dict.db", null, false);
             return;
         }
-        if (info != null && index.spellingPending()) {
+        if (info != null && (index.spellingPending() || index.inflectionsPending())) {
             finishSpelling(new File(active, "index.db"), info.name(), info.words());
         }
     }
@@ -526,6 +534,7 @@ public final class DictionaryStore {
 
     private void finishSpelling(File database, String name, int count) {
         DictionaryIndex.buildSpelling(database, this::stage);
+        DictionaryIndex.buildInflections(database);
         DictionaryIndex ready = new DictionaryIndex(database);
         synchronized (access) {
             index.close();

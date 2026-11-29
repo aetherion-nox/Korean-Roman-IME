@@ -26,7 +26,7 @@ import java.util.function.Function;
 
 final class CustomDictionary implements AutoCloseable {
     // Bump the second component when a shared key generator or validation rule changes.
-    private static final int INDEX_VERSION = DictionaryIndex.VERSION * 1000 + 1;
+    private static final int INDEX_VERSION = DictionaryIndex.VERSION * 1000 + 2;
     private final SQLiteDatabase db;
     private final Context context;
     private final int indexVersion;
@@ -90,12 +90,29 @@ final class CustomDictionary implements AutoCloseable {
         return map;
     }
 
+    private boolean hasExplicitPos() {
+        try (Cursor columns = db.rawQuery("PRAGMA table_info(personal_entries)", null)) {
+            while (columns.moveToNext()) if (columns.getString(1).equals("explicit_pos")) return true;
+            return false;
+        }
+    }
+
     private void prepare() {
         db.beginTransactionNonExclusive();
         try {
             db.execSQL("CREATE TABLE IF NOT EXISTS personal_entries (id INTEGER PRIMARY KEY AUTOINCREMENT,"
                     + " prototype TEXT NOT NULL, origin TEXT NOT NULL, definition TEXT NOT NULL,"
-                    + " pos TEXT NOT NULL, UNIQUE(prototype,origin,definition))");
+                    + " pos TEXT NOT NULL, explicit_pos TEXT NOT NULL DEFAULT '', UNIQUE(prototype,origin,definition,explicit_pos))");
+            if (!hasExplicitPos()) {
+                db.execSQL("ALTER TABLE personal_entries RENAME TO legacy_personal_entries");
+                db.execSQL("CREATE TABLE personal_entries (id INTEGER PRIMARY KEY AUTOINCREMENT,"
+                        + " prototype TEXT NOT NULL, origin TEXT NOT NULL, definition TEXT NOT NULL,"
+                        + " pos TEXT NOT NULL, explicit_pos TEXT NOT NULL DEFAULT '',"
+                        + " UNIQUE(prototype,origin,definition,explicit_pos))");
+                db.execSQL("INSERT INTO personal_entries(id,prototype,origin,definition,pos)"
+                        + " SELECT id,prototype,origin,definition,pos FROM legacy_personal_entries");
+                db.execSQL("DROP TABLE legacy_personal_entries");
+            }
             db.execSQL("CREATE TABLE IF NOT EXISTS personal_version (version INTEGER NOT NULL)");
             long version = DatabaseUtils.longForQuery(db, "SELECT coalesce(max(version),0) FROM personal_version", null);
             if (version != indexVersion || db.getVersion() != DictionaryIndex.VERSION) {
@@ -104,8 +121,10 @@ final class CustomDictionary implements AutoCloseable {
                 db.execSQL("CREATE INDEX lookup_entry ON lookup (entry)");
                 db.execSQL("CREATE INDEX component_entry ON components (entry)");
                 FuzzyLookup.prepareCustom(db);
+                DictionaryIndex.prepareInflections(db);
+                db.execSQL("CREATE INDEX inflections_entry ON inflections(entry)");
                 try (Cursor entries = db.rawQuery(
-                        "SELECT id,prototype,origin,definition,pos FROM personal_entries ORDER BY id", null)) {
+                        "SELECT id,prototype,origin,definition,explicit_pos,pos FROM personal_entries ORDER BY id", null)) {
                     while (entries.moveToNext()) {
                         DictionaryStore.CustomEntry entry = read(entries);
                         CustomEntryValidator.Checked checked = validator.check(
@@ -115,7 +134,7 @@ final class CustomDictionary implements AutoCloseable {
                             checked = new CustomEntryValidator.Checked(entry.prototype(), entry.origin(),
                                     entry.definition(), "", Collections.emptyList(), "", "");
                         }
-                        index(entry.id(), checked, entries.getString(4));
+                        index(entry.id(), checked, entries.getString(5));
                     }
                 }
                 db.execSQL("DELETE FROM personal_version");
@@ -129,7 +148,7 @@ final class CustomDictionary implements AutoCloseable {
     }
 
     synchronized List<DictionaryStore.CustomEntry> list(String search, int offset, int limit) {
-        String query = "SELECT id,prototype,origin,definition FROM personal_entries";
+        String query = "SELECT id,prototype,origin,definition,explicit_pos FROM personal_entries";
         String[] args;
         if (search.isEmpty()) args = new String[]{Integer.toString(limit), Integer.toString(offset)};
         else {
@@ -146,38 +165,48 @@ final class CustomDictionary implements AutoCloseable {
 
     synchronized DictionaryStore.CustomResult save(long id, String prototype, String origin, String definition,
                                                      boolean allowWarning, Function<String, String> inferPos) {
+        return save(id, prototype, origin, definition, "", allowWarning, inferPos);
+    }
+
+    synchronized DictionaryStore.CustomResult save(long id, String prototype, String origin, String definition,
+                                                     String explicitPos, boolean allowWarning, Function<String, String> inferPos) {
+        String supplied = java.text.Normalizer.normalize(explicitPos.trim(), java.text.Normalizer.Form.NFC);
+        if (supplied.length() > 80 || supplied.matches("(?s).*[<>\\p{Cc}].*"))
+            return new DictionaryStore.CustomResult(false, "词性须为 80 字以内的文本", "");
         CustomEntryValidator.Checked checked = validator.check(prototype, origin, definition);
         if (!checked.error().isEmpty()) return new DictionaryStore.CustomResult(false, checked.error(), "");
         if (!checked.warning().isEmpty() && !allowWarning)
             return new DictionaryStore.CustomResult(false, "", checked.warning());
-        String pos = inferPos.apply(DictionaryIndex.surface(checked.prototype()));
+        String pos = supplied.isEmpty() ? inferPos.apply(DictionaryIndex.surface(checked.prototype())) : supplied;
         int delta = 0;
         db.beginTransactionNonExclusive();
         try {
             try (Cursor duplicate = db.rawQuery("SELECT id FROM personal_entries"
-                    + " WHERE prototype=? AND origin=? AND definition=?",
-                    new String[]{checked.prototype(), checked.origin(), checked.definition()})) {
+                    + " WHERE prototype=? AND origin=? AND definition=? AND explicit_pos=?",
+                    new String[]{checked.prototype(), checked.origin(), checked.definition(), supplied})) {
                 if (duplicate.moveToFirst() && duplicate.getLong(0) != id)
                     return new DictionaryStore.CustomResult(false, "相同的词条已存在", "");
             }
             if (id == 0) {
                 try (SQLiteStatement insert = db.compileStatement(
-                        "INSERT INTO personal_entries(prototype,origin,definition,pos) VALUES (?,?,?,?)")) {
+                        "INSERT INTO personal_entries(prototype,origin,definition,pos,explicit_pos) VALUES (?,?,?,?,?)")) {
                     insert.bindString(1, checked.prototype());
                     insert.bindString(2, checked.origin());
                     insert.bindString(3, checked.definition());
                     insert.bindString(4, pos);
+                    insert.bindString(5, supplied);
                     id = insert.executeInsert();
                 }
                 delta = 1;
             } else {
                 try (SQLiteStatement update = db.compileStatement(
-                        "UPDATE personal_entries SET prototype=?,origin=?,definition=?,pos=? WHERE id=?")) {
+                        "UPDATE personal_entries SET prototype=?,origin=?,definition=?,pos=?,explicit_pos=? WHERE id=?")) {
                     update.bindString(1, checked.prototype());
                     update.bindString(2, checked.origin());
                     update.bindString(3, checked.definition());
                     update.bindString(4, pos);
-                    update.bindLong(5, id);
+                    update.bindString(5, supplied);
+                    update.bindLong(6, id);
                     if (update.executeUpdateDelete() == 0)
                         return new DictionaryStore.CustomResult(false, "找不到该词条", "");
                 }
@@ -225,6 +254,7 @@ final class CustomDictionary implements AutoCloseable {
         db.execSQL("DELETE FROM variants WHERE entry=?", args);
         db.execSQL("DELETE FROM components WHERE entry=?", args);
         db.execSQL("DELETE FROM words WHERE id=?", args);
+        db.execSQL("DELETE FROM inflections WHERE entry=?", args);
         for (DictionaryIndex.Key key : released)
             FuzzyLookup.removeCustomKeyIfUnused(db, key.source().ordinal(), key.text());
     }
@@ -238,6 +268,8 @@ final class CustomDictionary implements AutoCloseable {
                 senses, Collections.emptyList(), Collections.emptyList());
         DictionaryIndex.putCustom(db, row, indexId(id), checked.segments().isEmpty() ? null : pinyin(), checked);
         FuzzyLookup.addCustomKeys(db, indexId(id));
+        DictionaryIndex.indexInflections(db, indexId(id), DictionaryIndex.surface(checked.prototype()),
+                pos, Collections.emptyList());
     }
 
     static String conservativePos(String word) {
@@ -246,18 +278,20 @@ final class CustomDictionary implements AutoCloseable {
                 || word.matches("크다|작다|좋다|나쁘다|덥다|춥다|어렵다|쉽다|예쁘다|아프다|기쁘다|슬프다|파랗다|하얗다|빨갛다"))
             return "형용사";
         if (word.endsWith("하다") || word.endsWith("되다") || word.endsWith("시키다")
-                || word.matches("가다|오다|먹다|마시다|자다|일어나다|보다|듣다|읽다|쓰다|말다|걷다|돕다|부르다|짓다|알다|모르다"))
+                || word.matches("하다|되다|가다|오다|먹다|마시다|자다|일어나다|보다|듣다|읽다|쓰다|말다|걷다|돕다|부르다|짓다|알다|모르다"))
             return "동사";
         return "";
     }
 
     synchronized JSONObject exportJson() throws JSONException {
         JSONArray entries = new JSONArray();
-        try (Cursor rows = db.rawQuery("SELECT id,prototype,origin,definition FROM personal_entries ORDER BY id", null)) {
+        try (Cursor rows = db.rawQuery("SELECT id,prototype,origin,definition,explicit_pos FROM personal_entries ORDER BY id", null)) {
             while (rows.moveToNext()) {
                 DictionaryStore.CustomEntry entry = read(rows);
-                entries.put(new JSONObject().put("prototype", entry.prototype()).put("origin", entry.origin())
-                        .put("definition", entry.definition()));
+                JSONObject row = new JSONObject().put("prototype", entry.prototype()).put("origin", entry.origin())
+                        .put("definition", entry.definition());
+                if (!entry.partOfSpeech().isEmpty()) row.put("part_of_speech", entry.partOfSpeech());
+                entries.put(row);
             }
         }
         return new JSONObject().put("version", 1).put("entries", entries);
@@ -270,6 +304,6 @@ final class CustomDictionary implements AutoCloseable {
 
     private static DictionaryStore.CustomEntry read(Cursor cursor) {
         return new DictionaryStore.CustomEntry(cursor.getLong(0), cursor.getString(1), cursor.getString(2),
-                cursor.getString(3));
+                cursor.getString(3), cursor.getString(4));
     }
 }

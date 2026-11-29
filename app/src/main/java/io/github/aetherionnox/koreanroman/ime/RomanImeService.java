@@ -544,6 +544,13 @@ public final class RomanImeService extends InputMethodService {
         return super.onKeyDown(keyCode, event);
     }
 
+    private boolean canOpenPredicate(DictionaryStore.Hit hit, Candidate item) {
+        Candidate word = hit.candidate();
+        return Conjugator.supports(word.word(), word.pos())
+                && ((hit.exact() && word.word().equals(item.word()))
+                || hit.channels().stream().anyMatch(channel -> channel.channel().equals("INFLECTED")));
+    }
+
     private void candidateMenu(Candidate item) {
         Request request = request();
         if (request == null || !prefs.flag("conjugation", true) || !item.segments().isEmpty()
@@ -552,22 +559,26 @@ public final class RomanImeService extends InputMethodService {
             return;
         }
         for (DictionaryStore.Hit hit : hits) {
-            Candidate word = hit.candidate();
-            if (word.word().equals(item.word()) && Conjugator.supports(word.word(), word.pos())) {
-                menu(word);
+            if (canOpenPredicate(hit, item)) {
+                menu(hit.candidate());
                 return;
             }
         }
         long ticket = ++panelGeneration;
         keyboard.showPanel(item.word(), stack -> keyboard.note(stack, "读取词条…"));
+        Runnable timeout = () -> {
+            if (ticket == panelGeneration) showPlainCandidateMenu(item);
+        };
+        main.postDelayed(timeout, 1800);
         reads.execute(() -> {
             Candidate verb = null;
+            long revision = dictionary.state().revision();
             if (request.generation == generation) {
                 try {
-                    for (DictionaryStore.Hit hit : dictionary.find(item.word(), request.scheme, true, false,
-                            false, true, request.revision)) {
+                    for (DictionaryStore.Hit hit : dictionary.find(request.text, request.scheme, true, false,
+                            false, true, revision)) {
                         Candidate found = hit.candidate();
-                        if (found.word().equals(item.word()) && Conjugator.supports(found.word(), found.pos())) {
+                        if (canOpenPredicate(hit, item)) {
                             verb = found;
                             break;
                         }
@@ -578,16 +589,27 @@ public final class RomanImeService extends InputMethodService {
             }
             Candidate result = verb;
             main.post(() -> {
-                if (ticket != panelGeneration || request.generation != generation
-                        || dictionary.state().revision() != request.revision) return;
+                main.removeCallbacks(timeout);
+                if (ticket != panelGeneration) return;
+                if (request.generation != generation) {
+                    dismissPanel();
+                    return;
+                }
                 if (result != null) {
-                    hitRevision = request.revision;
+                    hitRevision = revision;
                     menu(result);
-                } else if (item.entryId() != 0) menu(item);
-                else keyboard.showPanel(item.word(), stack ->
-                            keyboard.textAction(stack, "输出谚文  " + item.word(), () -> commit(item.word(), "")));
+                } else showPlainCandidateMenu(item);
             });
         });
+    }
+
+    private void showPlainCandidateMenu(Candidate item) {
+        if (item.entryId() != 0) {
+            menu(item);
+        } else {
+            keyboard.showPanel(item.word(), stack ->
+                    keyboard.textAction(stack, "输出谚文  " + item.word(), () -> commit(item.word(), "")));
+        }
     }
 
     private void menu(Candidate item) {
