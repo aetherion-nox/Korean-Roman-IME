@@ -17,6 +17,8 @@ import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
 import androidx.test.uiautomator.By;
 import androidx.test.uiautomator.BySelector;
+import androidx.test.uiautomator.Direction;
+import androidx.test.uiautomator.StaleObjectException;
 import androidx.test.uiautomator.UiDevice;
 import androidx.test.uiautomator.UiObject2;
 import androidx.test.uiautomator.Until;
@@ -82,9 +84,19 @@ public final class KeyboardOnDeviceTest {
         keys("hada");
         require(By.descStartsWith("하다 · ha")).longClick();
         tap(By.text("活用"));
-        require(By.desc("过去形 · 했어요"));
         tap(By.desc("现在形 · 해요"));
         expect("해요");
+
+        clear();
+        keys("hada");
+        require(By.descStartsWith("하다 · ha")).longClick();
+        tap(By.text("活用"));
+        BySelector past = By.desc("过去形 · 했어요");
+        UiObject2 forms = require(By.clazz(android.widget.ScrollView.class)
+                .hasDescendant(By.desc("现在形 · 해요")));
+        if (!forms.hasObject(past)) forms.scroll(Direction.DOWN, 0.65f);
+        tap(past);
+        expect("했어요");
 
         clear();
         keys("doeda");
@@ -146,14 +158,14 @@ public final class KeyboardOnDeviceTest {
         Fixtures.install(store, Fixtures.asset("dictionary-test.zip"), 24);
         clear();
         keys("deutda");
-        require(By.descStartsWith("듣다 · ")).longClick();
+        longPressCandidate(By.descStartsWith("듣다 · "));
         tap(By.text("活用"));
         tap(By.desc("现在形 · 들어요"));
         expect("들어요");
 
         clear();
         keys("chupda");
-        require(By.descStartsWith("춥다 · ")).longClick();
+        longPressCandidate(By.descStartsWith("춥다 · "));
         tap(By.text("活用"));
         tap(By.desc("现在形 · 추워요"));
         expect("추워요");
@@ -318,6 +330,15 @@ public final class KeyboardOnDeviceTest {
         }
         assertNotNull(selector.toString(), value);
         return value;
+    }
+
+    private void longPressCandidate(BySelector selector) {
+        try {
+            require(selector).longClick();
+        } catch (StaleObjectException updated) {
+            // Fuzzy results can replace the candidate after the exact match appears.
+            require(selector).longClick();
+        }
     }
 
     private void tap(BySelector selector) { require(selector).click(); }

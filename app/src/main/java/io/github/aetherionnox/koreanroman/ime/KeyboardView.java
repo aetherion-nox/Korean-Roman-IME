@@ -679,6 +679,7 @@ final class KeyboardView extends LinearLayout {
         row.addView(description, new LayoutParams(0, LayoutParams.MATCH_PARENT, 1));
         HorizontalScrollView word = new HorizontalScrollView(getContext());
         word.setHorizontalScrollBarEnabled(false);
+        word.setFillViewport(true);
         View ruby = ruby(candidate, surface);
         word.addView(ruby, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT));
         row.addView(word, new LayoutParams(0, LayoutParams.MATCH_PARENT, 2.4f));
