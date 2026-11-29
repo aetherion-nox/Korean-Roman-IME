@@ -1,0 +1,25 @@
+name: Attach dictionary to release
+on:
+  push:
+    branches: [codex/add-dictionary-release-asset]
+permissions:
+  contents: write
+jobs:
+  dictionary:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download and verify dictionary
+        run: |
+          curl -fsSL --retry 3 -o hanja_dict.zip 'https://github.com/aetherion-nox/korean-web-annotator/releases/download/v1.1.24/hanja_dict.zip'
+          echo 'd41b9ac1fb9119d9fe5cd2db7c7e6bf77a4563240e75c2f5ea0ccf85c490fb6d  hanja_dict.zip' | sha256sum -c -
+          unzip -p hanja_dict.zip hanja_dict.db > hanja_dict.db
+          python3 -c 'import sqlite3; db=sqlite3.connect("file:hanja_dict.db?mode=ro",uri=True); assert db.execute("pragma quick_check").fetchone()[0] == "ok"; print("Dictionary integrity verified")'
+      - name: Upload dictionary and update release notes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        run: |
+          gh release upload v1.0.3 hanja_dict.db
+          gh release view v1.0.3 --json body --jq .body > release-notes.md
+          printf '\n\n### 词典文件 / Dictionary file\n\n`hanja_dict.db` 是韩语词典文件，用于在输入法设置中导入或替换词典，并非 APK 安装包。带词典版 APK 已内置该词典，不带词典版可选择导入此文件。来源为网页标注器 v1.1.24。\n\n`hanja_dict.db` is the Korean dictionary database for import or replacement in the app; it is not an APK. The with-dictionary APK already includes it. Source: Korean Web Annotator v1.1.24.\n' >> release-notes.md
+          gh release edit v1.0.3 --notes-file release-notes.md
