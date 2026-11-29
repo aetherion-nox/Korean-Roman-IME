@@ -55,9 +55,9 @@ jobs:
           $output = Join-Path $PWD 'out/Korean-Roman-IME-Windows-x64-Setup.exe'
           & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" "/DSTAGE=$stage" "/DOUTPUT=$output" windows/installer.nsi
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify settings launch, TSF registration and uninstall on Windows
+        run: windows/verify-registration.ps1 -Installer out/Korean-Roman-IME-Windows-x64-Setup.exe
       - uses: actions/upload-artifact@v4
         with:
           name: windows-x64-installer
           path: out/Korean-Roman-IME-Windows-x64-Setup.exe
-      - name: Verify TSF registration and uninstall on Windows
-        run: windows/verify-registration.ps1 -Installer out/Korean-Roman-IME-Windows-x64-Setup.exe

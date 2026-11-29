@@ -10,7 +10,7 @@ Unicode true
   !error "Set OUTPUT to the installer path"
 !endif
 !ifndef VERSION
-  !define VERSION "0.1.0"
+  !define VERSION "0.1.1"
 !endif
 
 Name "Korean Roman IME"

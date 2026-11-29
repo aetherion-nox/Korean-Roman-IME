@@ -2,9 +2,13 @@
 
 int WINAPI wWinMain(HINSTANCE module, HINSTANCE, PWSTR args, int) {
     Request request;
-    request.operation = std::wstring(args) == L"--stop" ? 5 : 3;
-    if (AskBroker(module, request, {})) return 0;
-    if (request.operation == 5) return 0;
-    MessageBoxW(nullptr, L"Unable to start the Korean Roman IME engine.", L"Korean Roman IME", MB_ICONERROR);
+    auto argument = std::wstring(args);
+    request.operation = argument == L"--stop" ? 5 : 7;
+    auto reply = AskBroker(module, request, {});
+    if (request.operation == 5 || (reply && reply->settingsOpened)) return 0;
+    if (argument != L"--check")
+        MessageBoxW(nullptr, L"无法打开输入法设置。请重新启动 Windows 后重试。\n"
+                    L"诊断日志：%LOCALAPPDATA%\\KoreanRomanIME\\engine.log",
+                    L"Korean Roman IME Settings", MB_ICONERROR);
     return 1;
 }

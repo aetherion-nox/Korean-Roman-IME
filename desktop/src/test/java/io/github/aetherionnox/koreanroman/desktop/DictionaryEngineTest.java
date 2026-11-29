@@ -29,8 +29,16 @@ public class DictionaryEngineTest {
             assertEquals("하다", offline.composition());
             assertTrue(engine.query("hada", 0, true, offline.options().get(0).label())
                     .options().stream().anyMatch(option -> option.output().equals("해요")));
+            var forms = engine.query("hada", 0, true, offline.options().get(0).label(), true, true).options();
+            assertTrue(forms.stream().anyMatch(option -> option.output().equals("해요")));
+            assertTrue(forms.stream().noneMatch(option -> option.label().startsWith("谚文")));
+            assertTrue(engine.query("hada", 0, true, "过期候选", true, true).options().isEmpty());
+            var noun = engine.query("bada", -1, false, "");
+            assertTrue(engine.query("bada", 0, true, noun.options().get(0).label(), true, true).options().isEmpty());
             Engine.Result ending = engine.query("da", -1, false, "");
             assertTrue(engine.query("da", 0, true, ending.options().get(0).label())
+                    .options().stream().anyMatch(option -> option.output().equals("으니까")));
+            assertTrue(engine.query("da", 0, true, ending.options().get(0).label(), true, true)
                     .options().stream().anyMatch(option -> option.output().equals("으니까")));
 
             Path source = repo.resolve("app/src/androidTest/assets/dictionary-test.zip");

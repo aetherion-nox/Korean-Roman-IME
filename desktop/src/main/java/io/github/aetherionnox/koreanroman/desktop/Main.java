@@ -13,8 +13,31 @@ import javax.swing.SwingUtilities;
 
 public final class Main {
     private static final int PROTOCOL = 1;
-    private static final int QUERY = 1, MENU = 2, SETTINGS = 3, COMPOSE = 4, SHUTDOWN = 5;
+    private static final int QUERY = 1, MENU = 2, SETTINGS = 3, COMPOSE = 4, SHUTDOWN = 5,
+            CONJUGATE = 6, OPEN_SETTINGS = 7;
     private Main() {}
+
+    private static Settings settingsWindow;
+
+    private static boolean showSettings(Engine engine) {
+        var show = new FutureTask<>(() -> {
+            Settings window = settingsWindow == null ? new Settings(engine) : settingsWindow;
+            window.show();
+            settingsWindow = window;
+            return true;
+        });
+        SwingUtilities.invokeLater(show);
+        try {
+            return show.get(8, TimeUnit.SECONDS);
+        } catch (InterruptedException interrupted) {
+            Thread.currentThread().interrupt();
+        } catch (ExecutionException | TimeoutException failure) {
+            failure.printStackTrace(System.err);
+        } finally {
+            show.cancel(false);
+        }
+        return false;
+    }
 
     public static void main(String[] args) throws IOException {
         if (args.length != 2) throw new IllegalArgumentException("Expected data and asset directories");
@@ -23,7 +46,16 @@ public final class Main {
         try (var lockFile = FileChannel.open(root.resolve("engine.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
              var lock = lockFile.tryLock()) {
             if (lock == null) return;
-            serve(root, assets);
+            try (var log = new PrintStream(Files.newOutputStream(root.resolve("engine.log")),
+                    true, StandardCharsets.UTF_8)) {
+                var original = System.err;
+                System.setErr(log);
+                try { serve(root, assets); }
+                catch (IOException | RuntimeException failure) {
+                    failure.printStackTrace(log);
+                    throw failure;
+                } finally { System.setErr(original); }
+            }
         }
     }
 
@@ -38,10 +70,9 @@ public final class Main {
             Files.writeString(temporary, server.getLocalPort() + " " + token + "\n", StandardCharsets.US_ASCII);
             Files.move(temporary, root.resolve("engine.endpoint"), StandardCopyOption.REPLACE_EXISTING,
                     StandardCopyOption.ATOMIC_MOVE);
-            Settings window = new Settings(engine);
             while (!server.isClosed()) {
                 Socket client = server.accept();
-                try { executor.execute(() -> handle(client, token, engine, window, root)); }
+                try { executor.execute(() -> handle(client, token, engine, root)); }
                 catch (RejectedExecutionException tooMany) { client.close(); }
             }
         } finally {
@@ -50,7 +81,7 @@ public final class Main {
         }
     }
 
-    private static void handle(Socket client, String token, Engine engine, Settings window, Path root) {
+    private static void handle(Socket client, String token, Engine engine, Path root) {
         try (client) {
             client.setSoTimeout(1500);
             var input = new DataInputStream(new BufferedInputStream(client.getInputStream()));
@@ -58,20 +89,22 @@ public final class Main {
             if (input.readInt() != PROTOCOL || !MessageDigest.isEqual(
                     read(input, 64).getBytes(StandardCharsets.US_ASCII), token.getBytes(StandardCharsets.US_ASCII))) return;
             int operation = input.readInt();
-            if (operation == SETTINGS) {
-                SwingUtilities.invokeLater(window::show);
+            if (operation == SETTINGS || operation == OPEN_SETTINGS) {
+                boolean opened = showSettings(engine);
                 output.writeInt(PROTOCOL);
+                if (operation == OPEN_SETTINGS) output.writeInt(opened ? 1 : 0);
             } else if (operation == SHUTDOWN) {
                 output.writeInt(PROTOCOL);
                 output.flush();
                 Files.deleteIfExists(root.resolve("engine.endpoint"));
                 System.exit(0);
-            } else if (operation == QUERY || operation == MENU || operation == COMPOSE) {
+            } else if (operation == QUERY || operation == MENU || operation == COMPOSE || operation == CONJUGATE) {
                 String raw = read(input, 640);
                 int selection = input.readInt();
                 String expected = read(input, 4096);
                 if (raw.length() > 160) return;
-                Engine.Result result = engine.query(raw, selection, operation == MENU, expected, operation != COMPOSE);
+                Engine.Result result = engine.query(raw, selection, operation == MENU || operation == CONJUGATE,
+                        expected, operation != COMPOSE, operation == CONJUGATE);
                 output.writeInt(PROTOCOL);
                 write(output, result.composition());
                 output.writeInt(result.menuKey());

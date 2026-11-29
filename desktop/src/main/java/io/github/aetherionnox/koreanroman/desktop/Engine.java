@@ -23,10 +23,11 @@ final class Engine {
     Engine(Path home, Path assets) { dictionary = DictionaryStore.get(new Application(home, assets)); }
 
     synchronized Result query(String raw, int selection, boolean menu, String expected) {
-        return query(raw, selection, menu, expected, true);
+        return query(raw, selection, menu, expected, true, false);
     }
 
-    synchronized Result query(String raw, int selection, boolean menu, String expected, boolean useDictionary) {
+    synchronized Result query(String raw, int selection, boolean menu, String expected, boolean useDictionary,
+                              boolean formsOnly) {
         Romanizer.Scheme scheme = settings.getBoolean("moe", false) ? Romanizer.Scheme.MOE1959 : Romanizer.Scheme.RR2000;
         boolean jamo = settings.getBoolean("jamo", false);
         boolean roman = settings.getBoolean("roman", true);
@@ -65,24 +66,28 @@ final class Engine {
             if ((row.badges() & DictionaryStore.JAPANESE_BADGE) != 0) label += " [日]";
             options.add(new Option(label, candidate.output(mode)));
         }
-        if (menu && selection >= 0 && selection < rows.size()
-                && options.get(selection).label().equals(expected)) {
-            Candidate item = rows.get(selection).candidate();
-            options = optionsFor(item, hits, raw, mechanical, scheme, mode, state.revision(), jamo);
+        if (menu) {
+            options = selection >= 0 && selection < rows.size() && options.get(selection).label().equals(expected)
+                    ? optionsFor(rows.get(selection).candidate(), hits, raw, mechanical, scheme, mode,
+                            state.revision(), jamo, formsOnly)
+                    : List.of();
         }
         return new Result(composition, options, settings.getInt("menuKey", 118), dictionary.isBusy());
     }
 
     private List<Option> optionsFor(Candidate item, List<DictionaryStore.Hit> hits, String raw, String mechanical,
-                                    Romanizer.Scheme scheme, Candidate.Output mode, long revision, boolean jamo) {
+                                    Romanizer.Scheme scheme, Candidate.Output mode, long revision, boolean jamo,
+                                    boolean formsOnly) {
         List<Option> options = new ArrayList<>();
         String surface = item.word();
         if (!jamo && surface.equals("다") && mechanical.equals("다")) {
             for (String ending : BuiltinPredicates.ENDINGS) options.add(new Option(ending, ending));
             return options;
         }
-        options.add(new Option("谚文 · " + surface, surface));
-        if (!item.origin().isEmpty()) options.add(new Option("词源 · " + item.origin(), item.origin()));
+        if (!formsOnly) {
+            options.add(new Option("谚文 · " + surface, surface));
+            if (!item.origin().isEmpty()) options.add(new Option("词源 · " + item.origin(), item.origin()));
+        }
         Candidate predicate = item;
         if (item.segments().isEmpty() && surface.equals(mechanical)) {
             Candidate resolved = Candidates.menuPredicate(item, hits, raw, scheme, true);

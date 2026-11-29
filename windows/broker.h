@@ -17,6 +17,7 @@ struct Reply {
     std::vector<Option> options;
     unsigned menuKey = VK_F7;
     bool initializing = false;
+    bool settingsOpened = false;
 };
 
 struct Request {

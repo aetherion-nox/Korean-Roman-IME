@@ -115,7 +115,7 @@ std::optional<Reply> Exchange(const std::filesystem::path& user, const Request& 
         || token.find_first_not_of("0123456789abcdef") != std::string::npos) return std::nullopt;
     Socket socket;
     if (socket.handle == INVALID_SOCKET) return std::nullopt;
-    const DWORD timeout = 1400;
+    const DWORD timeout = request.operation == 7 ? 9000 : 1400;
     const char* setting = reinterpret_cast<const char*>(&timeout);
     setsockopt(socket.handle, SOL_SOCKET, SO_RCVTIMEO, setting, sizeof(timeout));
     setsockopt(socket.handle, SOL_SOCKET, SO_SNDTIMEO, setting, sizeof(timeout));
@@ -127,13 +127,20 @@ std::optional<Reply> Exchange(const std::filesystem::path& user, const Request& 
         return std::nullopt;
     if (!PutInt(socket.handle, 1) || !PutString(socket.handle, token) || !PutInt(socket.handle, request.operation))
         return std::nullopt;
-    if (request.operation != 3 && request.operation != 5 && (!PutString(socket.handle, Utf8(request.text))
+    if (request.operation != 3 && request.operation != 5 && request.operation != 7
+        && (!PutString(socket.handle, Utf8(request.text))
         || !PutInt(socket.handle, static_cast<uint32_t>(request.selection))
         || !PutString(socket.handle, Utf8(request.expected)))) return std::nullopt;
     uint32_t protocol;
     if (!GetInt(socket.handle, protocol) || protocol != 1) return std::nullopt;
     Reply reply;
     if (request.operation == 3 || request.operation == 5) return reply;
+    if (request.operation == 7) {
+        uint32_t opened;
+        if (!GetInt(socket.handle, opened)) return std::nullopt;
+        reply.settingsOpened = opened == 1;
+        return reply;
+    }
     uint32_t count, initializing, menuKey;
     if (!GetString(socket.handle, reply.composition) || !GetInt(socket.handle, menuKey)
         || !GetInt(socket.handle, initializing) || !GetInt(socket.handle, count) || count > 256)

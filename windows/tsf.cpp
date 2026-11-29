@@ -154,6 +154,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     std::wstring input, rendered;
     std::vector<Option> options;
     unsigned generation = 0, menuKey = VK_F7;
+    unsigned deferredMenu = 0;
     int selection = 0, deferredDigit = -1;
     bool menu = false, awaiting = false, pendingCommit = false, foreground = true;
     bool needsRender = false;
@@ -261,6 +262,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         pendingCommit = awaiting = menu = hasAnchor = needsRender = false;
         selection = 0;
         deferredDigit = -1;
+        deferredMenu = 0;
         if (window) {
             KillTimer(window, RefreshTimer);
             ShowWindow(window, SW_HIDE);
@@ -280,6 +282,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
 
     void refresh() {
         menu = false;
+        deferredMenu = 0;
         options.clear();
         selection = 0;
         awaiting = true;
@@ -287,10 +290,12 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         ShowWindow(window, SW_HIDE);
     }
 
-    void openMenu() {
-        if (menu || awaiting || options.empty()) return;
+    void openMenu(unsigned operation) {
+        if (menu || pendingCommit) return;
+        if (awaiting) { deferredMenu = operation; return; }
+        if (options.empty()) return;
         awaiting = true;
-        worker.send({++generation, 2, input, selection, options[selection].label});
+        worker.send({++generation, operation, input, selection, options[selection].label});
     }
 
     void onReply() {
@@ -304,7 +309,13 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             return;
         }
         menuKey = answer->menuKey;
-        menu = envelope->first.operation == 2;
+        bool menuReply = envelope->first.operation == 2 || envelope->first.operation == 6;
+        if (menuReply && answer->options.empty()) {
+            deferredMenu = 0;
+            showCandidates();
+            return;
+        }
+        menu = menuReply;
         options = std::move(answer->options);
         selection = 0;
         if (deferredDigit >= 0 && deferredDigit < static_cast<int>(options.size()))
@@ -318,6 +329,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         needsRender = !replace(rendered, false);
         if (!needsRender) showCandidates();
         SetTimer(window, RefreshTimer, 150, nullptr);
+        if (!partial && !menuReply && deferredMenu) openMenu(std::exchange(deferredMenu, 0));
     }
 
     void tick() {
@@ -385,7 +397,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         int row = firstRow() + y / rowHeight;
         if (row >= static_cast<int>(options.size())) return;
         selection = row;
-        if (right) openMenu(); else finish(selectedText());
+        if (right) openMenu(2); else finish(selectedText());
     }
 
     static LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam) {
@@ -445,7 +457,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             if (menu) { refresh(); return true; }
             return finish(L"");
         }
-        if (key == menuKey && !input.empty()) { openMenu(); return true; }
+        if (key == menuKey && !input.empty()) { openMenu(GetKeyState(VK_SHIFT) < 0 ? 2 : 6); return true; }
         if (key == VK_UP || key == VK_DOWN) {
             if (!options.empty()) {
                 int count = static_cast<int>(options.size());

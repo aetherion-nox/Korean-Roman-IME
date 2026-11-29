@@ -19,6 +19,11 @@ final class Settings {
     private final JList<DictionaryStore.CustomEntry> list = new JList<>(entries);
     private final JTextField filter = new JTextField();
     private final JLabel status = new JLabel();
+    private final JLabel stage = new JLabel();
+    private final JProgressBar progress = new JProgressBar();
+    private JButton importDictionary;
+    private JButton restoreDictionary;
+    private JButton rebuildIndex;
     private final JLabel page = new JLabel();
     private int offset;
     private boolean busy;
@@ -27,29 +32,33 @@ final class Settings {
 
     void show() {
         if (frame != null) {
-            frame.setVisible(true);
-            frame.toFront();
+            showFrame();
             return;
         }
-        frame = new JFrame("Korean Roman IME");
+        frame = new JFrame("Korean Roman IME Settings");
         frame.setDefaultCloseOperation(WindowConstants.HIDE_ON_CLOSE);
         var tabs = new JTabbedPane();
-        tabs.addTab("输入设置", input());
-        tabs.addTab("词库", dictionaries());
+        tabs.addTab("词库与索引", dictionaries());
+        tabs.addTab("输入与快捷键", input());
         tabs.addTab("自建词典", personal());
         frame.add(tabs);
-        frame.setSize(690, 500);
+        frame.setSize(700, 480);
         frame.setLocationByPlatform(true);
-        frame.setVisible(true);
-        refresh();
+        tabs.addChangeListener(event -> { if (tabs.getSelectedIndex() == 2) refresh(); });
+        refreshDictionary();
+        showFrame();
         new Timer(750, event -> {
             if (!frame.isVisible()) return;
-            var state = dictionary.state();
-            status.setText(state.error().isEmpty()
-                    ? state.name() + "  " + state.count() + "  " + state.phase() + "  "
-                        + (state.percent() < 0 ? "" : state.percent() + "%")
-                    : state.error());
+            refreshDictionary();
         }).start();
+    }
+
+    private void showFrame() {
+        frame.setExtendedState(JFrame.NORMAL);
+        frame.setAlwaysOnTop(true);
+        frame.setVisible(true);
+        frame.toFront();
+        SwingUtilities.invokeLater(() -> frame.setAlwaysOnTop(false));
     }
 
     private JPanel input() {
@@ -71,8 +80,10 @@ final class Settings {
         var keys = new JComboBox<>(new String[]{"F6", "F7", "F8", "F9"});
         keys.setSelectedIndex(Math.max(0, Math.min(3, engine.settings.getInt("menuKey", 118) - 117)));
         keys.addActionListener(event -> engine.settings.putInt("menuKey", keys.getSelectedIndex() + 117));
-        panel.add(new JLabel("活用和词源菜单"));
+        panel.add(new JLabel("活用／词尾快捷键"));
         panel.add(keys);
+        panel.add(new JLabel("Shift + 所选快捷键：候选和词源选项"));
+        panel.add(new JLabel("F10：打开设置"));
         return panel;
     }
 
@@ -83,21 +94,58 @@ final class Settings {
     }
 
     private JPanel dictionaries() {
-        var panel = new JPanel(new BorderLayout());
-        var buttons = new JPanel();
-        button(buttons, "导入 ZIP / SQLite", () -> {
-            Path path = choose(false);
+        var panel = new JPanel(new BorderLayout(0, 18));
+        panel.setBorder(BorderFactory.createEmptyBorder(24, 24, 24, 24));
+        var body = new JPanel();
+        body.setLayout(new BoxLayout(body, BoxLayout.Y_AXIS));
+        var title = new JLabel("当前词库");
+        title.setFont(title.getFont().deriveFont(java.awt.Font.BOLD, 19f));
+        body.add(title);
+        body.add(Box.createVerticalStrut(10));
+        body.add(status);
+        body.add(stage);
+        body.add(Box.createVerticalStrut(6));
+        progress.setAlignmentX(0);
+        body.add(progress);
+        body.add(Box.createVerticalStrut(18));
+        body.add(new JLabel("支持官方 JSON ZIP 或 SQLite .db 文件。建库期间仍可输入。"));
+        var buttons = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.LEADING, 8, 0));
+        importDictionary = button(buttons, "导入词典…", () -> {
+            Path path = choose(false, new javax.swing.filechooser.FileNameExtensionFilter(
+                    "词典文件（ZIP / SQLite）", "zip", "db", "sqlite", "sqlite3"));
             if (path != null) submitted(dictionary.importFile(new Uri(path), path.getFileName().toString()));
         });
-        button(buttons, "初始化内置词库", () -> submitted(dictionary.restoreBuiltin()));
-        button(buttons, "重建索引", () -> submitted(dictionary.rebuild()));
-        panel.add(buttons, BorderLayout.NORTH);
-        panel.add(status, BorderLayout.CENTER);
+        restoreDictionary = button(buttons, "恢复内置词库", () -> {
+            if (dictionary.state().count() == 0 || JOptionPane.showConfirmDialog(frame,
+                    "恢复内置词库会替换当前主词库。自建词条会保留。", "恢复内置词库",
+                    JOptionPane.OK_CANCEL_OPTION) == JOptionPane.OK_OPTION)
+                submitted(dictionary.restoreBuiltin());
+        });
+        rebuildIndex = button(buttons, "重建索引", () -> submitted(dictionary.rebuild()));
+        panel.add(body, BorderLayout.NORTH);
+        panel.add(buttons, BorderLayout.SOUTH);
         return panel;
+    }
+
+    private void refreshDictionary() {
+        var state = dictionary.state();
+        boolean working = dictionary.isBusy();
+        status.setText(state.count() == 0 ? "暂无可搜索的词条"
+                : "%s  ·  %,d 条  ·  %s".formatted(state.name(), state.count(),
+                        state.basicOnly() ? "基础检索和部分模糊匹配可用" : "索引就绪"));
+        stage.setText(state.error().isEmpty() ? state.phase() : "词库处理失败：" + state.error());
+        progress.setVisible(working);
+        progress.setIndeterminate(working && state.percent() < 0);
+        progress.setStringPainted(state.percent() >= 0);
+        progress.setValue(Math.max(0, state.percent()));
+        importDictionary.setEnabled(!working);
+        restoreDictionary.setEnabled(!working && dictionary.hasBuiltin());
+        rebuildIndex.setEnabled(!working && (state.count() > 0 || !state.error().isEmpty()));
     }
 
     private void submitted(boolean accepted) {
         if (!accepted) message("词库正在处理，或当前安装包未附带内置词库。");
+        refreshDictionary();
     }
 
     private JPanel personal() {
@@ -196,15 +244,21 @@ final class Settings {
     }
 
     private Path choose(boolean save) {
+        return choose(save, new javax.swing.filechooser.FileNameExtensionFilter("JSON 词条文件", "json"));
+    }
+
+    private Path choose(boolean save, javax.swing.filechooser.FileNameExtensionFilter filter) {
         var chooser = new JFileChooser();
+        chooser.setFileFilter(filter);
         int result = save ? chooser.showSaveDialog(frame) : chooser.showOpenDialog(frame);
         return result == JFileChooser.APPROVE_OPTION ? chooser.getSelectedFile().toPath() : null;
     }
 
-    private static void button(JPanel panel, String label, Runnable action) {
+    private static JButton button(JPanel panel, String label, Runnable action) {
         var button = new JButton(label);
         button.addActionListener(event -> action.run());
         panel.add(button);
+        return button;
     }
 
     private <T> void work(Callable<T> action, Consumer<T> success) {
