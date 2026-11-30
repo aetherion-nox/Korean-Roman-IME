@@ -24,7 +24,7 @@ public class DictionaryEngineTest {
         Path repo = Path.of(System.getProperty("ime.root"));
         Path home = storage.newFolder().toPath();
         Path assets = storage.newFolder().toPath();
-        for (String name : new String[]{"unihan-korean.tsv", "unihan-pinyin.tsv"})
+        for (String name : new String[]{"unihan-korean.tsv", "unihan-pinyin.tsv", "unihan-pinyin-single.tsv"})
             Files.copy(repo.resolve("app/src/main/assets").resolve(name), assets.resolve(name));
         Files.writeString(assets.resolve("japanese-exact.tsv"), "hana\t花\n");
         Files.writeString(assets.resolve("japanese-folded.tsv"), "hana\thana\t花\n");
