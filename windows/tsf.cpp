@@ -9,6 +9,7 @@
 #include <ctffunc.h>
 #include <ctfutb.h>
 #include <ocidl.h>
+#include <olectl.h>
 #include <oleauto.h>
 #include <windowsx.h>
 
