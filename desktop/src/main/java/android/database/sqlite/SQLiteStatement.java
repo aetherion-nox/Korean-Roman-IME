@@ -16,6 +16,9 @@ public final class SQLiteStatement implements AutoCloseable {
     public void bindString(int index, String value) {
         try { statement.setString(index, value); } catch (SQLException error) { throw new IllegalStateException(error); }
     }
+    public void bindBlob(int index, byte[] value) {
+        try { statement.setBytes(index, value); } catch (SQLException error) { throw new IllegalStateException(error); }
+    }
     public void execute() {
         try { statement.execute(); } catch (SQLException error) { throw new IllegalStateException(error); }
     }

@@ -14,11 +14,8 @@ import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
-import java.io.BufferedReader;
 import java.io.File;
 import java.io.IOException;
-import java.io.InputStreamReader;
-import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -76,18 +73,12 @@ final class CustomDictionary implements AutoCloseable {
     }
 
     private static SparseArray<String> readKoreanReadings(Context context) {
-        SparseArray<String> map = new SparseArray<>();
-        try (BufferedReader reader = new BufferedReader(new InputStreamReader(
-                context.getAssets().open("unihan-korean.tsv"), StandardCharsets.UTF_8))) {
-            String line;
-            while ((line = reader.readLine()) != null) {
-                int tab = line.indexOf('\t');
-                if (tab > 0) map.put(Integer.parseInt(line.substring(0, tab), 16), line.substring(tab + 1));
-            }
+        try {
+            return Pinyin.koreanReadings(context);
         } catch (IOException missing) {
             android.util.Log.w("RomanIME", "Could not load Sino-Korean readings", missing);
+            return new SparseArray<>();
         }
-        return map;
     }
 
     private boolean hasExplicitPos() {

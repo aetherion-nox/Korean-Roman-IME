@@ -67,6 +67,7 @@ final class DictionaryIndex implements AutoCloseable {
     private final boolean hasSpellingIndex;
     private final boolean spellingPending;
     private final boolean hasInflections;
+    private final boolean packedInflections;
 
     static boolean compatible(File file) {
         if (!file.isFile()) return false;
@@ -87,8 +88,10 @@ final class DictionaryIndex implements AutoCloseable {
         try (Cursor table = db.rawQuery("SELECT 1 FROM sqlite_master WHERE type='table' AND name='components'", null)) {
             hasComponents = table.moveToFirst();
         }
-        try (Cursor table = db.rawQuery("SELECT 1 FROM sqlite_master WHERE name='inflections'", null)) {
+        try (Cursor table = db.rawQuery("SELECT name FROM sqlite_master"
+                + " WHERE name IN ('inflection_forms','inflections') ORDER BY name", null)) {
             hasInflections = table.moveToFirst();
+            packedInflections = hasInflections && table.getString(0).equals("inflection_forms");
         }
         spellingPending = FuzzyLookup.pending(db);
         hasSpellingIndex = !spellingPending && FuzzyLookup.available(db);
@@ -132,7 +135,8 @@ final class DictionaryIndex implements AutoCloseable {
 
     static void dropDerivedSchema(SQLiteDatabase db) {
         for (String table : new String[]{"metadata", "words", "variants", "components", "lookup",
-                "base_progress", "spelling_build", "spelling_grams", "spelling_keys", "inflections"})
+                "base_progress", "spelling_build", "spelling_grams", "spelling_keys", "inflections",
+                "inflection_forms", "inflection_prefixes"})
             db.execSQL("DROP TABLE IF EXISTS " + table);
     }
 
@@ -248,7 +252,8 @@ final class DictionaryIndex implements AutoCloseable {
 
     static void buildInflections(File file, Progress progress) {
         try (SQLiteDatabase db = openWriter(file)) {
-            try (Cursor table = db.rawQuery("SELECT 1 FROM sqlite_master WHERE name='inflections'", null)) {
+            try (Cursor table = db.rawQuery("SELECT 1 FROM sqlite_master"
+                    + " WHERE name IN ('inflections','inflection_forms')", null)) {
                 if (table.moveToFirst()) return;
             }
             progress.update("统计待检查的词条", 0, -1);
@@ -257,27 +262,20 @@ final class DictionaryIndex implements AutoCloseable {
             progress.update("建立活用反查索引", 0, 0);
             int scanned = 0;
             db.beginTransactionNonExclusive();
-            try {
-                prepareInflections(db);
-                try (Cursor words = db.rawQuery("SELECT id,word,pos,forms FROM words WHERE word LIKE '%다'", null)) {
-                    while (words.moveToNext()) {
-                        int processed = scanned++;
-                        if (processed > 0 && processed % 256 == 0) {
-                            progress.update("建立活用反查索引", processed,
-                                    (int) Math.min(99, processed * 100L / Math.max(1, total)));
-                        }
-                        String lemma = words.getString(1);
-                        String pos = words.getString(2);
-                        if (!Conjugator.supports(lemma, pos)) continue;
-                        List<String> attested = new ArrayList<>();
-                        JSONArray forms = new JSONArray(words.getString(3));
-                        for (int i = 0; i < forms.length(); i++) attested.add(forms.getString(i));
-                        indexInflections(db, words.getLong(0), lemma, pos, attested);
+            try (PackedInflections packed = new PackedInflections(db);
+                 Cursor words = db.rawQuery("SELECT id,word,pos,forms FROM words WHERE word LIKE '%다'", null)) {
+                while (words.moveToNext()) {
+                    int processed = scanned++;
+                    if (processed > 0 && processed % 256 == 0) {
+                        progress.update("建立活用反查索引", processed,
+                                (int) Math.min(99, processed * 100L / Math.max(1, total)));
                     }
+                    String lemma = words.getString(1);
+                    String pos = words.getString(2);
+                    if (!Conjugator.supports(lemma, pos)) continue;
+                    packed.add(words.getLong(0), inflectionKeys(lemma, pos, decodeForms(words.getString(3))));
                 }
                 db.setTransactionSuccessful();
-            } catch (JSONException failure) {
-                throw new IllegalStateException("Invalid dictionary conjugations", failure);
             } finally {
                 db.endTransaction();
             }
@@ -287,6 +285,16 @@ final class DictionaryIndex implements AutoCloseable {
 
     static void indexInflections(SQLiteDatabase db, long id, String lemma, String pos, List<String> attested) {
         if (!Conjugator.supports(lemma, pos)) return;
+        try (SQLiteStatement insert = db.compileStatement("INSERT OR IGNORE INTO inflections VALUES (?,?)")) {
+            insert.bindLong(2, id);
+            for (String key : inflectionKeys(lemma, pos, attested)) {
+                insert.bindString(1, key);
+                insert.execute();
+            }
+        }
+    }
+
+    private static Set<String> inflectionKeys(String lemma, String pos, List<String> attested) {
         Set<String> surfaces = new LinkedHashSet<>(attested);
         for (Conjugator.Style style : Conjugator.Style.values()) {
             for (boolean honorific : new boolean[]{false, true}) {
@@ -295,21 +303,15 @@ final class DictionaryIndex implements AutoCloseable {
             }
         }
         surfaces.remove(lemma);
-        Set<String> keys = new LinkedHashSet<>();
+        Set<String> keys = new TreeSet<>();
         for (String raw : surfaces) {
             String form = raw.trim();
             if (form.isEmpty() || !form.chars().allMatch(c -> Hangul.isSyllable(c) || c == ' ')) continue;
             keys.add(Pinyin.koreanKey(form));
             for (Romanizer.Scheme scheme : Romanizer.Scheme.values()) keys.addAll(Romanizer.spellings(form, scheme));
         }
-        try (SQLiteStatement insert = db.compileStatement("INSERT OR IGNORE INTO inflections VALUES (?,?)")) {
-            insert.bindLong(2, id);
-            for (String key : keys) {
-                if (key.isEmpty()) continue;
-                insert.bindString(1, key);
-                insert.execute();
-            }
-        }
+        keys.remove("");
+        return keys;
     }
 
     boolean spellingPending() { return spellingPending; }
@@ -578,12 +580,12 @@ final class DictionaryIndex implements AutoCloseable {
 
     List<Match> search(String raw, Romanizer.Scheme scheme, boolean korean, boolean pinyin, boolean loan,
                        boolean exactOnly, FuzzyConfig options, JapaneseReadings japanese, CancellationSignal signal) {
-        return searchAll(raw, scheme, korean, pinyin, loan, exactOnly, options, japanese, signal, this);
+        return searchAll(raw, scheme, korean, pinyin, loan, exactOnly, options, japanese, null, signal, this);
     }
 
     static List<Match> searchAll(String raw, Romanizer.Scheme scheme, boolean korean, boolean pinyin, boolean loan,
                                  boolean exactOnly, FuzzyConfig options, JapaneseReadings japanese,
-                                 CancellationSignal signal, DictionaryIndex... indexes) {
+                                 SingleHanja singleHanja, CancellationSignal signal, DictionaryIndex... indexes) {
         List<Key> inputs = new ArrayList<>();
         String roman = Pinyin.latinKey(raw);
         boolean hangul = raw.codePoints().anyMatch(Hangul::isSyllable);
@@ -593,10 +595,11 @@ final class DictionaryIndex implements AutoCloseable {
             addInput(inputs, Source.RR2000, markedRoman);
             addInput(inputs, Source.MOE1959, markedRoman);
         }
+        String pinyinKey = "";
         if (pinyin) {
             boolean hanja = raw.codePoints().anyMatch(Origin::isHanja);
-            addInput(inputs, hanja ? Source.HANJA : Source.PINYIN,
-                    hanja ? Pinyin.koreanKey(raw) : Pinyin.key(raw));
+            if (!hanja) pinyinKey = Pinyin.key(raw);
+            addInput(inputs, hanja ? Source.HANJA : Source.PINYIN, hanja ? Pinyin.koreanKey(raw) : pinyinKey);
         }
         if (loan) {
             addInput(inputs, Source.LOAN, roman);
@@ -619,6 +622,9 @@ final class DictionaryIndex implements AutoCloseable {
                 String key = hangul ? Pinyin.koreanKey(raw) : FuzzyRules.koreanKey(raw);
                 if (!key.isEmpty()) index.queryInflections(ranked, key, signal);
             }
+        }
+        if (singleHanja != null && !pinyinKey.isEmpty()) {
+            for (Candidate candidate : singleHanja.find(pinyinKey)) ranked.addSingleHanja(candidate);
         }
         return ranked.matches();
     }
@@ -691,6 +697,7 @@ final class DictionaryIndex implements AutoCloseable {
 
     private static final Comparator<Ranked> RANK = Comparator.comparingInt((Ranked r) -> r.match().quality().tier())
             .thenComparingInt(Ranked::length).thenComparingInt(r -> r.match().quality().position())
+            .thenComparing(r -> r.candidate().entryId() == 0)
             .thenComparing(Ranked::spelling)
             .thenComparing(r -> r.candidate().entryId() >= 0).thenComparing(r -> r.candidate().word())
             .thenComparingLong(r -> Math.abs(r.candidate().entryId()))
@@ -714,6 +721,11 @@ final class DictionaryIndex implements AutoCloseable {
             Ranked last = ordered.last();
             return tier < last.match().quality().tier()
                     || tier == last.match().quality().tier() && length <= last.length();
+        }
+
+        void addSingleHanja(Candidate candidate) {
+            Ranked indexed = visible.get(new Appearance(candidate.word(), candidate.segments()));
+            add(indexed == null ? candidate : indexed.candidate(), 1, new Quality(0, 0), Source.PINYIN);
         }
 
         void add(Candidate candidate, int length, Quality quality, Source source) {
@@ -786,15 +798,25 @@ final class DictionaryIndex implements AutoCloseable {
         }
     }
 
-    private static final String MATCH_COLUMNS = "SELECT m.entry,m.variant,w.word,w.pos,w.homonym,w.target,w.language,"
-            + "w.definition,w.native_status,v.segments,m.quality,m.kind,w.forms FROM matched m"
-            + " JOIN words w ON w.id=m.entry JOIN variants v ON v.entry=m.entry AND v.variant=m.variant";
+    private static final String MATCH_FIELDS = "SELECT m.entry,m.variant,w.word,w.pos,w.homonym,w.target,w.language,"
+            + "w.definition,w.native_status,v.segments,m.quality,m.kind,w.forms";
+    private static final String MATCH_JOIN = " FROM matched m JOIN words w ON w.id=m.entry"
+            + " JOIN variants v ON v.entry=m.entry AND v.variant=m.variant";
+    private static final String MATCH_COLUMNS = MATCH_FIELDS + MATCH_JOIN;
 
     private void queryInflections(RankedMatches out, String key, CancellationSignal signal) {
-        String sql = "WITH matched AS (SELECT f.entry,v.variant,1 AS quality,"
-                + Source.INFLECTED.ordinal() + " AS kind FROM inflections f"
-                + " JOIN variants v ON v.entry=f.entry WHERE f.key=?) " + MATCH_COLUMNS;
-        readMatches(out, sql, Collections.singletonList(key), signal);
+        String source = "SELECT f.entry,v.variant,1 AS quality," + Source.INFLECTED.ordinal() + " AS kind";
+        if (packedInflections) {
+            String sql = "WITH matched AS (" + source + ", f.spellings FROM inflection_prefixes p"
+                    + " JOIN inflection_forms f ON f.entry=p.entry"
+                    + " JOIN variants v ON v.entry=p.entry WHERE p.prefix=?) "
+                    + MATCH_FIELDS + ",m.spellings" + MATCH_JOIN;
+            readMatches(out, sql, Collections.singletonList(PackedInflections.prefix(key)), signal, key);
+        } else {
+            String sql = "WITH matched AS (" + source + " FROM inflections f"
+                    + " JOIN variants v ON v.entry=f.entry WHERE f.key=?) " + MATCH_COLUMNS;
+            readMatches(out, sql, Collections.singletonList(key), signal);
+        }
     }
 
     private void queryJapanese(RankedMatches out, Map<String, Integer> readings, boolean exactOnly,
@@ -835,11 +857,15 @@ final class DictionaryIndex implements AutoCloseable {
                         + (exactOnly ? "k.key=?" : "instr(k.key,?)>0"));
                 Collections.addAll(args, needle, kind, needle);
             } else {
+                // An exact hit belongs to the base index even when fuzzy postings omit it.
+                sources.add("SELECT k.entry,k.variant,k.kind,k.key,? AS needle FROM lookup k"
+                        + " WHERE k.kind=? AND k.key=?");
+                Collections.addAll(args, needle, kind, needle);
                 sources.add("SELECT k.entry,k.variant,k.kind,k.key,? AS needle"
                         + " FROM spelling_grams CROSS JOIN spelling_keys s ON s.id=spelling_grams.docid"
                         + " CROSS JOIN lookup k ON k.kind=s.kind AND k.key=s.key"
-                        + " WHERE spelling_grams MATCH ? AND s.kind=? AND instr(s.key,?)>0");
-                Collections.addAll(args, needle, terms, kind, needle);
+                        + " WHERE spelling_grams MATCH ? AND s.kind=? AND s.key<>? AND instr(s.key,?)>0");
+                Collections.addAll(args, needle, terms, kind, needle, needle);
             }
         }
         String positions = exactOnly ? "0" : "CASE WHEN key=needle THEN 0"
@@ -859,6 +885,11 @@ final class DictionaryIndex implements AutoCloseable {
     }
 
     private void readMatches(RankedMatches out, String sql, List<String> args, CancellationSignal signal) {
+        readMatches(out, sql, args, signal, null);
+    }
+
+    private void readMatches(RankedMatches out, String sql, List<String> args, CancellationSignal signal,
+                             String inflectionKey) {
         Source[] sources = Source.values();
         try (Cursor c = db.rawQuery(sql, args.toArray(new String[0]), signal)) {
             while (c.moveToNext()) {
@@ -866,6 +897,7 @@ final class DictionaryIndex implements AutoCloseable {
                 String word = c.getString(2);
                 int length = syllables(word), quality = c.getInt(10);
                 if (!out.canPlace(word, length, quality / 4)) continue;
+                if (inflectionKey != null && !PackedInflections.matches(c.getBlob(13), inflectionKey)) continue;
                 Candidate candidate = new Candidate(c.getLong(0), c.getInt(1), word,
                         c.getString(3), c.getString(4), c.getString(5), c.getString(6), c.getString(7),
                         c.getString(8), decodeSegments(c.getString(9)),

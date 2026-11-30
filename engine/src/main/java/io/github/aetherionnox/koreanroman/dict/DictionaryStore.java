@@ -40,6 +40,7 @@ public final class DictionaryStore implements AutoCloseable {
     public static final int JAPANESE_BADGE = 4;
     private static final String BUILTIN = "builtin-hanja.zip";
     private volatile JapaneseReadings japanese;
+    private SingleHanja singleHanja;
     public record ChannelMatch(String channel, int tier, int position) {}
     public record Hit(Candidate candidate, boolean exact, int badges, List<ChannelMatch> channels) {}
     public record Sense(String number, String definition) {}
@@ -96,7 +97,9 @@ public final class DictionaryStore implements AutoCloseable {
             if (files != null) for (File file : files) if (file.isFile()) other += file.length();
         }
         if (active == null) return new Storage(0, 0, 0, other);
-        return new Storage(new File(active, "source").length(), new File(active, "index.db").length(),
+        long source = new File(active, "source").length() + DictionarySourceArchive.expanded(active).length()
+                + new File(active, "source.gz.part").length();
+        return new Storage(source, new File(active, "index.db").length(),
                 new File(active, "index.db-wal").length(), other);
     }
 
@@ -270,7 +273,7 @@ public final class DictionaryStore implements AutoCloseable {
             if ((index == null && personal == null) || status.revision + customRevision != revision)
                 return Collections.emptyList();
             return hits(DictionaryIndex.searchAll(raw, scheme, korean, pinyin, loan, exactOnly, options,
-                    useJapanese ? japanese : null, signal, index, personal));
+                    useJapanese ? japanese : null, singleHanja, signal, index, personal));
         }
     }
 
@@ -359,6 +362,7 @@ public final class DictionaryStore implements AutoCloseable {
             if (version == null) throw new IOException("暂无可重新索引的词典");
             if (index != null && index.spellingPending() && status.basicOnly()) {
                 finishSpelling(new File(version, "index.db"), status.name(), status.count());
+                compactSource(version);
             } else {
                 install(status.name.isEmpty() ? "已导入词典" : status.name, null, true);
             }
@@ -416,6 +420,11 @@ public final class DictionaryStore implements AutoCloseable {
     }
 
     private void load() throws IOException {
+        try {
+            singleHanja = new SingleHanja(context);
+        } catch (IOException unavailable) {
+            android.util.Log.w("RomanIME", "Could not prepare standalone Hanja readings", unavailable);
+        }
         try {
             japanese = JapaneseReadings.prepare(context, root);
         } catch (IOException unavailable) {
@@ -493,6 +502,7 @@ public final class DictionaryStore implements AutoCloseable {
         if (info != null && (index.spellingPending() || index.inflectionsPending())) {
             finishSpelling(new File(active, "index.db"), info.name(), info.words());
         }
+        if (active != null) compactSource(active);
     }
 
     private File readPointer(AtomicFile file) throws IOException {
@@ -547,8 +557,7 @@ public final class DictionaryStore implements AutoCloseable {
                     }
                 }
             }
-            boolean zip = isZip(original);
-            stage(zip ? "读取官方 JSON" : "检查 SQLite", 0, -1);
+            if (!fromExisting) DictionarySourceArchive.isZip(original);
             DictionaryIndex.prepareBase(new File(target, "index.db"), name, index == null);
             setPointer(pending, target.getName());
             prepared = true;
@@ -561,9 +570,11 @@ public final class DictionaryStore implements AutoCloseable {
     private void finishInstall(File target, String name) throws IOException {
         boolean activated = false;
         try {
-            File original = new File(target, "source");
+            File original = DictionarySourceArchive.openForBuild(target, this::stage);
             File database = new File(target, "index.db");
-            int count = DictionaryIndex.build(database, original, isZip(original), name, new Pinyin(context),
+            boolean zip = DictionarySourceArchive.isZip(original);
+            stage(zip ? "读取官方 JSON" : "检查 SQLite", 0, -1);
+            int count = DictionaryIndex.build(database, original, zip, name, new Pinyin(context),
                     this::stage, index == null ? rows -> preview(database, name, rows) : null);
             DictionaryIndex built = new DictionaryIndex(database);
             try {
@@ -580,8 +591,10 @@ public final class DictionaryStore implements AutoCloseable {
             }
             pending.delete();
             notifySearchable();
+            DictionarySourceArchive.expanded(target).delete();
             clearPrevious(target);
             finishSpelling(database, name, count);
+            compactSource(target);
         } finally {
             if (!activated) {
                 boolean discardedPreview = false;
@@ -629,6 +642,16 @@ public final class DictionaryStore implements AutoCloseable {
         State previous = status;
         status = new State(previous.name, previous.count, phase, processed, "", previous.revision, percent,
                 previous.basicOnly);
+    }
+
+    private void compactSource(File active) {
+        DictionarySourceArchive.expanded(active).delete();
+        State ready = status;
+        try {
+            DictionarySourceArchive.compact(active, this::stage);
+        } finally {
+            status = ready;
+        }
     }
 
     @Override public void close() {
@@ -693,14 +716,4 @@ public final class DictionaryStore implements AutoCloseable {
         }
     }
 
-    private static boolean isZip(File file) throws IOException {
-        byte[] header = new byte[16];
-        int count;
-        try (FileInputStream in = new FileInputStream(file)) { count = in.read(header); }
-        if (count == header.length && new String(header, StandardCharsets.US_ASCII).equals("SQLite format 3\0"))
-            return false;
-        if (count >= 4 && header[0] == 'P' && header[1] == 'K' && header[2] == 3 && header[3] == 4)
-            return true;
-        throw new IOException("请选择官方 JSON ZIP 或解压后的 hanja_dict.db");
-    }
 }

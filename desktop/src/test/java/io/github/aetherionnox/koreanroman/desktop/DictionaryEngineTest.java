@@ -2,6 +2,7 @@ package io.github.aetherionnox.koreanroman.desktop;
 
 import android.net.Uri;
 import io.github.aetherionnox.koreanroman.core.Conjugator;
+import io.github.aetherionnox.koreanroman.core.FuzzyConfig;
 import io.github.aetherionnox.koreanroman.core.Romanizer;
 import io.github.aetherionnox.koreanroman.dict.DictionaryStore;
 import org.json.JSONObject;
@@ -18,6 +19,89 @@ import static org.junit.Assert.*;
 
 public class DictionaryEngineTest {
     @Rule public TemporaryFolder storage = new TemporaryFolder();
+
+    @Test public void singleHanjaPinyinWorksWithoutAStandaloneEntry() throws Exception {
+        Path repo = Path.of(System.getProperty("ime.root"));
+        Path home = storage.newFolder().toPath();
+        Path assets = storage.newFolder().toPath();
+        for (String name : new String[]{"unihan-korean.tsv", "unihan-pinyin.tsv"})
+            Files.copy(repo.resolve("app/src/main/assets").resolve(name), assets.resolve(name));
+        Files.writeString(assets.resolve("japanese-exact.tsv"), "hana\t花\n");
+        Files.writeString(assets.resolve("japanese-folded.tsv"), "hana\thana\t花\n");
+        var dictionary = new Engine(home, assets).dictionary;
+        try {
+            waitForDictionary(dictionary);
+            assertTrue(dictionary.importFile(new Uri(repo.resolve("app/src/androidTest/assets/dictionary-test.zip")),
+                    "test.zip"));
+            waitForDictionary(dictionary);
+            long revision = dictionary.state().revision();
+            for (boolean exactOnly : new boolean[]{false, true}) {
+                for (var item : java.util.Map.of("hua", "花", "shan", "山", "shui", "水").entrySet()) {
+                    var hits = dictionary.find(item.getKey(), Romanizer.Scheme.RR2000, false, true, false,
+                            false, exactOnly, revision, FuzzyConfig.OFF, null);
+                    assertTrue(hits.stream().anyMatch(hit -> hit.exact() && hit.candidate().word().length() == 1
+                            && hit.candidate().origin().equals(item.getValue())
+                            && hit.badges() == DictionaryStore.PINYIN_BADGE));
+                }
+            }
+            assertTrue(dictionary.find("hua", Romanizer.Scheme.RR2000, false, false,
+                    false, true, revision).isEmpty());
+            assertTrue(dictionary.saveCustom(0, "화", "花", "flower", true).saved());
+            revision = dictionary.state().revision();
+            var flower = dictionary.find("huā", Romanizer.Scheme.MOE1959, false, true, false, true, revision)
+                    .stream().filter(hit -> hit.candidate().origin().equals("花")).toList();
+            assertEquals(1, flower.size());
+            assertTrue(flower.get(0).candidate().entryId() < 0);
+            assertEquals("flower", flower.get(0).candidate().definition());
+            assertTrue(dictionary.find("hana", Romanizer.Scheme.MOE1959, false, false, false, true, true,
+                    revision, FuzzyConfig.OFF, null).stream().anyMatch(hit -> hit.candidate().origin().equals("花")
+                    && hit.badges() == DictionaryStore.JAPANESE_BADGE));
+        } finally {
+            dictionary.close();
+        }
+    }
+
+    @Test public void compressedSqliteSourceSurvivesRestartAndRebuild() throws Exception {
+        Path repo = Path.of(System.getProperty("ime.root"));
+        Path home = storage.newFolder().toPath();
+        Path assets = repo.resolve("app/src/main/assets");
+        Path sqlite = storage.newFolder().toPath().resolve("test.db");
+        Files.copy(repo.resolve("app/src/androidTest/assets/dictionary-test.db"), sqlite);
+        try (var connection = DriverManager.getConnection("jdbc:sqlite:" + sqlite);
+             var statement = connection.createStatement()) {
+            statement.execute("CREATE TABLE unrelated_payload (bytes BLOB)");
+            statement.execute("INSERT INTO unrelated_payload VALUES (zeroblob(2097152))");
+        }
+        var dictionary = new Engine(home, assets).dictionary;
+        try {
+            waitForDictionary(dictionary);
+            assertTrue(dictionary.importFile(new Uri(sqlite), "test.db"));
+            waitForDictionary(dictionary);
+            assertEquals(24, dictionary.state().count());
+            assertTrue(dictionary.storage().source() < Files.size(sqlite) / 4);
+            assertTrue(dictionary.saveCustom(0, "화", "花", "flower", true).saved());
+        } finally {
+            dictionary.close();
+        }
+        long originalBytes = Files.size(sqlite);
+        Files.delete(sqlite);
+        var reopened = new Engine(home, assets).dictionary;
+        try {
+            waitForDictionary(reopened);
+            assertTrue(reopened.rebuild());
+            waitForDictionary(reopened);
+            assertEquals(24, reopened.state().count());
+            assertEquals(0, reopened.storage().other());
+            assertTrue(reopened.storage().source() < originalBytes / 4);
+            assertEquals("flower", reopened.listCustom("", 0, 10).get(0).definition());
+            assertTrue(reopened.find("deureoyo", Romanizer.Scheme.RR2000, true, false,
+                    false, true, reopened.state().revision()).stream().anyMatch(hit ->
+                    hit.candidate().word().equals("듣다") && hit.channels().stream()
+                            .anyMatch(channel -> channel.channel().equals("INFLECTED"))));
+        } finally {
+            reopened.close();
+        }
+    }
 
     @Test public void sameIndexAndJsonAsAndroid() throws Exception {
         Path repo = Path.of(System.getProperty("ime.root"));

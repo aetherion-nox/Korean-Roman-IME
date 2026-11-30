@@ -25,6 +25,9 @@ public final class Cursor implements AutoCloseable {
     public String getString(int column) {
         try { return rows.getString(column + 1); } catch (SQLException error) { throw new IllegalStateException(error); }
     }
+    public byte[] getBlob(int column) {
+        try { return rows.getBytes(column + 1); } catch (SQLException error) { throw new IllegalStateException(error); }
+    }
     public long getLong(int column) {
         try { return rows.getLong(column + 1); } catch (SQLException error) { throw new IllegalStateException(error); }
     }

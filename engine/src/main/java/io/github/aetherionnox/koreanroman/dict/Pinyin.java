@@ -49,6 +49,18 @@ final class Pinyin {
         }
     }
 
+    static SparseArray<String> koreanReadings(Context context) throws IOException {
+        SparseArray<String> map = new SparseArray<>();
+        try (var file = new BufferedReader(new InputStreamReader(
+                context.getAssets().open("unihan-korean.tsv"), StandardCharsets.UTF_8))) {
+            for (String line; (line = file.readLine()) != null;) {
+                int tab = line.indexOf('\t');
+                if (tab > 0) map.put(Integer.parseInt(line.substring(0, tab), 16), line.substring(tab + 1));
+            }
+        }
+        return map;
+    }
+
     static String key(String text) {
         String lower = Normalizer.normalize(text.toLowerCase(Locale.ROOT), Normalizer.Form.NFC)
                 .replace("u:", "v").replaceAll("[üǖǘǚǜ]", "v");

@@ -160,6 +160,8 @@ Android 输入法	Android 輸入法	Android input method	Android 入力システ
 检查索引进度	檢查索引進度	Checking saved index progress	索引の進捗を確認中	저장된 색인 진행률 확인 중
 恢复词典导入	繼續匯入詞典	Resuming dictionary import	辞書の取り込みを再開中	사전 가져오기 재개 중
 复制词典	複製詞典	Copying dictionary	辞書をコピー中	사전 복사 중
+压缩词典原件	壓縮詞典原件	Compressing the original dictionary	辞書原本を圧縮中	사전 원본 압축 중
+解压词典原件	解壓詞典原件	Extracting the original dictionary	辞書原本を展開中	사전 원본 푸는 중
 读取官方 JSON	讀取官方 JSON	Reading official JSON	公式 JSON を読み込み中	공식 JSON 읽는 중
 检查 SQLite	檢查 SQLite	Checking SQLite	SQLite を確認中	SQLite 확인 중
 处理词条	處理詞條	Indexing dictionary entries	辞書項目を処理中	사전 항목 처리 중
