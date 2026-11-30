@@ -7,13 +7,15 @@ from dictionary_version import manifest
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for option in ("native", "desktop", "runtime", "hanja", "readings", "stage"):
+    for option in ("native", "native32", "desktop", "runtime", "hanja", "readings", "stage"):
         parser.add_argument(f"--{option}", type=Path, required=True)
     args = parser.parse_args()
     source = Path(__file__).resolve().parents[1]
     args.stage.mkdir(parents=True, exist_ok=True)
     for name in ("KoreanRomanTIP.dll", "KoreanRomanSettings.exe"):
         shutil.copy2(args.native / name, args.stage)
+    (args.stage / "x86").mkdir(exist_ok=True)
+    shutil.copy2(args.native32 / "KoreanRomanTIP.dll", args.stage / "x86" / "KoreanRomanTIP.dll")
     shutil.copytree(args.desktop / "lib", args.stage / "engine" / "lib", dirs_exist_ok=True)
     shutil.copytree(args.runtime, args.stage / "runtime", dirs_exist_ok=True)
     assets = args.stage / "assets"

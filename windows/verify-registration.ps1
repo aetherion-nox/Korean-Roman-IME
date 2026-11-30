@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory=$true)][string]$Installer,
     [string]$PreviousInstaller,
+    [string]$KeyTest32,
     [string]$KeyTest
 )
 $ErrorActionPreference = 'Stop'
@@ -16,6 +17,7 @@ $lock = $null
 $previousDll = $null
 $clsid = 'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Classes\CLSID\{CFFD653C-7DE8-4267-8863-B62A4F96C783}\InprocServer32'
 $oldClsid = $clsid
+$clsid32 = 'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Classes\WOW6432Node\CLSID\{F0303CA7-DA96-4EB2-AAE9-9AAD5B668009}\InprocServer32'
 $clsid = $clsid.Replace("CFFD653C-7DE8-4267-8863-B62A4F96C783", "F0303CA7-DA96-4EB2-AAE9-9AAD5B668009")
 $tip = 'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\{F0303CA7-DA96-4EB2-AAE9-9AAD5B668009}'
 $location = 'HKLM:\Software\KoreanRomanIME'
@@ -43,6 +45,12 @@ try {
         & (Resolve-Path $KeyTest).Path $dll
         if ($LASTEXITCODE -ne 0) { throw 'Native key callback test failed' }
     }
+    $dll32 = "$payload\x86\KoreanRomanTIP.dll"
+    if ((Get-Item $clsid32).GetValue('') -ne $dll32) { throw 'Unexpected 32-bit COM server path' }
+    if ($KeyTest32) {
+        & (Resolve-Path $KeyTest32).Path $dll32
+        if ($LASTEXITCODE -ne 0) { throw '32-bit native key callback test failed' }
+    }
     if (-not (Test-Path $tip)) { throw 'TSF registration missing' }
     if (-not (Test-Path "$payload\assets\dictionary-release.version")) { throw 'Dictionary manifest missing' }
     $shortcut = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Korean Roman IME Settings.lnk'
@@ -64,4 +72,4 @@ try {
         if ($removed.ExitCode -ne 0) { throw "Uninstaller returned $($removed.ExitCode)" }
     }
 }
-if ((Test-Path $clsid) -or (Test-Path $tip)) { throw 'TSF registration survived uninstall' }
+if ((Test-Path $clsid) -or (Test-Path $clsid32) -or (Test-Path $tip)) { throw 'TSF registration survived uninstall' }

@@ -10,7 +10,7 @@ Unicode true
   !error "Set OUTPUT to the installer path"
 !endif
 !ifndef VERSION
-  !define VERSION "0.1.5"
+  !define VERSION "0.1.6"
 !endif
 
 Name "Korean Roman IME"
@@ -72,7 +72,16 @@ Section "Korean Roman IME"
     ExecWait '"$Previous\KoreanRomanSettings.exe" --stop'
   ${EndIf}
   ${DisableX64FSRedirection}
-  ExecWait '"$SYSDIR\regsvr32.exe" /s "$Payload\KoreanRomanTIP.dll"' $0
+  ExecWait '"$WINDIR\SysWOW64\regsvr32.exe" /s "$Payload\x86\KoreanRomanTIP.dll"' $0
+  ${If} $0 == 0
+    ExecWait '"$SYSDIR\regsvr32.exe" /s "$Payload\KoreanRomanTIP.dll"' $0
+  ${EndIf}
+  ${If} $0 != 0
+    ExecWait '"$WINDIR\SysWOW64\regsvr32.exe" /u /s "$Payload\x86\KoreanRomanTIP.dll"'
+    ${If} ${FileExists} "$Previous\x86\KoreanRomanTIP.dll"
+      ExecWait '"$WINDIR\SysWOW64\regsvr32.exe" /s "$Previous\x86\KoreanRomanTIP.dll"'
+    ${EndIf}
+  ${EndIf}
   ${If} $0 != 0
   ${AndIf} $Previous != ""
   ${AndIf} ${FileExists} "$Previous\KoreanRomanTIP.dll"
@@ -123,6 +132,7 @@ Section "Uninstall"
   ExecWait '"$Payload\KoreanRomanSettings.exe" --stop'
   ${DisableX64FSRedirection}
   ExecWait '"$SYSDIR\regsvr32.exe" /u /s "$Payload\KoreanRomanTIP.dll"'
+  ExecWait '"$WINDIR\SysWOW64\regsvr32.exe" /u /s "$Payload\x86\KoreanRomanTIP.dll"
   ${EnableX64FSRedirection}
   Delete "$SMPROGRAMS\Korean Roman IME Settings.lnk"
   DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\KoreanRomanIME"

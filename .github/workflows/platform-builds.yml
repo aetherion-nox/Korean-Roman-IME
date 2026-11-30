@@ -43,6 +43,8 @@ jobs:
           cmake -S windows -B out/native -A x64
           cmake --build out/native --config Release
           cmake --install out/native --config Release --prefix out/bin
+          cmake -S windows -B out/native32 -A Win32
+          cmake --build out/native32 --config Release --target KoreanRomanTIP KoreanRomanKeyTest
       - name: Fetch the same dictionary sources used by Android
         shell: bash
         run: bash scripts/fetch-release-dictionaries.sh out/dictionaries
@@ -50,7 +52,7 @@ jobs:
         run: |
           choco install nsis --yes --no-progress
           jlink --add-modules java.desktop,java.sql,java.naming,java.prefs,jdk.charsets,jdk.crypto.ec --output out/runtime
-          python scripts/stage-windows.py --native out/bin --desktop desktop/build/install/desktop --runtime out/runtime --hanja out/dictionaries/hanja_dict.zip --readings out/dictionaries/japanese --stage out/stage
+          python scripts/stage-windows.py --native out/bin --native32 out/native32/Release --desktop desktop/build/install/desktop --runtime out/runtime --hanja out/dictionaries/hanja_dict.zip --readings out/dictionaries/japanese --stage out/stage
           $stage = (Resolve-Path out/stage).Path
           $output = Join-Path $PWD 'out/Korean-Roman-IME-Windows-x64-Setup.exe'
           & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" "/DSTAGE=$stage" "/DOUTPUT=$output" windows/installer.nsi
@@ -58,12 +60,12 @@ jobs:
       - name: Verify upgrade with a locked DLL, settings and uninstall
         run: |
           $previous = Join-Path $PWD 'out/previous.exe'
-          curl.exe --fail --silent --show-error --location --retry 2 -o $previous https://github.com/aetherion-nox/Korean-Roman-IME/releases/download/windows-v0.1.4/Korean-Roman-IME-Windows-v0.1.4-x64-Setup.exe
+          curl.exe --fail --silent --show-error --location --retry 2 -o $previous https://github.com/aetherion-nox/Korean-Roman-IME/releases/download/windows-v0.1.5/Korean-Roman-IME-Windows-v0.1.5-x64-Setup.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if ((Get-FileHash $previous).Hash -ne '3f912454f2c2b2b334ad0c09e4476dd6453fe37c1247c5a37732b63b19af47a1') {
+          if ((Get-FileHash $previous).Hash -ne '2e768714e57968c50fff94788fa04e4fd6369ca760b231e7b26efc4b9d2d0ff0') {
             throw 'Previous installer integrity check failed'
           }
-          windows/verify-registration.ps1 -Installer out/Korean-Roman-IME-Windows-x64-Setup.exe -PreviousInstaller $previous -KeyTest out/native/Release/KoreanRomanKeyTest.exe
+          windows/verify-registration.ps1 -Installer out/Korean-Roman-IME-Windows-x64-Setup.exe -PreviousInstaller $previous -KeyTest out/native/Release/KoreanRomanKeyTest.exe -KeyTest32 out/native32/Release/KoreanRomanKeyTest.exe
       - uses: actions/upload-artifact@v4
         with:
           name: windows-x64-installer

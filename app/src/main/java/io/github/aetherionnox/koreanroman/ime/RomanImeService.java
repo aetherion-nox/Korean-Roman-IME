@@ -741,31 +741,31 @@ public final class RomanImeService extends InputMethodService {
         rows.setOrientation(LinearLayout.VERTICAL);
         class FormPanel {
             Conjugator.Style style = prefs.style();
+            boolean honorific;
             List<DictionaryStore.Detail> details = initialDetails;
-            List<Candidates.FormChoice> displayed = Collections.emptyList();
+            Set<Conjugator.Form> displayed = Collections.emptySet();
 
-            void render(Conjugator.Style selected) {
+            void render(Conjugator.Style selected, boolean respectful) {
                 style = selected;
-                var forms = Candidates.formChoices(item, details, style);
+                honorific = respectful;
+                Set<Conjugator.Form> forms = Candidates.forms(item, details, style, honorific);
                 if (forms.equals(displayed)) return;
                 displayed = forms;
                 rows.removeAllViews();
-                for (var choice : forms) {
-                    String surface = choice.form().text();
-                    keyboard.conjugationRow(rows, choice.form().label(), choice.subjectHonorific(), item, surface,
-                            () -> commit(item.output(surface, prefs.output()), ""));
-                }
+                for (Conjugator.Form form : forms)
+                    keyboard.conjugationRow(rows, form.label(), item, form.text(),
+                            () -> commit(item.output(form.text(), prefs.output()), ""));
             }
         }
         FormPanel panel = new FormPanel();
         keyboard.showPanel(item.word() + " · 活用",
                 controls -> keyboard.conjugationControls(controls, panel.style, panel::render),
                 stack -> stack.addView(rows));
-        panel.render(panel.style);
+        panel.render(panel.style, false);
         return details -> {
             if (ticket != panelGeneration) return;
             panel.details = details;
-            panel.render(panel.style);
+            panel.render(panel.style, panel.honorific);
         };
     }
 }

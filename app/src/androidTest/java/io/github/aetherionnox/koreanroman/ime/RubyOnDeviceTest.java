@@ -14,6 +14,7 @@ import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.Switch;
 import android.widget.TextView;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
@@ -200,7 +201,7 @@ public final class RubyOnDeviceTest {
         assertTrue("base glyphs align across candidates", Math.abs(base[1] - plainBase[1]) <= 3);
     }
 
-    @Test public void conjugationStyleIsLocalToPanel() {
+    @Test public void conjugationControlsKeepLocalStyleAndHonorificIndependent() {
         android.app.Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
         instrumentation.runOnMainSync(() -> {
             Context context = instrumentation.getTargetContext();
@@ -209,16 +210,20 @@ public final class RubyOnDeviceTest {
             KeyboardView keyboard = new KeyboardView(context, action -> {}, offset -> {});
             LinearLayout body = new LinearLayout(context);
             List<String> updates = new ArrayList<>();
-            keyboard.conjugationControls(body, saved, style -> updates.add(style.name()));
+            keyboard.conjugationControls(body, saved, (style, honorific) -> updates.add(style.name() + ":" + honorific));
             LinearLayout styles = (LinearLayout) ((HorizontalScrollView) body.getChildAt(0)).getChildAt(0);
-            assertEquals(1, body.getChildCount());
+            Switch honorific = (Switch) body.getChildAt(1);
             assertEquals(7, styles.getChildCount());
             assertEquals("하소서体", ((TextView) styles.getChildAt(styles.getChildCount() - 1)).getText().toString());
             assertTrue(styles.getChildAt(saved.ordinal()).isSelected());
+            assertTrue(!honorific.isChecked());
+            honorific.setChecked(true);
             Conjugator.Style changed = saved == Conjugator.Style.HASOSEO ? Conjugator.Style.HAO : Conjugator.Style.HASOSEO;
             styles.getChildAt(changed.ordinal()).performClick();
             assertTrue(styles.getChildAt(changed.ordinal()).isSelected());
-            assertEquals(List.of(changed.name()), updates);
+            assertTrue(honorific.isChecked());
+            honorific.setChecked(false);
+            assertEquals(Arrays.asList(saved.name() + ":true", changed.name() + ":true", changed.name() + ":false"), updates);
             assertEquals(saved, prefs.style());
         });
     }

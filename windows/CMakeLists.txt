@@ -1,8 +1,8 @@
 cmake_minimum_required(VERSION 3.23)
 project(KoreanRomanIME LANGUAGES CXX)
 
-if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
-    message(FATAL_ERROR "Build with a 64-bit Windows toolchain.")
+if(NOT WIN32)
+    message(FATAL_ERROR "Build with a Windows toolchain.")
 endif()
 
 add_library(KoreanRomanTIP SHARED tsf.cpp broker.cpp tip.def)

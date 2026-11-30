@@ -6,6 +6,9 @@
 #endif
 #include <windows.h>
 #include <msctf.h>
+#include <ctffunc.h>
+#include <ctfutb.h>
+#include <ocidl.h>
 #include <oleauto.h>
 #include <windowsx.h>
 
@@ -27,7 +30,8 @@ constexpr LANGID Korean = MAKELANGID(LANG_KOREAN, SUBLANG_KOREAN);
 constexpr wchar_t DisplayName[] = L"Korean Roman IME";
 constexpr wchar_t WindowClass[] = L"KoreanRomanIME.Candidates.cffd653c";
 constexpr UINT ResponseMessage = WM_APP + 1;
-constexpr UINT_PTR RefreshTimer = 1;
+constexpr UINT_PTR RefreshTimer = 1, ModeTimer = 2;
+constexpr GUID SharedModeId{0x82e8181c, 0xd36a, 0x49da, {0xaf,0x44,0x03,0xc2,0xcb,0x68,0x1d,0x9f}};
 constexpr int PageSize = 9;
 HMODULE module;
 std::atomic<long> objects{0};
@@ -140,10 +144,135 @@ struct Worker {
     }
 };
 
+class ModeItem final : public ITfLangBarItemButton, public ITfSource {
+    std::atomic<ULONG> references{1};
+    Com<ITfLangBarItemSink> sink;
+    std::function<void()> toggle;
+    unsigned mode = 0;
+    static constexpr const wchar_t* Glyphs[] = {L"한", L"ㄱ", L"a", L"A"};
+    static constexpr const wchar_t* Names[] = {
+        L"Korean input", L"Korean letters", L"English lowercase", L"English uppercase"
+    };
+
+public:
+    explicit ModeItem(std::function<void()> action) : toggle(std::move(action)) { ++objects; }
+    ~ModeItem() { --objects; }
+    void update(unsigned value) {
+        if (mode == value) return;
+        mode = value;
+        if (sink) sink->OnUpdate(TF_LBI_ICON | TF_LBI_TEXT | TF_LBI_TOOLTIP);
+    }
+    void detach() { toggle = {}; sink = {}; }
+
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** result) override {
+        if (!result) return E_POINTER;
+        *result = nullptr;
+        if (iid == IID_IUnknown || iid == __uuidof(ITfLangBarItem) || iid == __uuidof(ITfLangBarItemButton))
+            *result = static_cast<ITfLangBarItemButton*>(this);
+        else if (iid == __uuidof(ITfSource)) *result = static_cast<ITfSource*>(this);
+        else return E_NOINTERFACE;
+        AddRef();
+        return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++references; }
+    ULONG STDMETHODCALLTYPE Release() override {
+        ULONG remaining = --references;
+        if (!remaining) delete this;
+        return remaining;
+    }
+    HRESULT STDMETHODCALLTYPE GetInfo(TF_LANGBARITEMINFO* info) override {
+        if (!info) return E_POINTER;
+        *info = {};
+        info->clsidService = ServiceId;
+        info->guidItem = GUID_LBI_INPUTMODE;
+        info->dwStyle = TF_LBI_STYLE_BTN_BUTTON | TF_LBI_STYLE_SHOWNINTRAY;
+        lstrcpynW(info->szDescription, DisplayName, static_cast<int>(std::size(info->szDescription)));
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetStatus(DWORD* status) override {
+        if (!status) return E_POINTER;
+        *status = 0;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE Show(BOOL) override { return S_OK; }
+    HRESULT STDMETHODCALLTYPE GetTooltipString(BSTR* text) override { return copyText(text, Names[mode]); }
+    HRESULT STDMETHODCALLTYPE GetText(BSTR* text) override { return copyText(text, Glyphs[mode]); }
+    HRESULT STDMETHODCALLTYPE OnClick(TfLBIClick click, POINT, const RECT*) override {
+        if (click == TF_LBI_CLK_LEFT && toggle) {
+            try { toggle(); } catch (...) { return E_FAIL; }
+        }
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE InitMenu(ITfMenu*) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE OnMenuSelect(UINT) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE GetIcon(HICON* icon) override {
+        if (!icon) return E_POINTER;
+        *icon = nullptr;
+        constexpr int size = 32;
+        BITMAPINFO bitmap{};
+        bitmap.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        bitmap.bmiHeader.biWidth = size;
+        bitmap.bmiHeader.biHeight = -size;
+        bitmap.bmiHeader.biPlanes = 1;
+        bitmap.bmiHeader.biBitCount = 32;
+        VOID* pixels = nullptr;
+        HDC canvas = CreateCompatibleDC(nullptr);
+        if (!canvas) return E_OUTOFMEMORY;
+        HBITMAP colors = CreateDIBSection(canvas, &bitmap, DIB_RGB_COLORS, &pixels, nullptr, 0);
+        BYTE maskBits[size * size / 8]{};
+        HBITMAP mask = CreateBitmap(size, size, 1, 1, maskBits);
+        HFONT font = CreateFontW(-25, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+            OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Malgun Gothic");
+        if (colors && mask && font) {
+            HGDIOBJ previous = SelectObject(canvas, colors);
+            HGDIOBJ previousFont = SelectObject(canvas, font);
+            RECT area{0, 0, size, size};
+            FillRect(canvas, &area, GetSysColorBrush(COLOR_WINDOW));
+            SetBkMode(canvas, TRANSPARENT);
+            SetTextColor(canvas, GetSysColor(COLOR_WINDOWTEXT));
+            DrawTextW(canvas, Glyphs[mode], -1, &area, DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_NOPREFIX);
+            GdiFlush();
+            auto* rgba = static_cast<DWORD*>(pixels);
+            for (int i = 0; i < size * size; ++i) rgba[i] |= 0xff000000;
+            SelectObject(canvas, previousFont);
+            SelectObject(canvas, previous);
+            ICONINFO definition{TRUE, 0, 0, mask, colors};
+            *icon = CreateIconIndirect(&definition);
+        }
+        if (font) DeleteObject(font);
+        if (mask) DeleteObject(mask);
+        if (colors) DeleteObject(colors);
+        DeleteDC(canvas);
+        return *icon ? S_OK : E_FAIL;
+    }
+    HRESULT STDMETHODCALLTYPE AdviseSink(REFIID iid, IUnknown* target, DWORD* cookie) override {
+        if (!target || !cookie) return E_POINTER;
+        if (iid != __uuidof(ITfLangBarItemSink) || sink) return CONNECT_E_ADVISELIMIT;
+        HRESULT result = target->QueryInterface(iid, reinterpret_cast<void**>(sink.put()));
+        if (SUCCEEDED(result)) *cookie = 1;
+        return result;
+    }
+    HRESULT STDMETHODCALLTYPE UnadviseSink(DWORD cookie) override {
+        if (cookie != 1 || !sink) return CONNECT_E_NOCONNECTION;
+        sink = {};
+        return S_OK;
+    }
+
+private:
+    static HRESULT copyText(BSTR* target, const wchar_t* value) {
+        if (!target) return E_POINTER;
+        *target = SysAllocString(value);
+        return *target ? S_OK : E_OUTOFMEMORY;
+    }
+};
+
 class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
                           public ITfThreadMgrEventSink, public ITfCompositionSink {
     std::atomic<ULONG> references{1};
     Com<ITfThreadMgr> manager;
+    Com<ITfLangBarItemMgr> languageBar;
+    Com<ModeItem> modeItem;
+    Com<ITfCompartment> sharedMode;
     Com<ITfContext> context;
     Com<ITfComposition> composition;
     TfClientId client = 0;
@@ -152,7 +281,9 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     Worker worker;
 
     std::wstring input, rendered;
-    std::vector<Option> options, baseOptions, menuOptions;
+    std::vector<Option> options, baseOptions;
+    std::vector<std::vector<Option>> tabOptions;
+    std::vector<int> tabSelection;
     std::vector<std::wstring> styles;
     std::wstring styleHelp, actionHelp, originsTab;
     int styleIndex = 0;
@@ -162,13 +293,17 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     Shortcuts shortcuts;
     ULONGLONG nextShortcutRead = 0;
     unsigned deferredMenu = 0;
+    bool openingMenu = false;
     int selection = 0, deferredDigit = -1;
     bool menu = false, awaiting = false, pendingCommit = false, foreground = true;
-    bool needsRender = false;
+    bool needsRender = false, caretAway = false;
     std::wstring suffix;
     RECT anchor{};
     bool hasAnchor = false;
     int rowHeight = 36, panelHeader = 0;
+    HFONT candidateFont = nullptr;
+    int paintedFontSize = 0;
+    RECT popupBounds{};
 
     template<class Action>
     HRESULT edit(ITfContext* target, DWORD flags, Action&& action) {
@@ -179,6 +314,51 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         HRESULT request = target->RequestEditSession(client, session, TF_ES_SYNC | flags, &result);
         session->Release();
         return FAILED(request) ? request : result;
+    }
+
+    void updateModeIcon() {
+        if (modeItem) modeItem->update(english ? (GetKeyState(VK_CAPITAL) & 1 ? 3u : 2u) : jamo ? 1u : 0u);
+    }
+
+    void writeMode() {
+        if (sharedMode) {
+            VARIANT value{};
+            value.vt = VT_I4;
+            value.lVal = (english ? 1 : 0) | (jamo ? 2 : 0);
+            sharedMode->SetValue(client, &value);
+        }
+        updateModeIcon();
+    }
+
+    void syncMode() {
+        if (sharedMode && input.empty() && !shiftHeld) {
+            VARIANT value{};
+            if (SUCCEEDED(sharedMode->GetValue(&value)) && value.vt == VT_I4) {
+                english = (value.lVal & 1) != 0;
+                jamo = (value.lVal & 2) != 0;
+            }
+            VariantClear(&value);
+        }
+        updateModeIcon();
+    }
+
+    void toggleEnglish() {
+        if (!input.empty() && !finish(selectedText())) return;
+        english = !english;
+        writeMode();
+    }
+
+    void installModeItem() {
+        Com<ITfCompartmentMgr> compartments;
+        if (SUCCEEDED(manager->GetGlobalCompartment(compartments.put())))
+            compartments->GetCompartment(SharedModeId, sharedMode.put());
+        if (SUCCEEDED(manager.as(languageBar))) {
+            auto* item = new ModeItem([this] { syncMode(); toggleEnglish(); });
+            *modeItem.put() = item;
+            if (FAILED(languageBar->AddItem(modeItem.get()))) modeItem = {};
+        }
+        syncMode();
+        SetTimer(window, ModeTimer, 300, nullptr);
     }
 
     static bool blocked(ITfContext* target) {
@@ -299,7 +479,9 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         rendered.clear();
         options.clear();
         baseOptions.clear();
-        menuOptions.clear();
+        tabOptions.clear();
+        tabSelection.clear();
+        caretAway = false;
         styles.clear();
         suffix.clear();
         context = {};
@@ -308,6 +490,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         selection = 0;
         deferredDigit = -1;
         deferredMenu = 0;
+        openingMenu = false;
         if (window) {
             KillTimer(window, RefreshTimer);
             ShowWindow(window, SW_HIDE);
@@ -328,9 +511,12 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     void refresh() {
         menu = false;
         deferredMenu = 0;
+        openingMenu = false;
         options.clear();
         baseOptions.clear();
-        menuOptions.clear();
+        tabOptions.clear();
+        tabSelection.clear();
+        caretAway = false;
         styles.clear();
         selection = 0;
         awaiting = true;
@@ -340,8 +526,10 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
 
     void openMenu(unsigned operation) {
         if (menu || jamo || pendingCommit) return;
+        if (openingMenu) return;
         if (awaiting) { deferredMenu = operation; return; }
         if (options.empty()) return;
+        openingMenu = true;
         awaiting = true;
         worker.send({++generation, operation == 6 ? ConjugationGrid : CandidateGrid,
                      input, selection, options[selection].label});
@@ -352,17 +540,19 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     }
 
     void selectStyle(int index) {
+        if (index == styleIndex) return;
         auto previousForm = options.empty() ? std::wstring{} : formLabel(options[selection]);
-        styleIndex = index;
-        const auto& style = styles[index];
-        options.clear();
-        selection = 0;
-        for (const auto& option : menuOptions) {
-            if (option.style != style) continue;
-            if (!previousForm.empty() && formLabel(option) == previousForm)
-                selection = static_cast<int>(options.size());
-            options.push_back(option);
+        if (styleIndex >= 0) {
+            tabSelection[styleIndex] = selection;
+            options.swap(tabOptions[styleIndex]);
         }
+        styleIndex = index;
+        options.swap(tabOptions[index]);
+        selection = tabSelection[index];
+        if (selection >= 0) return;
+        auto match = std::find_if(options.begin(), options.end(),
+            [&](const Option& option) { return formLabel(option) == previousForm; });
+        selection = match == options.end() ? 0 : static_cast<int>(match - options.begin());
     }
 
     void onReply() {
@@ -370,6 +560,8 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         if (!envelope || envelope->first.generation != generation || input.empty()) return;
         bool partial = envelope->first.operation == 4;
         awaiting = partial;
+        if (envelope->first.operation == CandidateGrid || envelope->first.operation == ConjugationGrid)
+            openingMenu = false;
         auto& answer = envelope->second;
         if (!answer) {
             if (pendingCommit) finish(selectedText() + suffix);
@@ -390,14 +582,20 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             baseOptions = std::move(options);
             options.clear();
             baseSelection = selection;
-            menuOptions = std::move(answer->options);
             styleHelp = std::move(answer->styleHelp);
             actionHelp = std::move(answer->actionHelp);
             originsTab = std::move(answer->originsTab);
             styles.clear();
-            for (const auto& option : menuOptions) {
-                if (styles.empty() || styles.back() != option.style) styles.push_back(option.style);
+            tabOptions.clear();
+            for (auto& option : answer->options) {
+                if (styles.empty() || styles.back() != option.style) {
+                    styles.push_back(option.style);
+                    tabOptions.emplace_back();
+                }
+                tabOptions.back().push_back(std::move(option));
             }
+            tabSelection.assign(styles.size(), -1);
+            styleIndex = -1;
             auto preferred = std::find(styles.begin(), styles.end(), answer->preferredStyle);
             selectStyle(preferred == styles.end() ? 0 : static_cast<int>(preferred - styles.begin()));
         } else {
@@ -427,6 +625,19 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         if (!partial && !menuReply && deferredMenu) openMenu(std::exchange(deferredMenu, 0));
     }
 
+    static bool caretAtCompositionEnd(ITfContext* context, TfEditCookie cookie, ITfRange* range, bool fallback) {
+        TF_SELECTION selection{};
+        ULONG count = 0;
+        if (FAILED(context->GetSelection(cookie, TF_DEFAULT_SELECTION, 1, &selection, &count)) || !count)
+            return fallback;
+        Com<ITfRange> selected;
+        *selected.put() = selection.range; // GetSelection returns an owned reference.
+        LONG start = 0, end = 0;
+        if (FAILED(selected->CompareStart(cookie, range, TF_ANCHOR_END, &start))
+            || FAILED(selected->CompareEnd(cookie, range, TF_ANCHOR_END, &end))) return fallback;
+        return start == 0 && end == 0;
+    }
+
     void tick() {
         if (input.empty() || !foreground) return;
         if (pendingCommit) {
@@ -435,12 +646,21 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         }
         if (needsRender) needsRender = !replace(rendered, false);
         // Ask TSF for the position again after the editor has laid out the composition.
+        RECT oldAnchor = anchor;
+        bool wasAnchored = hasAnchor, wasAway = caretAway;
+        unsigned oldFontSize = shortcuts.fontSize;
         if (composition) edit(context.get(), TF_ES_READ, [&](TfEditCookie cookie) {
             Com<ITfRange> range;
-            if (SUCCEEDED(composition->GetRange(range.put()))) position(cookie, range.get());
+            if (SUCCEEDED(composition->GetRange(range.put()))) {
+                if (menu) caretAway = !caretAtCompositionEnd(context.get(), cookie, range.get(), !caretAway);
+                if (!caretAway) position(cookie, range.get());
+            }
             return S_OK;
         });
-        showCandidates();
+        refreshPreferences();
+        if (wasAnchored != hasAnchor || wasAway != caretAway || !EqualRect(&oldAnchor, &anchor)
+            || oldFontSize != shortcuts.fontSize || (hasAnchor && !caretAway && !IsWindowVisible(window)))
+            showCandidates();
     }
 
     int pageSize = PageSize;
@@ -449,7 +669,10 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
 
     void showCandidates() {
         refreshPreferences();
-        if (!foreground || !hasAnchor || options.empty() || input.empty()) { ShowWindow(window, SW_HIDE); return; }
+        if (!foreground || !hasAnchor || caretAway || options.empty() || input.empty()) {
+            if (IsWindowVisible(window)) ShowWindow(window, SW_HIDE);
+            return;
+        }
         UINT dpi = GetDpiForWindow(window);
         const int scale = dpi ? dpi : 96;
         rowHeight = MulDiv(static_cast<int>(shortcuts.fontSize) + 14, scale, 96);
@@ -465,8 +688,27 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
                            static_cast<int>(info.rcWork.right - width));
         int y = anchor.bottom + height <= info.rcWork.bottom ? anchor.bottom : anchor.top - height;
         y = std::max(y, static_cast<int>(info.rcWork.top));
-        SetWindowPos(window, HWND_TOPMOST, x, y, width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        RECT bounds{x, y, x + width, y + height};
+        if (!IsWindowVisible(window) || !EqualRect(&bounds, &popupBounds)) {
+            SetWindowPos(window, HWND_TOPMOST, x, y, width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+            popupBounds = bounds;
+        }
         InvalidateRect(window, nullptr, FALSE);
+    }
+
+    void redrawSelection(int previous) {
+        if (previous / pageSize != selection / pageSize || !IsWindowVisible(window)) {
+            showCandidates();
+            return;
+        }
+        RECT area{};
+        GetClientRect(window, &area);
+        int first = firstRow();
+        for (int index : {previous, selection}) {
+            RECT row{0, panelHeader + (index - first) * rowHeight, area.right,
+                panelHeader + (index - first + 1) * rowHeight};
+            InvalidateRect(window, &row, FALSE);
+        }
     }
 
     void paint() {
@@ -479,10 +721,15 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         SetBkMode(canvas, TRANSPARENT);
         UINT dpi = GetDpiForWindow(window);
         int scale = dpi ? dpi : 96;
-        HFONT large = CreateFontW(-MulDiv(shortcuts.fontSize, scale, 96), 0, 0, 0, FW_SEMIBOLD,
-                                  FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
-                                  CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Malgun Gothic");
-        if (menu) {
+        int fontSize = MulDiv(shortcuts.fontSize, scale, 96);
+        if (!candidateFont || fontSize != paintedFontSize) {
+            if (candidateFont) DeleteObject(candidateFont);
+            candidateFont = CreateFontW(-fontSize, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE,
+                DEFAULT_CHARSET, OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY,
+                DEFAULT_PITCH, L"Malgun Gothic");
+            paintedFontSize = fontSize;
+        }
+        if (menu && paint.rcPaint.top < panelHeader) {
             const int headingHeight = styleTabs() ? panelHeader / 2 : panelHeader;
             RECT heading{10, 0, area.right - 9, headingHeight};
             SetTextColor(canvas, GetSysColor(COLOR_WINDOWTEXT));
@@ -504,6 +751,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         int count = std::min(pageSize, static_cast<int>(options.size()) - first);
         for (int i = 0; i < count; ++i) {
             RECT row{0, panelHeader + i * rowHeight, area.right, panelHeader + (i + 1) * rowHeight};
+            if (row.bottom <= paint.rcPaint.top || row.top >= paint.rcPaint.bottom) continue;
             bool active = first + i == selection;
             FillRect(canvas, &row, GetSysColorBrush(active ? COLOR_HIGHLIGHT : COLOR_WINDOW));
             SetTextColor(canvas, GetSysColor(active ? COLOR_HIGHLIGHTTEXT : COLOR_WINDOWTEXT));
@@ -528,12 +776,11 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
                 DrawTextW(canvas, meta.c_str(), -1, &detail, style);
                 row.right = detail.left - MulDiv(8, scale, 96);
             }
-            HGDIOBJ normal = large ? SelectObject(canvas, large) : nullptr;
+            HGDIOBJ normal = candidateFont ? SelectObject(canvas, candidateFont) : nullptr;
             DrawTextW(canvas, text.c_str(), -1, &row, style);
             if (normal) SelectObject(canvas, normal);
         }
         SelectObject(canvas, oldFont);
-        if (large) DeleteObject(large);
         EndPaint(window, &paint);
     }
 
@@ -567,7 +814,10 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             case WM_PAINT: service->paint(); return 0;
             case WM_LBUTTONUP: service->chooseMouse(GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam), false); return 0;
             case WM_RBUTTONUP: service->chooseMouse(GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam), true); return 0;
-            case WM_TIMER: service->tick(); return 0;
+            case WM_TIMER:
+                if (wparam == ModeTimer) { if (service->foreground) service->syncMode(); }
+                else if (wparam == RefreshTimer) service->tick();
+                return 0;
             case ResponseMessage: service->onReply(); return 0;
             default: return DefWindowProcW(hwnd, message, wparam, lparam);
             }
@@ -623,15 +873,18 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     }
 
     bool wants(ITfContext* target, WPARAM key, LPARAM lparam) {
-        if (blocked(target)) return false;
         if (shiftKey(key)) return true;
+        if (target == context.get() && !commandModified() && !caretAway
+            && (menu || openingMenu || deferredMenu)
+            && (key == VK_LEFT || key == VK_RIGHT || key == VK_UP || key == VK_DOWN)) return true;
+        if (blocked(target) || (caretAway && target == context.get())) return false;
         if (english) return false;
         if (shortcut(key)) return true;
         if (key == VK_CAPITAL && !commandModified() && GetKeyState(VK_SHIFT) >= 0) return true;
         if (commandModified() || modifierKey(key)) return false;
         if (key >= 'A' && key <= 'Z') return !character(key, lparam).empty();
         if (input.empty()) return false;
-        if (key == VK_LEFT || key == VK_RIGHT) return target == context.get() && styleTabs();
+        if (key == VK_LEFT || key == VK_RIGHT) return false;
         if (key == VK_DELETE || key == VK_HOME || key == VK_END)
             return false;
         return key == VK_ESCAPE || key == VK_BACK || key == VK_UP || key == VK_DOWN
@@ -655,7 +908,10 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             if (!finish(rendered)) return false;
         }
         if (key == VK_CAPITAL && !action) {
-            if ((lparam & (1L << 30)) == 0 && (input.empty() || finish(selectedText()))) jamo = !jamo;
+            if ((lparam & (1L << 30)) == 0 && (input.empty() || finish(selectedText()))) {
+                jamo = !jamo;
+                writeMode();
+            }
             return true;
         }
         if (key == VK_ESCAPE) {
@@ -663,6 +919,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
                 options = std::move(baseOptions);
                 selection = baseSelection;
                 menu = false;
+                caretAway = false;
                 showCandidates();
                 return true;
             }
@@ -670,16 +927,18 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         }
         if (action) { openMenu(action); return true; }
         if (key == VK_LEFT || key == VK_RIGHT) {
-            const int count = static_cast<int>(styles.size());
-            selectStyle((styleIndex + (key == VK_RIGHT ? 1 : count - 1)) % count);
-            showCandidates();
+            if (styleTabs()) {
+                int next = std::clamp(styleIndex + (key == VK_RIGHT ? 1 : -1), 0, static_cast<int>(styles.size()) - 1);
+                if (next != styleIndex) { selectStyle(next); showCandidates(); }
+            }
             return true;
         }
         if (key == VK_UP || key == VK_DOWN) {
-            if (!options.empty()) {
+            if (!options.empty() && !openingMenu && !deferredMenu) {
                 int count = static_cast<int>(options.size());
-                selection = (selection + (key == VK_DOWN ? 1 : count - 1)) % count;
-                showCandidates();
+                int next = menu ? std::clamp(selection + (key == VK_DOWN ? 1 : -1), 0, count - 1)
+                                : (selection + (key == VK_DOWN ? 1 : count - 1)) % count;
+                if (next != selection) redrawSelection(std::exchange(selection, next));
             }
             return true;
         }
@@ -727,7 +986,12 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
 
 public:
     TextService() { ++objects; }
-    ~TextService() { worker.stop(); if (window) DestroyWindow(window); --objects; }
+    ~TextService() {
+        worker.stop();
+        if (window) DestroyWindow(window);
+        if (candidateFont) DeleteObject(candidateFont);
+        --objects;
+    }
 
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** result) override {
         if (!result) return E_POINTER;
@@ -771,6 +1035,7 @@ public:
             if (SUCCEEDED(result)) result = events->AdviseSink(__uuidof(ITfThreadMgrEventSink),
                     static_cast<ITfThreadMgrEventSink*>(this), &threadSink);
             if (FAILED(result)) { Deactivate(); return result; }
+            installModeItem();
             worker.start(window);
             worker.send({0, 1, {}, -1, {}});
             return S_OK;
@@ -781,6 +1046,13 @@ public:
         try { if (context) finish(rendered); } catch (...) { }
         reset();
         worker.stop();
+        if (modeItem) {
+            languageBar->RemoveItem(modeItem.get());
+            modeItem->detach();
+            modeItem = {};
+        }
+        languageBar = {};
+        sharedMode = {};
         if (window) { DestroyWindow(window); window = nullptr; }
         Com<ITfKeystrokeMgr> keys;
         if (SUCCEEDED(manager.as(keys))) keys->UnadviseKeyEventSink(client);
@@ -805,14 +1077,16 @@ public:
         *eaten = FALSE;
         try {
             if (wants(target, key, flags)) *eaten = process(target, key, flags);
-            else if (!input.empty() && !modifierKey(key) && (commandModified() || key == VK_LEFT || key == VK_RIGHT
-                    || key == VK_HOME || key == VK_END || key == VK_DELETE)) finish(rendered);
+            else if (!input.empty() && !modifierKey(key) && !caretAway
+                    && !(menu && (key == VK_LEFT || key == VK_RIGHT || key == VK_UP || key == VK_DOWN))
+                    && (commandModified() || key == VK_LEFT || key == VK_RIGHT
+                        || key == VK_HOME || key == VK_END || key == VK_DELETE)) finish(rendered);
         } catch (...) { }
         return S_OK;
     }
-    HRESULT STDMETHODCALLTYPE OnTestKeyUp(ITfContext* target, WPARAM key, LPARAM, BOOL* eaten) override {
+    HRESULT STDMETHODCALLTYPE OnTestKeyUp(ITfContext*, WPARAM key, LPARAM, BOOL* eaten) override {
         if (!eaten) return E_POINTER;
-        *eaten = shiftKey(key) && shiftHeld && !blocked(target);
+        *eaten = shiftKey(key) && shiftHeld;
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE OnKeyUp(ITfContext* target, WPARAM key, LPARAM flags, BOOL* eaten) override {
@@ -820,7 +1094,7 @@ public:
         if (SUCCEEDED(result) && *eaten) {
             const bool toggle = shiftTap && !commandModified();
             shiftHeld = shiftTap = false;
-            if (toggle && (input.empty() || finish(selectedText()))) english = !english;
+            if (toggle) toggleEnglish();
         }
         return result;
     }
@@ -833,10 +1107,14 @@ public:
         this->foreground = foreground != FALSE;
         if (!this->foreground) shiftTap = shiftHeld = false;
         if (!this->foreground) ShowWindow(window, SW_HIDE);
+        else syncMode();
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE OnSetFocus(ITfDocumentMgr*, ITfDocumentMgr*) override {
-        try { if (context && !finish(rendered)) reset(); } catch (...) { reset(); }
+        try {
+            if (context && !finish(rendered)) reset();
+            syncMode();
+        } catch (...) { reset(); }
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE OnInitDocumentMgr(ITfDocumentMgr*) override { return S_OK; }
@@ -925,10 +1203,12 @@ HRESULT RegisterProfiles(bool add) {
                 ServiceId, Korean, ProfileId, DisplayName, static_cast<ULONG>(std::size(DisplayName) - 1),
                 nullptr, 0, 0);
             if (SUCCEEDED(status)) status = categories->RegisterCategory(ServiceId, GUID_TFCAT_TIP_KEYBOARD, ServiceId);
+            if (SUCCEEDED(status)) status = categories->RegisterCategory(ServiceId, GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT, ServiceId);
             if (SUCCEEDED(status)) status = profiles->EnableLanguageProfileByDefault(ServiceId, Korean, ProfileId, TRUE);
             if (SUCCEEDED(status)) status = profiles->EnableLanguageProfile(ServiceId, Korean, ProfileId, TRUE);
         } else if (SUCCEEDED(status)) {
             categories->UnregisterCategory(ServiceId, GUID_TFCAT_TIP_KEYBOARD, ServiceId);
+            categories->UnregisterCategory(ServiceId, GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT, ServiceId);
             profiles->RemoveLanguageProfile(ServiceId, Korean, ProfileId);
             status = profiles->Unregister(ServiceId);
         }
@@ -956,14 +1236,20 @@ extern "C" HRESULT WINAPI DllGetClassObject(REFCLSID clsid, REFIID iid, void** r
     return status;
 }
 extern "C" HRESULT WINAPI DllUnregisterServer() {
+#ifdef _WIN64
     HRESULT profile = RegisterProfiles(false);
+#else
+    HRESULT profile = S_OK;
+#endif
     LONG registry = RegDeleteTreeW(HKEY_LOCAL_MACHINE, RegistryPath().c_str());
     if (registry != ERROR_SUCCESS && registry != ERROR_FILE_NOT_FOUND) return HRESULT_FROM_WIN32(registry);
     return profile;
 }
 extern "C" HRESULT WINAPI DllRegisterServer() {
     HRESULT status = RegisterClassServer();
+#ifdef _WIN64
     if (SUCCEEDED(status)) status = RegisterProfiles(true);
+#endif
     if (FAILED(status)) DllUnregisterServer();
     return status;
 }
