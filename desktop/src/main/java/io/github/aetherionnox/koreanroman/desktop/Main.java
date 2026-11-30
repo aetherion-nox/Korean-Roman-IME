@@ -14,7 +14,7 @@ import javax.swing.SwingUtilities;
 public final class Main {
     private static final int PROTOCOL = 1;
     private static final int QUERY = 1, MENU = 2, SETTINGS = 3, COMPOSE = 4, SHUTDOWN = 5,
-            CONJUGATE = 6, OPEN_SETTINGS = 7, JAMO = 8, CANDIDATE_ACTIONS = 9;
+            CONJUGATE = 6, OPEN_SETTINGS = 7, JAMO = 8, CANDIDATE_ACTIONS = 9, ACTIONS_GRID = 10, FORMS_GRID = 11;
     private Main() {}
 
     private static Settings settingsWindow;
@@ -89,6 +89,7 @@ public final class Main {
             if (input.readInt() != PROTOCOL || !MessageDigest.isEqual(
                     read(input, 64).getBytes(StandardCharsets.US_ASCII), token.getBytes(StandardCharsets.US_ASCII))) return;
             int operation = input.readInt();
+            boolean grid = operation == ACTIONS_GRID || operation == FORMS_GRID;
             if (operation == SETTINGS || operation == OPEN_SETTINGS) {
                 boolean opened = showSettings(engine);
                 output.writeInt(PROTOCOL);
@@ -96,25 +97,28 @@ public final class Main {
             } else if (operation == SHUTDOWN) {
                 output.writeInt(PROTOCOL);
                 output.flush();
-                Files.deleteIfExists(root.resolve("engine.endpoint"));
-                System.exit(0);
+                try { Files.deleteIfExists(root.resolve("engine.endpoint")); }
+                finally { System.exit(0); }
             } else if (operation == QUERY || operation == MENU || operation == COMPOSE || operation == CONJUGATE
-                    || operation == JAMO || operation == CANDIDATE_ACTIONS) {
+                    || operation == JAMO || operation == CANDIDATE_ACTIONS || grid) {
                 String raw = read(input, 640);
                 int selection = input.readInt();
                 String expected = read(input, 4096);
                 if (raw.length() > 160) return;
                 Engine.Result result = engine.query(raw, selection, operation == MENU || operation == CONJUGATE
-                        || operation == CANDIDATE_ACTIONS, expected, operation != COMPOSE && operation != JAMO,
-                        operation == CONJUGATE, operation == JAMO, operation == CANDIDATE_ACTIONS);
+                        || operation == CANDIDATE_ACTIONS || grid, expected, operation != COMPOSE && operation != JAMO,
+                        operation == CONJUGATE || operation == FORMS_GRID, operation == JAMO,
+                        operation == CANDIDATE_ACTIONS || operation == ACTIONS_GRID, grid);
                 output.writeInt(PROTOCOL);
                 write(output, result.composition());
                 output.writeInt(118); // Legacy field for a Windows host that still has the old DLL loaded.
                 output.writeInt(result.initializing() ? 1 : 0);
+                if (grid) write(output, result.preferredStyle());
                 output.writeInt(result.options().size());
                 for (Engine.Option option : result.options()) {
                     write(output, option.label());
                     write(output, option.output());
+                    if (grid) write(output, option.style());
                 }
             }
             output.flush();

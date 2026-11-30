@@ -125,6 +125,7 @@ std::optional<Reply> Exchange(const std::filesystem::path& user, const Request& 
         || token.find_first_not_of("0123456789abcdef") != std::string::npos) return std::nullopt;
     std::string version;
     endpoint >> version;
+    endpoint.close();
     if (request.operation != 5 && version != "0.1.4") return std::nullopt;
     if (legacy && version == "0.1.4") return std::nullopt;
     Socket socket;
@@ -156,14 +157,17 @@ std::optional<Reply> Exchange(const std::filesystem::path& user, const Request& 
         reply.settingsOpened = opened == 1;
         return reply;
     }
+    const bool grid = request.operation == CandidateGrid || request.operation == ConjugationGrid;
     uint32_t count, initializing, legacyMenuKey;
     if (!GetString(socket.handle, reply.composition) || !GetInt(socket.handle, legacyMenuKey)
-        || !GetInt(socket.handle, initializing) || !GetInt(socket.handle, count) || count > 256)
+        || !GetInt(socket.handle, initializing) || (grid && !GetString(socket.handle, reply.preferredStyle))
+        || !GetInt(socket.handle, count) || count > (grid ? 512u : 256u))
         return std::nullopt;
     reply.initializing = initializing != 0;
     for (uint32_t i = 0; i < count; i++) {
         Option option;
-        if (!GetString(socket.handle, option.label) || !GetString(socket.handle, option.output)) return std::nullopt;
+        if (!GetString(socket.handle, option.label) || !GetString(socket.handle, option.output)
+            || (grid && !GetString(socket.handle, option.style))) return std::nullopt;
         reply.options.push_back(std::move(option));
     }
     return reply;

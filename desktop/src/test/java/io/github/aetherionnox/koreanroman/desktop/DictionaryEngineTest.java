@@ -1,6 +1,7 @@
 package io.github.aetherionnox.koreanroman.desktop;
 
 import android.net.Uri;
+import io.github.aetherionnox.koreanroman.core.Conjugator;
 import io.github.aetherionnox.koreanroman.core.Romanizer;
 import io.github.aetherionnox.koreanroman.dict.DictionaryStore;
 import org.json.JSONObject;
@@ -33,12 +34,22 @@ public class DictionaryEngineTest {
             assertTrue(forms.stream().anyMatch(option -> option.output().equals("해요")));
             assertTrue(forms.stream().noneMatch(option -> option.label().startsWith("谚文")));
             assertTrue(engine.query("hada", 0, true, "过期候选", true, true).options().isEmpty());
+            var grid = engine.query("hada", 0, true, "하다", true, false, false, true, true);
+            assertEquals(Conjugator.Style.POLITE.label, grid.preferredStyle());
+            assertEquals(java.util.Arrays.stream(Conjugator.Style.values()).map(style -> style.label).toList(),
+                    grid.options().stream().map(Engine.Option::style).distinct().toList());
+            assertTrue(grid.options().stream().anyMatch(option -> option.style().equals(Conjugator.Style.POLITE.label)
+                    && option.label().equals("过去形 · 했어요")));
+            assertTrue(grid.options().stream().anyMatch(option -> option.style().equals(Conjugator.Style.FORMAL.label)
+                    && option.label().equals("过去形 · 했습니다")));
             var noun = engine.query("bada", -1, false, "");
             assertTrue(engine.query("bada", 0, true, noun.options().get(0).label(), true, true).options().isEmpty());
             assertTrue(engine.query("hada", 0, true, offline.options().get(0).label(), true, false,
                     false, true).options().stream().anyMatch(option -> option.output().equals("해요")));
             assertTrue(engine.query("bada", 0, true, noun.options().get(0).label(), true, false,
                     false, true).options().isEmpty());
+            assertTrue(engine.query("bada", 0, true, noun.options().get(0).label(), true, false,
+                    false, true, true).options().isEmpty());
             assertEquals(Romanizer.standalone("gada", Romanizer.Scheme.RR2000),
                     engine.query("gada", -1, false, "", false, false, true, false).composition());
             Engine.Result ending = engine.query("da", -1, false, "");
@@ -47,12 +58,21 @@ public class DictionaryEngineTest {
             assertTrue(engine.query("da", 0, true, ending.options().get(0).label(), true, true)
                     .options().stream().anyMatch(option -> option.output().equals("으니까")));
 
+            var endingGrid = engine.query("da", 0, true, "다", true, false, false, true, true);
+            assertTrue(endingGrid.options().stream().anyMatch(option -> option.output().equals("으니까")));
+            assertTrue(endingGrid.options().stream().allMatch(option -> option.style().isEmpty()));
+
             Path source = repo.resolve("app/src/androidTest/assets/dictionary-test.zip");
             assertTrue(engine.dictionary.importFile(new Uri(source), "test.zip"));
             waitForDictionary(engine.dictionary);
             assertEquals(24, engine.dictionary.state().count());
             assertTrue(engine.query("jingji", -1, false, "").options().stream()
                     .anyMatch(option -> option.output().equals("경제")));
+            var sourced = engine.query("jingji", -1, false, "").options().stream()
+                    .filter(option -> option.label().startsWith("경제 · ")).findFirst().orElseThrow();
+            var originGrid = engine.query("jingji", 0, true, sourced.label(), true, false, false, true, true);
+            assertTrue(originGrid.options().stream().anyMatch(option -> option.label().startsWith("词源 · ")));
+            assertTrue(originGrid.options().stream().allMatch(option -> option.style().isEmpty()));
             long revision = engine.dictionary.state().revision();
             assertTrue(engine.dictionary.find("deureoyo", Romanizer.Scheme.RR2000, true,
                     false, false, true, revision).stream().anyMatch(hit ->

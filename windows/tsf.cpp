@@ -152,7 +152,9 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     Worker worker;
 
     std::wstring input, rendered;
-    std::vector<Option> options, baseOptions;
+    std::vector<Option> options, baseOptions, menuOptions;
+    std::vector<std::wstring> styles;
+    int styleIndex = 0;
     int baseSelection = 0;
     bool english = false, jamo = false, shiftTap = false, shiftHeld = false;
     unsigned generation = 0;
@@ -197,15 +199,50 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
 
     void position(TfEditCookie cookie, ITfRange* range) {
         Com<ITfContextView> view;
+        if (FAILED(context->GetActiveView(view.put()))) return;
+
+        auto anchorTo = [&](RECT bounds) {
+            anchor = bounds;
+            hasAnchor = true;
+        };
+        auto usable = [](const RECT& bounds) {
+            return bounds.left <= bounds.right && bounds.top < bounds.bottom;
+        };
+
         Com<ITfRange> end;
         BOOL clipped = FALSE;
         RECT bounds{};
-        hasAnchor = SUCCEEDED(context->GetActiveView(view.put()))
-                 && SUCCEEDED(range->Clone(end.put()))
-                 && SUCCEEDED(end->Collapse(cookie, TF_ANCHOR_END))
-                 && SUCCEEDED(view->GetTextExt(cookie, end.get(), &bounds, &clipped)) && !clipped
-                 && (bounds.left != bounds.right || bounds.top != bounds.bottom);
-        if (hasAnchor) anchor = bounds;
+        if (SUCCEEDED(range->Clone(end.put())) && SUCCEEDED(end->Collapse(cookie, TF_ANCHOR_END))
+            && SUCCEEDED(view->GetTextExt(cookie, end.get(), &bounds, &clipped))
+            && !clipped && usable(bounds)) {
+            anchorTo(bounds);
+            return;
+        }
+        // Some text stores expose a composition rectangle before they expose a collapsed caret.
+        if (SUCCEEDED(view->GetTextExt(cookie, range, &bounds, &clipped)) && usable(bounds)) {
+            bounds.left = bounds.right;
+            anchorTo(bounds);
+            return;
+        }
+
+        if (SUCCEEDED(range->Clone(end.put())) && SUCCEEDED(end->Collapse(cookie, TF_ANCHOR_START))
+            && SUCCEEDED(view->GetTextExt(cookie, end.get(), &bounds, &clipped))
+            && !clipped && usable(bounds)) {
+            anchorTo(bounds);
+            return;
+        }
+
+        HWND viewWindow = nullptr;
+        if (FAILED(view->GetWnd(&viewWindow)) || !viewWindow) return;
+        GUITHREADINFO gui{sizeof(gui)};
+        DWORD thread = GetWindowThreadProcessId(viewWindow, nullptr);
+        if (thread && GetGUIThreadInfo(thread, &gui) && gui.hwndCaret
+            && (viewWindow == gui.hwndCaret || IsChild(viewWindow, gui.hwndCaret))
+            && usable(gui.rcCaret)) {
+            MapWindowPoints(gui.hwndCaret, nullptr, reinterpret_cast<POINT*>(&gui.rcCaret), 2);
+            anchorTo(gui.rcCaret);
+        }
+        // Keep this composition's last anchor while its editor has no current layout.
     }
 
     HRESULT updateText(TfEditCookie cookie, const std::wstring& text, bool finish) {
@@ -233,7 +270,6 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             result = range->SetText(cookie, 0, text.data(), static_cast<LONG>(text.size()));
             if (FAILED(result)) return result;
         }
-        if (!finish) position(cookie, range.get());
         Com<ITfRange> caret;
         if (SUCCEEDED(range->Clone(caret.put())) && SUCCEEDED(caret->Collapse(cookie, TF_ANCHOR_END))) {
             TF_SELECTION selected{};
@@ -241,6 +277,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             selected.style.ase = TF_AE_NONE;
             context->SetSelection(cookie, 1, &selected);
         }
+        if (!finish) position(cookie, range.get());
         if (finish && composition) {
             auto active = std::move(composition);
             active->EndComposition(cookie);
@@ -261,6 +298,8 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         rendered.clear();
         options.clear();
         baseOptions.clear();
+        menuOptions.clear();
+        styles.clear();
         suffix.clear();
         context = {};
         composition = {};
@@ -290,6 +329,8 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         deferredMenu = 0;
         options.clear();
         baseOptions.clear();
+        menuOptions.clear();
+        styles.clear();
         selection = 0;
         awaiting = true;
         worker.send({++generation, jamo ? 8u : 1u, input, -1, {}});
@@ -301,7 +342,26 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         if (awaiting) { deferredMenu = operation; return; }
         if (options.empty()) return;
         awaiting = true;
-        worker.send({++generation, operation, input, selection, options[selection].label});
+        worker.send({++generation, operation == 6 ? ConjugationGrid : CandidateGrid,
+                     input, selection, options[selection].label});
+    }
+
+    static std::wstring formLabel(const Option& option) {
+        return option.label.substr(0, option.label.rfind(L" · "));
+    }
+
+    void selectStyle(int index) {
+        auto previousForm = options.empty() ? std::wstring{} : formLabel(options[selection]);
+        styleIndex = index;
+        const auto& style = styles[index];
+        options.clear();
+        selection = 0;
+        for (const auto& option : menuOptions) {
+            if (option.style != style) continue;
+            if (!previousForm.empty() && formLabel(option) == previousForm)
+                selection = static_cast<int>(options.size());
+            options.push_back(option);
+        }
     }
 
     void onReply() {
@@ -315,21 +375,31 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             else if (!options.empty() && deferredMenu) openMenu(std::exchange(deferredMenu, 0));
             return;
         }
-        bool menuReply = envelope->first.operation == 2 || envelope->first.operation == 6 || envelope->first.operation == 9;
+        bool menuReply = envelope->first.operation == CandidateGrid
+                      || envelope->first.operation == ConjugationGrid;
         if (menuReply && answer->options.empty()) {
             deferredMenu = 0;
             if (pendingCommit) finish(selectedText() + suffix);
             else showCandidates();
             return;
         }
-        if (menuReply) {
-            baseOptions = std::move(options);
-            baseSelection = selection;
-        }
         const auto previousLabel = !menuReply && !options.empty() ? options[selection].label : L"";
         menu = menuReply;
-        options = std::move(answer->options);
-        selection = 0;
+        if (menu) {
+            baseOptions = std::move(options);
+            options.clear();
+            baseSelection = selection;
+            menuOptions = std::move(answer->options);
+            styles.clear();
+            for (const auto& option : menuOptions) {
+                if (styles.empty() || styles.back() != option.style) styles.push_back(option.style);
+            }
+            auto preferred = std::find(styles.begin(), styles.end(), answer->preferredStyle);
+            selectStyle(preferred == styles.end() ? 0 : static_cast<int>(preferred - styles.begin()));
+        } else {
+            options = std::move(answer->options);
+            selection = 0;
+        }
         if (!previousLabel.empty()) {
             auto previous = std::find_if(options.begin(), options.end(),
                 [&](const Option& candidate) { return candidate.label == previousLabel; });
@@ -370,6 +440,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     }
 
     int pageSize = PageSize;
+    bool styleTabs() const { return menu && styles.size() > 1; }
     int firstRow() const { return selection / pageSize * pageSize; }
 
     void showCandidates() {
@@ -378,10 +449,10 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         UINT dpi = GetDpiForWindow(window);
         const int scale = dpi ? dpi : 96;
         rowHeight = MulDiv(static_cast<int>(shortcuts.fontSize) + 14, scale, 96);
-        panelHeader = menu ? MulDiv(28, scale, 96) : 0;
+        panelHeader = menu ? MulDiv(styleTabs() ? 56 : 28, scale, 96) : 0;
         MONITORINFO info{sizeof(info)};
         GetMonitorInfoW(MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST), &info);
-        int width = std::min<int>(MulDiv(375, dpi ? dpi : 96, 96), info.rcWork.right - info.rcWork.left);
+        int width = std::min<int>(MulDiv(styleTabs() ? 550 : 375, scale, 96), info.rcWork.right - info.rcWork.left);
         pageSize = std::clamp(static_cast<int>(info.rcWork.bottom - info.rcWork.top - panelHeader) / rowHeight, 1, PageSize);
         int visible = std::min(pageSize, static_cast<int>(options.size()) - firstRow());
         int height = rowHeight * visible + panelHeader;
@@ -408,10 +479,23 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
                                   FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
                                   CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Malgun Gothic");
         if (menu) {
-            RECT heading{10, 0, area.right - 9, panelHeader};
+            const int headingHeight = styleTabs() ? panelHeader / 2 : panelHeader;
+            RECT heading{10, 0, area.right - 9, headingHeight};
             SetTextColor(canvas, GetSysColor(COLOR_WINDOWTEXT));
-            DrawTextW(canvas, L"候选操作 · ↑↓ 选择  Enter 提交  Esc 返回", -1, &heading,
-                      DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+            DrawTextW(canvas, styleTabs() ? L"←→ 语体   ↑↓ 形式   Enter 提交   Esc 返回"
+                                          : L"候选操作 · ↑↓ 选择   Enter 提交   Esc 返回",
+                      -1, &heading, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+            if (styleTabs()) {
+                const int count = static_cast<int>(styles.size());
+                for (int i = 0; i < count; ++i) {
+                    RECT tab{area.right * i / count, headingHeight, area.right * (i + 1) / count, panelHeader};
+                    bool selected = i == styleIndex;
+                    FillRect(canvas, &tab, GetSysColorBrush(selected ? COLOR_HIGHLIGHT : COLOR_BTNFACE));
+                    SetTextColor(canvas, GetSysColor(selected ? COLOR_HIGHLIGHTTEXT : COLOR_BTNTEXT));
+                    DrawTextW(canvas, styles[i].empty() ? L"原型／词源" : styles[i].c_str(), -1, &tab,
+                              DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+                }
+            }
         }
         int first = firstRow();
         int count = std::min(pageSize, static_cast<int>(options.size()) - first);
@@ -424,7 +508,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             row.right -= 7;
             constexpr UINT style = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX;
             const auto& label = options[first + i].label;
-            auto separator = label.find(L" · ");
+            auto separator = menu ? label.rfind(L" · ") : label.find(L" · ");
             auto meta = separator == std::wstring::npos ? std::wstring{} :
                 menu ? label.substr(0, separator) : label.substr(separator + 3);
             auto text = separator == std::wstring::npos ? label :
@@ -449,8 +533,17 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         EndPaint(window, &paint);
     }
 
-    void chooseMouse(int y, bool right) {
-        if (y < panelHeader || awaiting) return;
+    void chooseMouse(int x, int y, bool right) {
+        if (awaiting) return;
+        if (y < panelHeader) {
+            RECT area{};
+            if (!right && styleTabs() && y >= panelHeader / 2 && GetClientRect(window, &area)
+                && x >= 0 && x < area.right) {
+                selectStyle(x * static_cast<int>(styles.size()) / area.right);
+                showCandidates();
+            }
+            return;
+        }
         int row = firstRow() + (y - panelHeader) / rowHeight;
         if (row >= static_cast<int>(options.size())) return;
         selection = row;
@@ -468,8 +561,8 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             switch (message) {
             case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
             case WM_PAINT: service->paint(); return 0;
-            case WM_LBUTTONUP: service->chooseMouse(GET_Y_LPARAM(lparam), false); return 0;
-            case WM_RBUTTONUP: service->chooseMouse(GET_Y_LPARAM(lparam), true); return 0;
+            case WM_LBUTTONUP: service->chooseMouse(GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam), false); return 0;
+            case WM_RBUTTONUP: service->chooseMouse(GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam), true); return 0;
             case WM_TIMER: service->tick(); return 0;
             case ResponseMessage: service->onReply(); return 0;
             default: return DefWindowProcW(hwnd, message, wparam, lparam);
@@ -534,7 +627,8 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         if (commandModified() || modifierKey(key)) return false;
         if (key >= 'A' && key <= 'Z') return !character(key, lparam).empty();
         if (input.empty()) return false;
-        if (key == VK_DELETE || key == VK_LEFT || key == VK_RIGHT || key == VK_HOME || key == VK_END)
+        if (key == VK_LEFT || key == VK_RIGHT) return target == context.get() && styleTabs();
+        if (key == VK_DELETE || key == VK_HOME || key == VK_END)
             return false;
         return key == VK_ESCAPE || key == VK_BACK || key == VK_UP || key == VK_DOWN
             || key == VK_SPACE || key == VK_RETURN || !character(key, lparam).empty();
@@ -571,6 +665,12 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             return finish(L"");
         }
         if (action) { openMenu(action); return true; }
+        if (key == VK_LEFT || key == VK_RIGHT) {
+            const int count = static_cast<int>(styles.size());
+            selectStyle((styleIndex + (key == VK_RIGHT ? 1 : count - 1)) % count);
+            showCandidates();
+            return true;
+        }
         if (key == VK_UP || key == VK_DOWN) {
             if (!options.empty()) {
                 int count = static_cast<int>(options.size());

@@ -8,8 +8,10 @@ import java.util.*;
 import java.util.prefs.Preferences;
 
 final class Engine {
-    record Option(String label, String output) {}
-    record Result(String composition, List<Option> options, boolean initializing) {}
+    record Option(String label, String output, String style) {
+        Option(String label, String output) { this(label, output, ""); }
+    }
+    record Result(String composition, List<Option> options, boolean initializing, String preferredStyle) {}
     private record Search(String raw, Romanizer.Scheme scheme, long revision, boolean fuzzy,
                           boolean roman, boolean pinyin, boolean loan, boolean japanese, int count, String phase) {}
     final DictionaryStore dictionary;
@@ -37,6 +39,11 @@ final class Engine {
 
     synchronized Result query(String raw, int selection, boolean menu, String expected, boolean useDictionary,
                               boolean formsOnly, boolean jamo, boolean meaningfulOnly) {
+        return query(raw, selection, menu, expected, useDictionary, formsOnly, jamo, meaningfulOnly, false);
+    }
+
+    synchronized Result query(String raw, int selection, boolean menu, String expected, boolean useDictionary,
+                              boolean formsOnly, boolean jamo, boolean meaningfulOnly, boolean allStyles) {
         Romanizer.Scheme scheme = settings.getBoolean("moe", false) ? Romanizer.Scheme.MOE1959 : Romanizer.Scheme.RR2000;
         boolean roman = settings.getBoolean("roman", true);
         boolean pinyin = settings.getBoolean("pinyin", true);
@@ -74,7 +81,10 @@ final class Engine {
             if ((row.badges() & DictionaryStore.JAPANESE_BADGE) != 0) label += " [日]";
             options.add(new Option(label, candidate.output(mode)));
         }
+        String preferredStyle = "";
         if (menu) {
+            var style = Conjugator.Style.valueOf(settings.get("style", Conjugator.Style.POLITE.name()));
+            if (allStyles) preferredStyle = style.label;
             int selected = selection;
             if (selection < 0 || selection >= rows.size() || !options.get(selection).label().equals(expected)) {
                 selected = -1;
@@ -87,17 +97,17 @@ final class Engine {
             }
             options = selected >= 0
                     ? optionsFor(rows.get(selected).candidate(), hits, raw, mechanical, scheme, mode,
-                            state.revision(), jamo, formsOnly)
+                            state.revision(), jamo, formsOnly, style, allStyles)
                     : List.of();
             if (meaningfulOnly && options.size() == 1 && options.get(0).label().startsWith("谚文 · "))
                 options = List.of();
         }
-        return new Result(composition, options, dictionary.isBusy());
+        return new Result(composition, options, dictionary.isBusy(), preferredStyle);
     }
 
     private List<Option> optionsFor(Candidate item, List<DictionaryStore.Hit> hits, String raw, String mechanical,
                                     Romanizer.Scheme scheme, Candidate.Output mode, long revision, boolean jamo,
-                                    boolean formsOnly) {
+                                    boolean formsOnly, Conjugator.Style preferredStyle, boolean allStyles) {
         List<Option> options = new ArrayList<>();
         String surface = item.word();
         if (!jamo && surface.equals("다") && mechanical.equals("다")) {
@@ -121,13 +131,20 @@ final class Engine {
         String pos = Candidates.predicatePos(predicate);
         if (jamo || !Conjugator.supports(predicate.word(), pos)) return options;
         var builtin = BuiltinPredicates.find(predicate.word());
-        var style = Conjugator.Style.valueOf(settings.get("style", Conjugator.Style.POLITE.name()));
         boolean honorific = settings.getBoolean("honorific", false);
         List<DictionaryStore.Detail> details = builtin == null && predicate.entryId() != 0
                 ? dictionary.details(predicate, revision) : Collections.emptyList();
-        var forms = Candidates.forms(predicate, details, style, honorific);
-        for (Conjugator.Form form : forms)
-            options.add(new Option(form.label() + " · " + form.text(), predicate.output(form.text(), mode)));
+        var styles = allStyles ? Conjugator.Style.values() : new Conjugator.Style[]{preferredStyle};
+        for (var style : styles) {
+            for (var form : Candidates.forms(predicate, details, style, honorific)) {
+                options.add(new Option(form.label() + " · " + form.text(),
+                        predicate.output(form.text(), mode), allStyles ? style.label : ""));
+            }
+        }
+        if (allStyles && options.size() > 1 && options.get(0).style().isEmpty()
+                && !options.get(1).style().isEmpty()) {
+            options.remove(0);
+        }
         return options;
     }
 }
