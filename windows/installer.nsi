@@ -132,7 +132,7 @@ Section "Uninstall"
   ExecWait '"$Payload\KoreanRomanSettings.exe" --stop'
   ${DisableX64FSRedirection}
   ExecWait '"$SYSDIR\regsvr32.exe" /u /s "$Payload\KoreanRomanTIP.dll"'
-  ExecWait '"$WINDIR\SysWOW64\regsvr32.exe" /u /s "$Payload\x86\KoreanRomanTIP.dll"
+  ExecWait '"$WINDIR\SysWOW64\regsvr32.exe" /u /s "$Payload\x86\KoreanRomanTIP.dll"'
   ${EnableX64FSRedirection}
   Delete "$SMPROGRAMS\Korean Roman IME Settings.lnk"
   DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\KoreanRomanIME"
