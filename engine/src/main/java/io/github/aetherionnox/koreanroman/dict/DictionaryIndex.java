@@ -120,7 +120,8 @@ final class DictionaryIndex implements AutoCloseable {
         db.execSQL("CREATE TABLE components (entry INTEGER NOT NULL, part INTEGER NOT NULL,"
                 + " word TEXT NOT NULL, segments TEXT NOT NULL, evidence TEXT NOT NULL)");
         db.execSQL("CREATE TABLE lookup (kind INTEGER NOT NULL, key TEXT NOT NULL, weight INTEGER NOT NULL,"
-                + " entry INTEGER NOT NULL, variant INTEGER NOT NULL)");
+                + " entry INTEGER NOT NULL, variant INTEGER NOT NULL,"
+                + " PRIMARY KEY(kind,key,weight,entry,variant)) WITHOUT ROWID");
         FuzzyLookup.prepare(db);
         db.execSQL("INSERT INTO metadata VALUES (?,0)", new Object[]{name});
         db.setVersion(VERSION);
@@ -202,8 +203,29 @@ final class DictionaryIndex implements AutoCloseable {
                 | SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING | SQLiteDatabase.NO_LOCALIZED_COLLATORS);
     }
 
+    static void reclaimWal(File file) {
+        File wal = new File(file.getPath() + "-wal");
+        if (wal.length() < 4L * 1024 * 1024) return;
+        try (SQLiteDatabase db = openWriter(file)) {
+            try (Cursor timeout = db.rawQuery("PRAGMA busy_timeout=250", null)) {
+                timeout.moveToFirst();
+            }
+            try (Cursor result = db.rawQuery("PRAGMA wal_checkpoint(TRUNCATE)", null)) {
+                if (result.moveToFirst() && result.getInt(0) != 0)
+                    android.util.Log.w("RomanIME", "Dictionary WAL checkpoint busy", null);
+            }
+        } catch (RuntimeException unavailable) {
+            // Typing and dictionary activation do not depend on maintenance succeeding.
+            android.util.Log.w("RomanIME", "Could not reclaim dictionary WAL", unavailable);
+        }
+    }
+
     private static void createLookupIndexes(SQLiteDatabase db) {
         db.execSQL("CREATE INDEX IF NOT EXISTS component_word ON components (word,entry,part)");
+        // A build interrupted in an earlier version can still have the old rowid table.
+        try (Cursor c = db.rawQuery("SELECT sql FROM sqlite_master WHERE name='lookup' AND type='table'", null)) {
+            if (c.moveToFirst() && c.getString(0).contains("WITHOUT ROWID")) return;
+        }
         db.execSQL("CREATE INDEX IF NOT EXISTS lookup_prefix ON lookup (kind,key,weight,entry,variant)");
     }
 

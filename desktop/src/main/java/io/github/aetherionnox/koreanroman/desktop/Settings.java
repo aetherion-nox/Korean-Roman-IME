@@ -22,6 +22,7 @@ final class Settings {
     private final JTextField filter = new JTextField();
     private final JLabel status = new JLabel();
     private final JLabel stage = new JLabel();
+    private final JLabel dictionaryStorage = new JLabel();
     private final JProgressBar progress = new JProgressBar();
     private JButton importDictionary;
     private JButton restoreDictionary;
@@ -193,6 +194,7 @@ final class Settings {
         body.add(Box.createVerticalStrut(10));
         body.add(status);
         body.add(stage);
+        body.add(dictionaryStorage);
         body.add(Box.createVerticalStrut(6));
         progress.setAlignmentX(0);
         body.add(progress);
@@ -223,6 +225,11 @@ final class Settings {
                 : t("%s · %,d 条 · %s", t(state.name()), state.count(),
                         t(state.basicOnly() ? "基础检索和部分模糊匹配可用" : "索引就绪")));
         stage.setText(state.error().isEmpty() ? t(state.phase()) : t("词库处理失败：%s", t(state.error())));
+        var storage = dictionary.storage();
+        String[] sizes = storage.formatted();
+        dictionaryStorage.setVisible(!storage.empty());
+        dictionaryStorage.setText(t("词典占用：原始词典 %s · 查询库 %s · WAL %s · 其他词典目录 %s",
+                sizes[0], sizes[1], sizes[2], sizes[3]));
         progress.setVisible(working);
         progress.setIndeterminate(working && state.percent() < 0);
         progress.setStringPainted(state.percent() >= 0);

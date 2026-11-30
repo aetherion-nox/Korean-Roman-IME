@@ -64,7 +64,7 @@ public final class DictionaryStore implements AutoCloseable {
     private final Object access = new Object();
     private final List<Runnable> searchObservers = new CopyOnWriteArrayList<>();
     private volatile State status = new State("", 0, "读取索引", 0, "", 0);
-    private File version;
+    private volatile File version;
     private DictionaryIndex index;
     private volatile CustomDictionary custom;
     private volatile long customRevision;
@@ -72,6 +72,34 @@ public final class DictionaryStore implements AutoCloseable {
 
     public record CustomEntry(long id, String prototype, String origin, String definition, String partOfSpeech) {}
     public record CustomResult(boolean saved, String error, String warning) {}
+    public record Storage(long source, long index, long wal, long other) {
+        public boolean empty() { return source == 0 && index == 0 && wal == 0 && other == 0; }
+
+        public String[] formatted() {
+            return new String[]{size(source), size(index), size(wal), size(other)};
+        }
+
+        private static String size(long bytes) {
+            if (bytes >= 1L << 30)
+                return String.format(java.util.Locale.ROOT, "%.2f GiB", bytes / (double) (1L << 30));
+            return String.format(java.util.Locale.ROOT, "%.1f MiB", bytes / (double) (1L << 20));
+        }
+    }
+
+    public Storage storage() {
+        File active = version;
+        long other = 0;
+        File[] folders = root.listFiles();
+        if (folders != null) for (File folder : folders) {
+            if (folder.equals(active) || !GENERATION.matcher(folder.getName()).matches()) continue;
+            File[] files = folder.listFiles();
+            if (files != null) for (File file : files) if (file.isFile()) other += file.length();
+        }
+        if (active == null) return new Storage(0, 0, 0, other);
+        return new Storage(new File(active, "source").length(), new File(active, "index.db").length(),
+                new File(active, "index.db-wal").length(), other);
+    }
+
     public record ImportIssue(int row, String message, boolean warning) {}
     public record CustomImport(int added, int duplicates, List<ImportIssue> issues) {}
 
@@ -420,6 +448,7 @@ public final class DictionaryStore implements AutoCloseable {
                 install("已导入词典", null, true);
                 return;
             }
+            DictionaryIndex.reclaimWal(indexFile);
             DictionaryIndex loaded = new DictionaryIndex(indexFile);
             try {
                 info = loaded.info();
@@ -586,6 +615,7 @@ public final class DictionaryStore implements AutoCloseable {
         DictionaryIndex.buildSpelling(database, this::stage);
         DictionaryIndex.buildInflections(database, this::stage);
         stage("正在启用新索引", 0, -1);
+        DictionaryIndex.reclaimWal(database);
         DictionaryIndex ready = new DictionaryIndex(database);
         synchronized (access) {
             index.close();
@@ -650,7 +680,8 @@ public final class DictionaryStore implements AutoCloseable {
     private static void clear(File directory) {
         File[] children = directory.listFiles();
         if (children != null) for (File file : children) file.delete();
-        directory.delete();
+        if (!directory.delete() && directory.exists())
+            android.util.Log.w("RomanIME", "Could not clean up dictionary directory: " + directory.getName(), null);
     }
 
     private static void copy(InputStream in, File to) throws IOException {

@@ -261,6 +261,13 @@ public final class SettingsActivity extends Activity {
             }
         }
         if (!state.error().isEmpty()) message += "\n" + t(state.error());
+        var storage = dictionary.storage();
+        if (!storage.empty()) {
+            if (!message.isEmpty()) message += "\n";
+            String[] sizes = storage.formatted();
+            message += String.format(java.util.Locale.ROOT, t("词典占用：原始词典 %s · 查询库 %s · WAL %s · 其他词典目录 %s"),
+                    sizes[0], sizes[1], sizes[2], sizes[3]);
+        }
         indexState.setText(message);
         importButton.setEnabled(!busy);
         if (restoreButton != null) restoreButton.setEnabled(!busy);

@@ -84,6 +84,10 @@ public class DictionaryEngineTest {
             assertTrue(engine.dictionary.importFile(new Uri(source), "test.zip"));
             waitForDictionary(engine.dictionary);
             assertEquals(24, engine.dictionary.state().count());
+            var storage = engine.dictionary.storage();
+            assertEquals(Files.size(source), storage.source());
+            assertTrue(storage.index() > 0);
+            assertEquals(0L, storage.other());
             assertTrue(engine.query("jingji", -1, false, "").options().stream()
                     .anyMatch(option -> option.output().equals("경제")));
             var sourced = engine.query("jingji", -1, false, "").options().stream()
@@ -129,6 +133,15 @@ public class DictionaryEngineTest {
         Path index = dictionaries.resolve(oldGeneration).resolve("index.db");
         try (var connection = DriverManager.getConnection("jdbc:sqlite:" + index);
              var statement = connection.createStatement()) {
+            try (var schema = statement.executeQuery(
+                    "SELECT sql FROM sqlite_master WHERE name='lookup'")) {
+                assertTrue(schema.next());
+                assertTrue(schema.getString(1).contains("WITHOUT ROWID"));
+            }
+            try (var duplicate = statement.executeQuery(
+                    "SELECT 1 FROM sqlite_master WHERE name='lookup_prefix'")) {
+                assertFalse(duplicate.next());
+            }
             statement.execute("PRAGMA user_version = 0");
         }
         Engine reopened = new Engine(home, assets);
