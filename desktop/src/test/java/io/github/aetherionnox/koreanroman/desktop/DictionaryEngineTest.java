@@ -42,6 +42,24 @@ public class DictionaryEngineTest {
                     && option.label().equals("过去形 · 했어요")));
             assertTrue(grid.options().stream().anyMatch(option -> option.style().equals(Conjugator.Style.FORMAL.label)
                     && option.label().equals("过去形 · 했습니다")));
+            var politeRows = grid.options().stream().filter(option -> option.style().equals(Conjugator.Style.POLITE.label))
+                    .map(Engine.Option::label).toList();
+            int present = politeRows.indexOf("现在形 · 해요");
+            assertTrue(present >= 0);
+            assertEquals("现在形（敬语） · 하세요", politeRows.get(present + 1));
+            int past = politeRows.indexOf("过去形 · 했어요");
+            assertTrue(past >= 0);
+            assertEquals("过去形（敬语） · 하셨어요", politeRows.get(past + 1));
+            assertEquals(1L, politeRows.stream().filter(label -> label.equals("基本形 · 하다")).count());
+            assertEquals("Past (honorific) · 하셨어요", UiText.ENGLISH.candidateLabel(
+                    new Engine.Option(politeRows.get(past + 1), "하셨어요", Conjugator.Style.POLITE.label)));
+            assertEquals("連体形 · 過去 · 한", UiText.JAPANESE.candidateLabel(
+                    new Engine.Option("定语形 · 过去 · 한", "한", Conjugator.Style.POLITE.label)));
+            assertEquals("Origin · A · B", UiText.ENGLISH.candidateLabel(new Engine.Option("词源 · A · B", "A · B")));
+            assertEquals("색인 완료", UiText.KOREAN.text("索引就绪"));
+            assertEquals(UiText.TRADITIONAL, UiText.automatic(java.util.Locale.forLanguageTag("zh-Hant")));
+            assertEquals(UiText.ENGLISH, UiText.automatic(java.util.Locale.GERMAN));
+
             var noun = engine.query("bada", -1, false, "");
             assertTrue(engine.query("bada", 0, true, noun.options().get(0).label(), true, true).options().isEmpty());
             assertTrue(engine.query("hada", 0, true, offline.options().get(0).label(), true, false,

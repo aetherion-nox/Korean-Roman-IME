@@ -6,6 +6,10 @@ import static org.junit.Assert.assertTrue;
 
 import android.app.Instrumentation;
 import android.content.Intent;
+import android.view.View;
+import android.widget.LinearLayout;
+import android.widget.Spinner;
+import android.widget.TextView;
 
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.platform.app.InstrumentationRegistry;
@@ -23,6 +27,45 @@ import org.junit.runner.RunWith;
 
 @RunWith(AndroidJUnit4.class)
 public final class SettingsOnDeviceTest {
+    @Test public void englishRomanizationFitsNarrowSettingsRow() {
+        Instrumentation instr = InstrumentationRegistry.getInstrumentation();
+        Prefs prefs = new Prefs(instr.getTargetContext());
+        UiLanguage previous = prefs.uiLanguage();
+        prefs.set(UiLanguage.KEY, UiLanguage.ENGLISH);
+        SettingsActivity screen = (SettingsActivity) instr.startActivitySync(
+                new Intent(instr.getTargetContext(), SettingsActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+        try {
+            instr.runOnMainSync(() -> {
+                var matches = new java.util.ArrayList<View>();
+                screen.getWindow().getDecorView().findViewsWithText(matches, "Romanization",
+                        View.FIND_VIEWS_WITH_CONTENT_DESCRIPTION);
+                Spinner spinner = matches.stream().filter(Spinner.class::isInstance).map(Spinner.class::cast)
+                        .filter(view -> "Romanization".contentEquals(view.getContentDescription()))
+                        .findFirst().orElseThrow(AssertionError::new);
+                var row = (LinearLayout) spinner.getParent();
+                int width = Math.round(264 * screen.getResources().getDisplayMetrics().density);
+                row.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
+                        View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+                row.layout(0, 0, width, row.getMeasuredHeight());
+                assertFullyVisible((TextView) row.getChildAt(0));
+                assertFullyVisible((TextView) spinner.getSelectedView());
+            });
+        } finally {
+            instr.runOnMainSync(screen::finish);
+            prefs.set(UiLanguage.KEY, previous);
+        }
+    }
+
+    private static void assertFullyVisible(TextView text) {
+        var layout = text.getLayout();
+        assertNotNull(layout);
+        int last = layout.getLineCount() - 1;
+        assertEquals(text.length(), layout.getLineEnd(last));
+        assertTrue(text.getCompoundPaddingTop() + layout.getHeight() + text.getCompoundPaddingBottom()
+                <= text.getHeight());
+        for (int line = 0; line <= last; line++) assertEquals(0, layout.getEllipsisCount(line));
+    }
+
     @Test public void importsFromAndroidDocumentPicker() {
         String filename = InstrumentationRegistry.getArguments().getString("pickerFile");
         Assume.assumeTrue(filename != null);

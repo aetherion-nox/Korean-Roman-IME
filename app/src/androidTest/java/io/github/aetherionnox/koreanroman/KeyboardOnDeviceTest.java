@@ -217,12 +217,12 @@ public final class KeyboardOnDeviceTest {
         assertNotNull(require(By.text("输出词源  工夫하다")));
         tap(By.text("活用"));
         tap(By.text("합쇼体"));
-        tap(By.desc("主语敬语 -(으)시"));
-        require(By.desc("现在形 · 공부하십니다"));
+        require(By.desc("现在形 · 공부합니다"));
+        BySelector honorific = By.desc("现在形\n敬语 -(으)시 · 공부하십니다");
+        require(honorific);
         assertEquals(Conjugator.Style.POLITE, prefs.style());
-        tap(By.desc("主语敬语 -(으)시"));
-        tap(By.desc("现在形 · 공부합니다"));
-        expect("공부합니다");
+        tap(honorific);
+        expect("공부하십니다");
 
         prefs.set("mixedHanja", true);
         clear();

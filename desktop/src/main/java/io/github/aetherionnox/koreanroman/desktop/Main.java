@@ -14,7 +14,8 @@ import javax.swing.SwingUtilities;
 public final class Main {
     private static final int PROTOCOL = 1;
     private static final int QUERY = 1, MENU = 2, SETTINGS = 3, COMPOSE = 4, SHUTDOWN = 5,
-            CONJUGATE = 6, OPEN_SETTINGS = 7, JAMO = 8, CANDIDATE_ACTIONS = 9, ACTIONS_GRID = 10, FORMS_GRID = 11;
+            CONJUGATE = 6, OPEN_SETTINGS = 7, JAMO = 8, CANDIDATE_ACTIONS = 9, ACTIONS_GRID = 10, FORMS_GRID = 11,
+            LOCALIZED_ACTIONS = 12, LOCALIZED_FORMS = 13;
     private Main() {}
 
     private static Settings settingsWindow;
@@ -67,7 +68,7 @@ public final class Main {
         try (var server = new ServerSocket(0, 32, InetAddress.getByName("127.0.0.1"))) {
             Engine engine = new Engine(root, assets);
             Path temporary = root.resolve("engine.endpoint.new");
-            Files.writeString(temporary, server.getLocalPort() + " " + token + " 0.1.4\n", StandardCharsets.US_ASCII);
+            Files.writeString(temporary, server.getLocalPort() + " " + token + " 0.1.4 2\n", StandardCharsets.US_ASCII);
             Files.move(temporary, root.resolve("engine.endpoint"), StandardCopyOption.REPLACE_EXISTING,
                     StandardCopyOption.ATOMIC_MOVE);
             while (!server.isClosed()) {
@@ -89,7 +90,8 @@ public final class Main {
             if (input.readInt() != PROTOCOL || !MessageDigest.isEqual(
                     read(input, 64).getBytes(StandardCharsets.US_ASCII), token.getBytes(StandardCharsets.US_ASCII))) return;
             int operation = input.readInt();
-            boolean grid = operation == ACTIONS_GRID || operation == FORMS_GRID;
+            boolean localized = operation == LOCALIZED_ACTIONS || operation == LOCALIZED_FORMS;
+            boolean grid = operation == ACTIONS_GRID || operation == FORMS_GRID || localized;
             if (operation == SETTINGS || operation == OPEN_SETTINGS) {
                 boolean opened = showSettings(engine);
                 output.writeInt(PROTOCOL);
@@ -107,18 +109,24 @@ public final class Main {
                 if (raw.length() > 160) return;
                 Engine.Result result = engine.query(raw, selection, operation == MENU || operation == CONJUGATE
                         || operation == CANDIDATE_ACTIONS || grid, expected, operation != COMPOSE && operation != JAMO,
-                        operation == CONJUGATE || operation == FORMS_GRID, operation == JAMO,
-                        operation == CANDIDATE_ACTIONS || operation == ACTIONS_GRID, grid);
+                        operation == CONJUGATE || operation == FORMS_GRID || operation == LOCALIZED_FORMS, operation == JAMO,
+                        operation == CANDIDATE_ACTIONS || operation == ACTIONS_GRID || operation == LOCALIZED_ACTIONS, grid);
                 output.writeInt(PROTOCOL);
                 write(output, result.composition());
                 output.writeInt(118); // Legacy field for a Windows host that still has the old DLL loaded.
                 output.writeInt(result.initializing() ? 1 : 0);
-                if (grid) write(output, result.preferredStyle());
+                UiText language = localized ? UiText.selected(engine.settings) : UiText.SIMPLIFIED;
+                if (grid) write(output, language.text(result.preferredStyle()));
+                if (localized) {
+                    write(output, language.text("←→ 语体   ↑↓ 形式   Enter 提交   Esc 返回"));
+                    write(output, language.text("候选操作 · ↑↓ 选择   Enter 提交   Esc 返回"));
+                    write(output, language.text("原型／词源"));
+                }
                 output.writeInt(result.options().size());
                 for (Engine.Option option : result.options()) {
-                    write(output, option.label());
+                    write(output, localized ? language.candidateLabel(option) : option.label());
                     write(output, option.output());
-                    if (grid) write(output, option.style());
+                    if (grid) write(output, language.text(option.style()));
                 }
             }
             output.flush();

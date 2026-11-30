@@ -408,11 +408,29 @@ public final class SettingsActivity extends Activity {
     private Spinner choiceIn(LinearLayout parent, String label, String[] values, int selected, IntConsumer update) {
         LinearLayout row = new LinearLayout(this);
         row.setGravity(android.view.Gravity.CENTER_VERTICAL);
-        row.addView(text(label, 15), new LinearLayout.LayoutParams(0, dp(30), 1));
+        TextView title = text(label, 15);
+        title.setMinHeight(dp(30));
+        title.setGravity(android.view.Gravity.CENTER_VERTICAL);
+        row.addView(title, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         Spinner spinner = new Spinner(this);
-        spinner.setContentDescription(label);
+        spinner.setContentDescription(t(label));
+        spinner.setMinimumHeight(dp(44));
         ArrayAdapter<String> adapter = new ArrayAdapter<>(this, android.R.layout.simple_spinner_item,
-                Arrays.stream(values).map(this::t).toArray(String[]::new));
+                Arrays.stream(values).map(this::t).toArray(String[]::new)) {
+            @Override public View getView(int position, View recycled, ViewGroup parent) {
+                TextView value = (TextView) super.getView(position, recycled, parent);
+                value.setSingleLine(false);
+                value.setEllipsize(null);
+                return value;
+            }
+
+            @Override public View getDropDownView(int position, View recycled, ViewGroup parent) {
+                TextView value = (TextView) super.getDropDownView(position, recycled, parent);
+                value.setSingleLine(false);
+                value.setEllipsize(null);
+                return value;
+            }
+        };
         adapter.setDropDownViewResource(android.R.layout.simple_spinner_dropdown_item);
         spinner.setAdapter(adapter);
         spinner.setSelection(selected);
@@ -422,7 +440,7 @@ public final class SettingsActivity extends Activity {
             }
             @Override public void onNothingSelected(android.widget.AdapterView<?> parent) {}
         });
-        row.addView(spinner, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, dp(44)));
+        row.addView(spinner, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1.6f));
         parent.addView(row);
         return spinner;
     }

@@ -228,3 +228,66 @@ JSON 词条需要字符串字段原型和词源	JSON 詞條需要字串欄位原
 词性（选填）	詞性（選填）	Part of speech (optional)	品詞（任意）	품사 (선택)
 词性须为 80 字以内的文本	詞性須為 80 字以內的文字	Part of speech must be at most 80 characters	品詞は80文字以内で入力してください	품사는 80자 이내로 입력하세요
 选择词尾	選擇詞尾	Choose an ending	語尾を選択	어미 선택
+韩语罗马字输入法设置	韓語羅馬字輸入法設定	Korean Roman IME Settings	韓国語ローマ字入力の設定	한국어 로마자 입력기 설정
+词库与索引	詞庫與索引	Dictionary & index	辞書と索引	사전 및 색인
+输入与快捷键	輸入與快捷鍵	Input & shortcuts	入力とショートカット	입력 및 단축키
+1959 式	1959 式	1959 romanization	1959年式	1959년식
+韩语罗马字	韓語羅馬字	Korean romanization	韓国語ローマ字	한국어 로마자
+汉语拼音	漢語拼音	Mandarin pinyin	中国語ピンイン	중국어 병음
+外来语原文	外來語原文	Loanword spelling	外来語の原綴り	외래어 원어
+日语读音	日語讀音	Japanese readings	日本語の読み	일본어 읽기
+模糊匹配	模糊比對	Fuzzy matching	あいまい検索	유사 검색
+活用／词尾	活用／詞尾	Conjugation / endings	活用・語尾	활용 / 어미
+候选和词源选项	候選和詞源選項	Candidate and origin actions	候補と語源の操作	후보 및 어원 동작
+打开设置	開啟設定	Open settings	設定を開く	설정 열기
+保存快捷键	儲存快捷鍵	Save shortcuts	ショートカットを保存	단축키 저장
+快捷键已保存。	快捷鍵已儲存。	Shortcuts saved.	ショートカットを保存しました。	단축키를 저장했습니다.
+填入默认值	填入預設值	Fill defaults	既定値を入力	기본값 채우기
+例如 Ctrl + Shift + Space、Ctrl + Tab、Alt + CapsLock。填写后点保存。	例如 Ctrl + Shift + Space、Ctrl + Tab、Alt + CapsLock。填寫後按儲存。	Examples include Ctrl + Shift + Space, Ctrl + Tab and Alt + CapsLock. Click Save shortcuts to apply.	Ctrl + Shift + Space、Ctrl + Tab、Alt + CapsLock などを入力して保存してください。	Ctrl + Shift + Space, Ctrl + Tab, Alt + CapsLock 등으로 입력한 후 저장하세요.
+每种语体同时列出普通形和主语敬语形。	每種語體同時列出普通形和主語敬語形。	Each speech style shows plain and subject-honorific forms.	各文体に通常形と主体敬語形が表示されます。	각 상대 높임 등급에 일반형과 주체 높임형이 표시됩니다.
+候选谚文字号 %d	候選諺文字號 %d	Candidate Hangul size %d	候補のハングル文字サイズ %d	후보 한글 글자 크기 %d
+保存字号	儲存字號	Save font size	文字サイズを保存	글자 크기 저장
+当前词库	目前詞庫	Current dictionary	現在の辞書	현재 사전
+支持官方 JSON ZIP 或 SQLite .db 文件。建库期间仍可输入。	支援官方 JSON ZIP 或 SQLite .db 檔案。建庫期間仍可輸入。	Supports official JSON ZIP files and SQLite .db files. You can type while indexing.	公式 JSON ZIP または SQLite .db に対応。索引作成中も入力できます。	공식 JSON ZIP 또는 SQLite .db 파일을 지원하며 색인 중에도 입력할 수 있습니다.
+导入词典…	匯入詞典…	Import dictionary…	辞書を取り込む…	사전 가져오기…
+词典文件（ZIP / SQLite）	詞典檔案（ZIP / SQLite）	Dictionary files (ZIP / SQLite)	辞書ファイル（ZIP / SQLite）	사전 파일(ZIP / SQLite)
+恢复内置词库	還原內建詞庫	Restore built-in dictionary	内蔵辞書を復元	기본 사전 복원
+恢复内置词库会替换当前主词库。自建词条会保留。	還原內建詞庫會取代目前主詞庫。自建詞條會保留。	Restoring the built-in dictionary replaces the main dictionary. Your custom entries are kept.	内蔵辞書を復元すると現在のメイン辞書が置き換わります。ユーザー辞書の項目は保持されます。	기본 사전을 복원하면 주 사전이 바뀝니다. 사용자 항목은 유지됩니다.
+重建索引	重建索引	Rebuild index	索引を再構築	색인 다시 만들기
+暂无可搜索的词条	暫無可搜尋的詞條	No searchable entries yet	検索できる項目はまだありません	아직 검색할 수 있는 항목이 없습니다
+%s · %,d 条 · %s	%s · %,d 條 · %s	%s · %,d entries · %s	%s · %,d 件 · %s	%s · %,d개 항목 · %s
+词库处理失败：%s	詞庫處理失敗：%s	Dictionary processing failed: %s	辞書の処理に失敗しました：%s	사전 처리 실패: %s
+词库正在处理，或当前安装包未附带内置词库。	詞庫正在處理，或目前安裝套件沒有附帶內建詞庫。	The dictionary is busy, or this installation has no built-in dictionary.	辞書の処理中か、内蔵辞書がインストールされていません。	사전을 처리 중이거나 설치 패키지에 기본 사전이 없습니다.
+搜索	搜尋	Search	検索	검색
+新增	新增	Add	追加	추가
+编辑	編輯	Edit	編集	편집
+上一页	上一頁	Previous page	前のページ	이전 페이지
+下一页	下一頁	Next page	次のページ	다음 페이지
+第 %d 页	第 %d 頁	Page %d	%d ページ	%d 페이지
+自建词条	自建詞條	Custom entry	ユーザー辞書の項目	사용자 사전 항목
+仍然保存？	仍要儲存？	Save anyway?	そのまま保存しますか？	그래도 저장할까요?
+删除词条？	刪除詞條？	Delete entry?	この項目を削除しますか？	항목을 삭제할까요?
+新增 %d，重复 %d	新增 %d，重複 %d	Added %d, duplicates %d	追加 %d 件、重複 %d 件	추가 %d개, 중복 %d개
+第 %d 行：%s	第 %d 行：%s	Row %d: %s	%d 行目：%s	%d행: %s
+替换已有文件？	取代現有檔案？	Replace existing file?	既存のファイルを置き換えますか？	기존 파일을 덮어쓸까요?
+已导出 %s	已匯出 %s	Exported %s	%s を書き出しました	%s 내보내기 완료
+JSON 词条文件	JSON 詞條檔案	JSON dictionary files	JSON 辞書ファイル	JSON 사전 파일
+谚文	諺文	Hangul	ハングル	한글
+词源	詞源	Origin	語源	어원
+原型／词源	原型／詞源	Base / origin	原形・語源	기본형 / 어원
+敬语 -(으)시	敬語 -(으)시	Honorific -(으)시	敬語 -(으)시	높임 -(으)시
+（敬语）	（敬語）	 (honorific)	（敬語）	 (높임)
+←→ 语体   ↑↓ 形式   Enter 提交   Esc 返回	←→ 語體   ↑↓ 形式   Enter 送出   Esc 返回	←→ Style   ↑↓ Form   Enter Insert   Esc Back	←→ 文体   ↑↓ 活用形   Enter 入力   Esc 戻る	←→ 말투   ↑↓ 활용형   Enter 입력   Esc 뒤로
+候选操作 · ↑↓ 选择   Enter 提交   Esc 返回	候選操作 · ↑↓ 選擇   Enter 送出   Esc 返回	Candidate actions · ↑↓ Select   Enter Insert   Esc Back	候補の操作 · ↑↓ 選択   Enter 入力   Esc 戻る	후보 동작 · ↑↓ 선택   Enter 입력   Esc 뒤로
+候选字号须为 12 到 56。	候選字號須為 12 到 56。	Candidate font size must be 12–56.	候補の文字サイズは 12～56 で指定してください。	후보 글자 크기는 12~56이어야 합니다.
+三个快捷键必须不同。	三個快捷鍵必須不同。	The three shortcuts must be different.	3 つのショートカットには異なるキーを指定してください。	세 단축키는 서로 달라야 합니다.
+请将修饰键写在主键之前。	請將修飾鍵寫在主鍵之前。	Put modifier keys before the main key.	修飾キーはメインキーの前に入力してください。	보조 키를 기본 키 앞에 입력하세요.
+每个组合只能有一个主键。	每個組合只能有一個主鍵。	Each shortcut can have only one main key.	各ショートカットにはメインキーを 1 つ指定してください。	각 단축키에는 기본 키를 하나만 지정할 수 있습니다.
+无法识别按键：%s	無法辨識按鍵：%s	Unrecognized key: %s	認識できないキー：%s	인식할 수 없는 키: %s
+请选择有效的主键。	請選擇有效的主鍵。	Choose a valid main key.	有効なメインキーを選択してください。	올바른 기본 키를 선택하세요.
+请添加 Ctrl、Alt 或 Shift，以保留主键的日常功能。	請新增 Ctrl、Alt 或 Shift，以保留主鍵的日常功能。	Add Ctrl, Alt or Shift to preserve the main key's usual action.	通常のキー操作を維持するため、Ctrl、Alt、Shift のいずれかを追加してください。	기본 키의 일반 동작을 유지하려면 Ctrl, Alt 또는 Shift를 추가하세요.
+字母或数字快捷键须包含 Ctrl 或 Alt。	字母或數字快捷鍵須包含 Ctrl 或 Alt。	Letter and number shortcuts must include Ctrl or Alt.	文字や数字のショートカットには Ctrl または Alt が必要です。	문자나 숫자 단축키는 Ctrl 또는 Alt를 포함해야 합니다.
+Alt + Tab 已用于 Windows 窗口切换。	Alt + Tab 已用於 Windows 視窗切換。	Windows uses Alt + Tab to switch windows.	Alt + Tab は Windows のウィンドウ切り替えに使われます。	Windows에서 Alt + Tab을 창 전환에 사용합니다.
+原型	原型	Headword	見出し語	표제어
+释义（可选）	釋義（選填）	Definition (optional)	語義（任意）	뜻 (선택)
+词性（可选）	詞性（選填）	Part of speech (optional)	品詞（任意）	품사 (선택)

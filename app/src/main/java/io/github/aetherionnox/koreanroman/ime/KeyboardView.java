@@ -19,7 +19,6 @@ import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
-import android.widget.Switch;
 
 import io.github.aetherionnox.koreanroman.core.Conjugator;
 import android.widget.Toast;
@@ -33,7 +32,6 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
-import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.ToIntFunction;
 import java.util.function.IntConsumer;
@@ -648,19 +646,11 @@ final class KeyboardView extends LinearLayout {
     }
 
     void conjugationControls(LinearLayout body, Conjugator.Style current,
-                             BiConsumer<Conjugator.Style, Boolean> render) {
+                             Consumer<Conjugator.Style> render) {
         HorizontalScrollView strip = new HorizontalScrollView(getContext());
         strip.setHorizontalScrollBarEnabled(false);
         LinearLayout styles = row();
         styles.setBaselineAligned(false);
-        Switch subject = new Switch(getContext());
-        subject.setText(t("主语敬语 -(으)시"));
-        subject.setContentDescription(t("主语敬语 -(으)시"));
-        subject.setTextSize(14);
-        subject.setPadding(dp(4), 0, dp(4), 0);
-        subject.setMinHeight(dp(32));
-
-        Conjugator.Style[] chosen = {current};
         TextView selected = null;
         for (Conjugator.Style style : Conjugator.Style.values()) {
             TextView button = Ui.label(getContext(), style.label, 14);
@@ -670,12 +660,11 @@ final class KeyboardView extends LinearLayout {
             if (style == current) selected = button;
             markStyle(button, style == current);
             button.setOnClickListener(view -> {
-                chosen[0] = style;
                 for (int i = 0; i < styles.getChildCount(); i++) {
                     View item = styles.getChildAt(i);
                     markStyle(item, item.getTag() == style);
                 }
-                render.accept(style, subject.isChecked());
+                render.accept(style);
             });
             LayoutParams item = new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT);
             item.rightMargin = dp(4);
@@ -685,8 +674,6 @@ final class KeyboardView extends LinearLayout {
         body.addView(strip, new LayoutParams(LayoutParams.MATCH_PARENT, dp(32)));
         TextView choice = selected;
         if (choice != null) strip.post(() -> strip.scrollTo(Math.max(0, choice.getRight() - strip.getWidth()), 0));
-        subject.setOnCheckedChangeListener((button, checked) -> render.accept(chosen[0], checked));
-        body.addView(subject, new LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT));
     }
 
     private void markStyle(View item, boolean selected) {
@@ -694,10 +681,14 @@ final class KeyboardView extends LinearLayout {
         item.setBackground(Ui.tile(getContext(), selected ? Ui.ACTIVE : Ui.LIGHT, 6));
     }
 
-    void conjugationRow(LinearLayout stack, String label, Candidate candidate, String surface, Runnable select) {
+    void conjugationRow(LinearLayout stack, String label, boolean honorific, Candidate candidate, String surface, Runnable select) {
         LinearLayout row = row();
         row.setBackground(Ui.tile(getContext(), Ui.LIGHT, 8));
         TextView description = Ui.label(getContext(), label, 13);
+        String rowLabel = description.getText().toString();
+        if (honorific) rowLabel += "\n" + t("敬语 -(으)시");
+        description.setText(rowLabel);
+        description.setSingleLine(false);
         description.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         description.setPadding(dp(8), 0, 0, 0);
         row.addView(description, new LayoutParams(0, LayoutParams.MATCH_PARENT, 1));
@@ -708,7 +699,7 @@ final class KeyboardView extends LinearLayout {
         word.addView(ruby, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT));
         row.addView(word, new LayoutParams(0, LayoutParams.MATCH_PARENT, 2.4f));
         row.setFocusable(true);
-        row.setContentDescription(label + " · " + surface);
+        row.setContentDescription(rowLabel + " · " + surface);
         row.setOnClickListener(v -> select.run());
         ruby.setOnClickListener(v -> select.run());
         LayoutParams p = new LayoutParams(LayoutParams.MATCH_PARENT, RubyView.rowHeight(getContext()));

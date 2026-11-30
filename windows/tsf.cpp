@@ -154,6 +154,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     std::wstring input, rendered;
     std::vector<Option> options, baseOptions, menuOptions;
     std::vector<std::wstring> styles;
+    std::wstring styleHelp, actionHelp, originsTab;
     int styleIndex = 0;
     int baseSelection = 0;
     bool english = false, jamo = false, shiftTap = false, shiftHeld = false;
@@ -390,6 +391,9 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             options.clear();
             baseSelection = selection;
             menuOptions = std::move(answer->options);
+            styleHelp = std::move(answer->styleHelp);
+            actionHelp = std::move(answer->actionHelp);
+            originsTab = std::move(answer->originsTab);
             styles.clear();
             for (const auto& option : menuOptions) {
                 if (styles.empty() || styles.back() != option.style) styles.push_back(option.style);
@@ -482,8 +486,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             const int headingHeight = styleTabs() ? panelHeader / 2 : panelHeader;
             RECT heading{10, 0, area.right - 9, headingHeight};
             SetTextColor(canvas, GetSysColor(COLOR_WINDOWTEXT));
-            DrawTextW(canvas, styleTabs() ? L"←→ 语体   ↑↓ 形式   Enter 提交   Esc 返回"
-                                          : L"候选操作 · ↑↓ 选择   Enter 提交   Esc 返回",
+            DrawTextW(canvas, styleTabs() ? styleHelp.c_str() : actionHelp.c_str(),
                       -1, &heading, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
             if (styleTabs()) {
                 const int count = static_cast<int>(styles.size());
@@ -492,7 +495,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
                     bool selected = i == styleIndex;
                     FillRect(canvas, &tab, GetSysColorBrush(selected ? COLOR_HIGHLIGHT : COLOR_BTNFACE));
                     SetTextColor(canvas, GetSysColor(selected ? COLOR_HIGHLIGHTTEXT : COLOR_BTNTEXT));
-                    DrawTextW(canvas, styles[i].empty() ? L"原型／词源" : styles[i].c_str(), -1, &tab,
+                    DrawTextW(canvas, styles[i].empty() ? originsTab.c_str() : styles[i].c_str(), -1, &tab,
                               DT_SINGLELINE | DT_CENTER | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
                 }
             }
@@ -507,8 +510,9 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             row.left += 8;
             row.right -= 7;
             constexpr UINT style = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX;
-            const auto& label = options[first + i].label;
-            auto separator = menu ? label.rfind(L" · ") : label.find(L" · ");
+            const auto& option = options[first + i];
+            const auto& label = option.label;
+            auto separator = menu && !option.style.empty() ? label.rfind(L" · ") : label.find(L" · ");
             auto meta = separator == std::wstring::npos ? std::wstring{} :
                 menu ? label.substr(0, separator) : label.substr(separator + 3);
             auto text = separator == std::wstring::npos ? label :
@@ -520,7 +524,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             row.left = badge.right;
             if (!meta.empty()) {
                 RECT detail = row;
-                detail.left = row.left + (row.right - row.left) * 2 / 3;
+                detail.left = row.left + (row.right - row.left) * (menu ? 55 : 67) / 100;
                 DrawTextW(canvas, meta.c_str(), -1, &detail, style);
                 row.right = detail.left - MulDiv(8, scale, 96);
             }

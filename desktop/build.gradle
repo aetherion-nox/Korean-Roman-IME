@@ -25,3 +25,7 @@ dependencies {
 tasks.named('test') {
     systemProperty 'ime.root', rootProject.projectDir.absolutePath
 }
+
+tasks.named('processResources') {
+    from rootProject.file('app/src/main/assets/ui-languages.tsv')
+}

@@ -3,6 +3,7 @@ package io.github.aetherionnox.koreanroman.dict;
 import io.github.aetherionnox.koreanroman.core.*;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.Set;
 
@@ -91,6 +92,26 @@ public final class Candidates {
         if (attested.isEmpty() && entry != null) attested = entry.forms();
         forms.addAll(Conjugator.forms(item.word(), predicatePos(item), attested, style, honorific));
         return forms;
+    }
+
+    public record FormChoice(Conjugator.Form form, boolean subjectHonorific) {}
+
+    public static List<FormChoice> formChoices(Candidate item, List<DictionaryStore.Detail> details,
+                                                Conjugator.Style style) {
+        var plain = forms(item, details, style, false);
+        var honorific = forms(item, details, style, true);
+        var groups = new LinkedHashMap<String, List<FormChoice>>();
+        for (var form : plain) {
+            groups.computeIfAbsent(form.label(), label -> new ArrayList<>()).add(new FormChoice(form, false));
+        }
+        for (var form : honorific) {
+            if (!plain.contains(form)) {
+                groups.computeIfAbsent(form.label(), label -> new ArrayList<>()).add(new FormChoice(form, true));
+            }
+        }
+        List<FormChoice> choices = new ArrayList<>();
+        for (var group : groups.values()) choices.addAll(group);
+        return choices;
     }
 
     public static boolean matchesPredicate(DictionaryStore.Hit hit, String surface) {

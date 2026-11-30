@@ -24,7 +24,8 @@ try {
     if ($PreviousInstaller) {
         Install-Silently $PreviousInstaller
         $install = (Get-ItemProperty $location).InstallDir
-        $previousDll = (Get-Item $oldClsid).GetValue('')
+        $previousClass = if (Test-Path $oldClsid) { $oldClsid } else { $clsid }
+        $previousDll = (Get-Item $previousClass).GetValue('')
         # Hold the old DLL open without write/delete sharing throughout the upgrade.
         $lock = [IO.File]::Open($previousDll, 'Open', 'Read', 'Read')
         Write-Host "Locked previous DLL: $previousDll"

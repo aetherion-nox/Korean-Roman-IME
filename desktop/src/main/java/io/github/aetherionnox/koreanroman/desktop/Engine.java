@@ -136,9 +136,16 @@ final class Engine {
                 ? dictionary.details(predicate, revision) : Collections.emptyList();
         var styles = allStyles ? Conjugator.Style.values() : new Conjugator.Style[]{preferredStyle};
         for (var style : styles) {
-            for (var form : Candidates.forms(predicate, details, style, honorific)) {
-                options.add(new Option(form.label() + " · " + form.text(),
-                        predicate.output(form.text(), mode), allStyles ? style.label : ""));
+            if (allStyles) {
+                for (var choice : Candidates.formChoices(predicate, details, style)) {
+                    var form = choice.form();
+                    String label = form.label() + (choice.subjectHonorific() ? UiText.HONORIFIC_MARK : "");
+                    options.add(new Option(label + " · " + form.text(), predicate.output(form.text(), mode), style.label));
+                }
+            } else {
+                for (var form : Candidates.forms(predicate, details, style, honorific)) {
+                    options.add(new Option(form.label() + " · " + form.text(), predicate.output(form.text(), mode)));
+                }
             }
         }
         if (allStyles && options.size() > 1 && options.get(0).style().isEmpty()

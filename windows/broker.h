@@ -15,13 +15,13 @@ struct Option {
 
 struct Reply {
     std::wstring composition;
-    std::wstring preferredStyle;
+    std::wstring preferredStyle, styleHelp, actionHelp, originsTab;
     std::vector<Option> options;
     bool initializing = false;
     bool settingsOpened = false;
 };
 
-inline constexpr unsigned CandidateGrid = 10, ConjugationGrid = 11;
+inline constexpr unsigned CandidateGrid = 12, ConjugationGrid = 13;
 inline constexpr unsigned ModifierCtrl = 0x100, ModifierAlt = 0x200, ModifierShift = 0x400;
 struct Shortcuts {
     unsigned forms = ModifierCtrl | ModifierShift | VK_SPACE;
