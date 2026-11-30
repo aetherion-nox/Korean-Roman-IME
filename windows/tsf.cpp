@@ -343,6 +343,10 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             if (!finish(selectedText() + suffix)) SetTimer(window, RefreshTimer, 100, nullptr);
             return;
         }
+        if (menuReply) {
+            showCandidates();
+            return;
+        }
         needsRender = !replace(rendered, false);
         if (!needsRender) showCandidates();
         SetTimer(window, RefreshTimer, 150, nullptr);

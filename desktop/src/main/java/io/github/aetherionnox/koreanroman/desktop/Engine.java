@@ -75,8 +75,18 @@ final class Engine {
             options.add(new Option(label, candidate.output(mode)));
         }
         if (menu) {
-            options = selection >= 0 && selection < rows.size() && options.get(selection).label().equals(expected)
-                    ? optionsFor(rows.get(selection).candidate(), hits, raw, mechanical, scheme, mode,
+            int selected = selection;
+            if (selection < 0 || selection >= rows.size() || !options.get(selection).label().equals(expected)) {
+                selected = -1;
+                for (int i = 0; i < options.size(); i++) {
+                    if (options.get(i).label().equals(expected)) { selected = i; break; }
+                }
+                // The first mechanical candidate can acquire a dictionary origin while lookup finishes.
+                if (selected < 0 && selection == 0 && !mechanical.isEmpty() && expected.equals(mechanical))
+                    selected = 0;
+            }
+            options = selected >= 0
+                    ? optionsFor(rows.get(selected).candidate(), hits, raw, mechanical, scheme, mode,
                             state.revision(), jamo, formsOnly)
                     : List.of();
             if (meaningfulOnly && options.size() == 1 && options.get(0).label().startsWith("谚文 · "))
