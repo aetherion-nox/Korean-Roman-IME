@@ -8,7 +8,7 @@ fi
 
 sdk_root=${ANDROID_HOME:-${ANDROID_SDK_ROOT:-}}
 signer="$sdk_root/build-tools/35.0.0/apksigner"
-expected=015d1b1617ad05efbc0cc3c2d8b9bc922790581ac712a8c55c577eadcedfa983
+expected=0688922a2916214cf5808430fa15182c0105ab6c2b053f21fa82319aea585337
 if [ "$1" = "$2" ]; then
     echo "Provide a separate output APK path." >&2
     exit 2

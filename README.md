@@ -161,3 +161,9 @@ APK 位于 `app/build/outputs/apk/debug/app-debug.apk`。设备上的测试步�
   ]
 }
 ```
+
+## Android APK 发布
+
+在 GitHub Actions 从 `main` 运行 **Publish Android release**。工作流读取 APK 的版本号，构建带词典和不带词典的两个安装包，验证发布证书，再创建相同版本的 Release。勾选 `verify_only` 可以只构建并检查签名。
+
+发布需要仓库 Secret `ANDROID_SIGNING_BUNDLE_B64`。初次换钥的 v1.0.9 Release 附有 `age` 加密的签名备份。用自己的 age 私钥解密并解包后，按里面的 `RESTORE.txt` 恢复该 Secret。签名密钥库和密码保存在加密备份与仓库 Secret 中。
