@@ -24,12 +24,12 @@ record Shortcuts(int forms, int candidate, int settings, int fontSize) {
     }
     static final Shortcuts DEFAULT = new Shortcuts(CTRL | SHIFT | 0x20, CTRL | ALT | 0x20, CTRL | ALT | 0xbc);
 
-    static final int DEFAULT_FONT = 22;
+    static final int DEFAULT_FONT = 26;
 
     Shortcuts(int forms, int candidate, int settings) { this(forms, candidate, settings, DEFAULT_FONT); }
 
     Shortcuts {
-        if (fontSize < 16 || fontSize > 34) throw new IllegalArgumentException("候选字号须为 16 到 34。");
+        if (fontSize < 12 || fontSize > 56) throw new IllegalArgumentException("候选字号须为 12 到 56。");
         if (forms == candidate || forms == settings || candidate == settings)
             throw new IllegalArgumentException("三个快捷键必须不同。");
         validate(forms);

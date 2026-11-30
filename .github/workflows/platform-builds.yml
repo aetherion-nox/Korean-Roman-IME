@@ -58,12 +58,12 @@ jobs:
       - name: Verify upgrade with a locked DLL, settings and uninstall
         run: |
           $previous = Join-Path $PWD 'out/previous.exe'
-          curl.exe --fail --silent --show-error --location --retry 2 -o $previous https://github.com/aetherion-nox/Korean-Roman-IME/releases/download/windows-v0.1.2/Korean-Roman-IME-Windows-v0.1.2-x64-Setup.exe
+          curl.exe --fail --silent --show-error --location --retry 2 -o $previous https://github.com/aetherion-nox/Korean-Roman-IME/releases/download/windows-v0.1.3/Korean-Roman-IME-Windows-v0.1.3-x64-Setup.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if ((Get-FileHash $previous).Hash -ne '29e9aae4c0f8c649d1000381031f0b7d68e805966a9cc2d6c3a9e7fab8da682f') {
+          if ((Get-FileHash $previous).Hash -ne '874c10c397edf71b7044ea5b612d34590043f62bcbfcdb211a0cdff978027e5d') {
             throw 'Previous installer integrity check failed'
           }
-          windows/verify-registration.ps1 -Installer out/Korean-Roman-IME-Windows-x64-Setup.exe -PreviousInstaller $previous
+          windows/verify-registration.ps1 -Installer out/Korean-Roman-IME-Windows-x64-Setup.exe -PreviousInstaller $previous -KeyTest out/native/Release/KoreanRomanKeyTest.exe
       - uses: actions/upload-artifact@v4
         with:
           name: windows-x64-installer

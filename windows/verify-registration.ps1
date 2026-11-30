@@ -1,6 +1,7 @@
 param(
     [Parameter(Mandatory=$true)][string]$Installer,
-    [string]$PreviousInstaller
+    [string]$PreviousInstaller,
+    [string]$KeyTest
 )
 $ErrorActionPreference = 'Stop'
 function Install-Silently($Path) {
@@ -14,14 +15,16 @@ function Install-Silently($Path) {
 $lock = $null
 $previousDll = $null
 $clsid = 'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Classes\CLSID\{CFFD653C-7DE8-4267-8863-B62A4F96C783}\InprocServer32'
-$tip = 'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\{CFFD653C-7DE8-4267-8863-B62A4F96C783}'
+$oldClsid = $clsid
+$clsid = $clsid.Replace("CFFD653C-7DE8-4267-8863-B62A4F96C783", "F0303CA7-DA96-4EB2-AAE9-9AAD5B668009")
+$tip = 'Registry::HKEY_LOCAL_MACHINE\SOFTWARE\Microsoft\CTF\TIP\{F0303CA7-DA96-4EB2-AAE9-9AAD5B668009}'
 $location = 'HKLM:\Software\KoreanRomanIME'
 $install = $null
 try {
     if ($PreviousInstaller) {
         Install-Silently $PreviousInstaller
         $install = (Get-ItemProperty $location).InstallDir
-        $previousDll = (Get-Item $clsid).GetValue('')
+        $previousDll = (Get-Item $oldClsid).GetValue('')
         # Hold the old DLL open without write/delete sharing throughout the upgrade.
         $lock = [IO.File]::Open($previousDll, 'Open', 'Read', 'Read')
         Write-Host "Locked previous DLL: $previousDll"
@@ -34,6 +37,11 @@ try {
     $dll = "$payload\KoreanRomanTIP.dll"
     if ((Get-Item $clsid).GetValue('') -ne $dll -or $dll -eq $previousDll) { throw 'Unexpected COM server path' }
     Write-Host "Registered new DLL: $dll"
+    if ($PreviousInstaller -and (Test-Path $oldClsid)) { throw 'Old COM class is still registered' }
+    if ($KeyTest) {
+        & (Resolve-Path $KeyTest).Path $dll
+        if ($LASTEXITCODE -ne 0) { throw 'Native key callback test failed' }
+    }
     if (-not (Test-Path $tip)) { throw 'TSF registration missing' }
     if (-not (Test-Path "$payload\assets\dictionary-release.version")) { throw 'Dictionary manifest missing' }
     $shortcut = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Korean Roman IME Settings.lnk'

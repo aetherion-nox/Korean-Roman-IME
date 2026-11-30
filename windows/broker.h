@@ -24,7 +24,7 @@ struct Shortcuts {
     unsigned forms = ModifierCtrl | ModifierShift | VK_SPACE;
     unsigned candidate = ModifierCtrl | ModifierAlt | VK_SPACE;
     unsigned settings = ModifierCtrl | ModifierAlt | VK_OEM_COMMA;
-    unsigned fontSize = 22;
+    unsigned fontSize = 26;
 };
 
 Shortcuts ReadShortcuts();

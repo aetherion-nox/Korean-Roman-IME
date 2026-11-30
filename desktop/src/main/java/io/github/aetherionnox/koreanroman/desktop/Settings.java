@@ -35,16 +35,17 @@ final class Settings {
             showFrame();
             return;
         }
-        frame = new JFrame("Korean Roman IME Settings");
+        frame = new JFrame("Korean Roman IME Settings · Windows v0.1.4");
         frame.setDefaultCloseOperation(WindowConstants.HIDE_ON_CLOSE);
         var tabs = new JTabbedPane();
         tabs.addTab("词库与索引", dictionaries());
         tabs.addTab("输入与快捷键", input());
+        tabs.addTab("候选显示", appearance());
         tabs.addTab("自建词典", personal());
         frame.add(tabs);
         frame.setSize(700, 480);
         frame.setLocationByPlatform(true);
-        tabs.addChangeListener(event -> { if (tabs.getSelectedIndex() == 2) refresh(); });
+        tabs.addChangeListener(event -> { if (tabs.getSelectedIndex() == 3) refresh(); });
         refreshDictionary();
         showFrame();
         new Timer(750, event -> {
@@ -77,9 +78,6 @@ final class Settings {
         panel.add(new JLabel("活用语体"));
         panel.add(styles);
         Shortcuts saved = Shortcuts.load(engine.home);
-        var fontSize = new JSpinner(new SpinnerNumberModel(saved.fontSize(), 16, 34, 1));
-        panel.add(new JLabel("候选谚文字号"));
-        panel.add(fontSize);
         var forms = new JTextField(Shortcuts.label(saved.forms()));
         var candidate = new JTextField(Shortcuts.label(saved.candidate()));
         var settings = new JTextField(Shortcuts.label(saved.settings()));
@@ -89,21 +87,20 @@ final class Settings {
         panel.add(candidate);
         panel.add(new JLabel("打开设置"));
         panel.add(settings);
-        button(panel, "保存显示和快捷键", () -> {
+        button(panel, "保存快捷键", () -> {
             try {
                 var updated = new Shortcuts(Shortcuts.parse(forms.getText()),
-                        Shortcuts.parse(candidate.getText()), Shortcuts.parse(settings.getText()), (int) fontSize.getValue());
+                        Shortcuts.parse(candidate.getText()), Shortcuts.parse(settings.getText()), Shortcuts.load(engine.home).fontSize());
                 updated.save(engine.home);
                 forms.setText(Shortcuts.label(updated.forms()));
                 candidate.setText(Shortcuts.label(updated.candidate()));
                 settings.setText(Shortcuts.label(updated.settings()));
-                message("显示和快捷键已保存。");
+                message("快捷键已保存。");
             } catch (IllegalArgumentException | java.io.IOException error) {
                 message(error.getMessage());
             }
         });
         button(panel, "填入默认值", () -> {
-            fontSize.setValue(Shortcuts.DEFAULT_FONT);
             forms.setText(Shortcuts.label(Shortcuts.DEFAULT.forms()));
             candidate.setText(Shortcuts.label(Shortcuts.DEFAULT.candidate()));
             settings.setText(Shortcuts.label(Shortcuts.DEFAULT.settings()));
@@ -114,6 +111,37 @@ final class Settings {
         section.add(new JLabel("例如 Ctrl + Shift + Space、Ctrl + Tab、Alt + CapsLock。填写后点保存。"),
                 BorderLayout.SOUTH);
         return section;
+    }
+
+    private JPanel appearance() {
+        var panel = new JPanel();
+        panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
+        panel.setBorder(BorderFactory.createEmptyBorder(24, 24, 24, 24));
+        var label = new JLabel();
+        var preview = new JLabel("한글  한국어  공부하다");
+        var slider = new JSlider(12, 56, Shortcuts.load(engine.home).fontSize());
+        slider.setAlignmentX(0);
+        Runnable refresh = () -> {
+            label.setText("候选谚文字号  " + slider.getValue());
+            preview.setFont(preview.getFont().deriveFont((float) slider.getValue()));
+        };
+        slider.addChangeListener(event -> refresh.run());
+        panel.add(label);
+        panel.add(slider);
+        panel.add(preview);
+        var controls = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.LEADING, 0, 12));
+        controls.setAlignmentX(0);
+        button(controls, "保存字号", () -> {
+            Shortcuts old = Shortcuts.load(engine.home);
+            try {
+                new Shortcuts(old.forms(), old.candidate(), old.settings(), slider.getValue()).save(engine.home);
+            } catch (java.io.IOException error) {
+                message(error.getMessage());
+            }
+        });
+        panel.add(controls);
+        refresh.run();
+        return panel;
     }
 
     private void toggle(JPanel panel, String title, String key, boolean fallback) {

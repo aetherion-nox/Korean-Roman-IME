@@ -10,7 +10,7 @@ Unicode true
   !error "Set OUTPUT to the installer path"
 !endif
 !ifndef VERSION
-  !define VERSION "0.1.3"
+  !define VERSION "0.1.4"
 !endif
 
 Name "Korean Roman IME"
@@ -20,6 +20,7 @@ InstallDirRegKey HKLM "Software\KoreanRomanIME" "InstallDir"
 Var Payload
 Var Previous
 Var PreviousRoot
+Var PreviousProfile
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 VIProductVersion "${VERSION}.0"
@@ -49,6 +50,7 @@ FunctionEnd
 
 Section "Korean Roman IME"
   ReadRegStr $Previous HKLM "Software\KoreanRomanIME" "PayloadDir"
+  ReadRegStr $PreviousProfile HKLM "Software\KoreanRomanIME" "ProfileGeneration"
   ${If} $Previous == ""
     StrCpy $Previous $PreviousRoot
   ${EndIf}
@@ -76,6 +78,12 @@ Section "Korean Roman IME"
   ${AndIf} ${FileExists} "$Previous\KoreanRomanTIP.dll"
     ExecWait '"$SYSDIR\regsvr32.exe" /s "$Previous\KoreanRomanTIP.dll"'
   ${EndIf}
+  ${If} $0 == 0
+  ${AndIf} $PreviousProfile != "2"
+  ${AndIf} $Previous != ""
+  ${AndIf} ${FileExists} "$Previous\KoreanRomanTIP.dll"
+    ExecWait '"$SYSDIR\regsvr32.exe" /u /s "$Previous\KoreanRomanTIP.dll"'
+  ${EndIf}
   ${EnableX64FSRedirection}
   ${If} $0 != 0
     SetErrorLevel $0
@@ -83,6 +91,7 @@ Section "Korean Roman IME"
   ${EndIf}
   WriteRegStr HKLM "Software\KoreanRomanIME" "InstallDir" "$INSTDIR"
   WriteRegStr HKLM "Software\KoreanRomanIME" "PayloadDir" "$Payload"
+  WriteRegStr HKLM "Software\KoreanRomanIME" "ProfileGeneration" "2"
   SetOutPath "$INSTDIR"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\KoreanRomanIME" "DisplayName" "Korean Roman IME"

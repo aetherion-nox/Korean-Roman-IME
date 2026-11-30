@@ -116,12 +116,17 @@ bool GetString(SOCKET socket, std::wstring& result) {
                                result.data(), length) == length;
 }
 
-std::optional<Reply> Exchange(const std::filesystem::path& user, const Request& request) {
+std::optional<Reply> Exchange(const std::filesystem::path& user, const Request& request, bool legacy = false, bool* connected = nullptr) {
     unsigned port = 0;
     std::string token;
-    if (!(std::ifstream(user / L"engine.endpoint") >> port >> token)
+    std::ifstream endpoint(user / L"engine.endpoint");
+    if (!(endpoint >> port >> token)
         || port == 0 || port > 65535 || token.size() != 64
         || token.find_first_not_of("0123456789abcdef") != std::string::npos) return std::nullopt;
+    std::string version;
+    endpoint >> version;
+    if (request.operation != 5 && version != "0.1.4") return std::nullopt;
+    if (legacy && version == "0.1.4") return std::nullopt;
     Socket socket;
     if (socket.handle == INVALID_SOCKET) return std::nullopt;
     const DWORD timeout = request.operation == 7 ? 9000 : 1400;
@@ -134,6 +139,7 @@ std::optional<Reply> Exchange(const std::filesystem::path& user, const Request& 
     address.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     if (connect(socket.handle, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0)
         return std::nullopt;
+    if (connected) *connected = true;
     if (!PutInt(socket.handle, 1) || !PutString(socket.handle, token) || !PutInt(socket.handle, request.operation))
         return std::nullopt;
     if (request.operation != 3 && request.operation != 5 && request.operation != 7
@@ -173,8 +179,8 @@ Shortcuts ReadShortcuts() {
     if (file >> forms >> candidate >> settings && forms > 0 && forms <= 0x7ff
         && candidate > 0 && candidate <= 0x7ff && settings > 0 && settings <= 0x7ff
         && forms != candidate && candidate != settings && forms != settings) {
-        unsigned size = 22;
-        if (file >> size && size >= 16 && size <= 34) return {forms, candidate, settings, size};
+        unsigned size = 26;
+        if (file >> size && size >= 12 && size <= 56) return {forms, candidate, settings, size};
         return {forms, candidate, settings};
     }
     return keys;
@@ -194,11 +200,20 @@ std::optional<Reply> AskBroker(HMODULE module, const Request& request, std::stop
     auto user = UserDirectory();
     auto installation = ActivePayload(module);
     if (user.empty() || installation.empty()) return std::nullopt;
-    if (auto result = Exchange(user, request)) return result;
-    if (request.operation == 5 || stop.stop_requested() || !StartEngine(installation, user)) return std::nullopt;
+    bool connected = false;
+    if (auto result = Exchange(user, request, false, &connected)) return result;
+    if (connected || request.operation == 5 || stop.stop_requested()) return std::nullopt;
+    Request shutdown;
+    shutdown.operation = 5;
+    if (Exchange(user, shutdown, true)) {
+        // The old engine acknowledges before releasing its per-user lock.
+        std::this_thread::sleep_for(150ms);
+    }
+    if (!StartEngine(installation, user)) return std::nullopt;
     for (int i = 0; i < 60 && !stop.stop_requested(); ++i) {
         std::this_thread::sleep_for(100ms);
-        if (auto result = Exchange(user, request)) return result;
+        if (auto result = Exchange(user, request, false, &connected)) return result;
+        if (connected) return std::nullopt;
     }
     return std::nullopt;
 }

@@ -21,8 +21,8 @@
 #include <utility>
 
 namespace {
-constexpr CLSID ServiceId{0xcffd653c, 0x7de8, 0x4267, {0x88,0x63,0xb6,0x2a,0x4f,0x96,0xc7,0x83}};
-constexpr GUID ProfileId{0x451af125, 0x0a46, 0x46a0, {0x80,0x20,0x87,0x25,0xe4,0x8f,0xcc,0x77}};
+constexpr CLSID ServiceId{0xf0303ca7, 0xda96, 0x4eb2, {0xaa,0xe9,0x9a,0xad,0x5b,0x66,0x80,0x09}};
+constexpr GUID ProfileId{0x171d3698, 0x0eb7, 0x4a4e, {0xbd,0x62,0xca,0x66,0x51,0x06,0xac,0x94}};
 constexpr LANGID Korean = MAKELANGID(LANG_KOREAN, SUBLANG_KOREAN);
 constexpr wchar_t DisplayName[] = L"Korean Roman IME";
 constexpr wchar_t WindowClass[] = L"KoreanRomanIME.Candidates.cffd653c";
@@ -154,7 +154,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     std::wstring input, rendered;
     std::vector<Option> options, baseOptions;
     int baseSelection = 0;
-    bool english = false, jamo = false, shiftTap = false;
+    bool english = false, jamo = false, shiftTap = false, shiftHeld = false;
     unsigned generation = 0;
     Shortcuts shortcuts;
     ULONGLONG nextShortcutRead = 0;
@@ -311,7 +311,8 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         awaiting = partial;
         auto& answer = envelope->second;
         if (!answer) {
-            if (pendingCommit) finish(rendered + suffix);
+            if (pendingCommit) finish(selectedText() + suffix);
+            else if (!options.empty() && deferredMenu) openMenu(std::exchange(deferredMenu, 0));
             return;
         }
         bool menuReply = envelope->first.operation == 2 || envelope->first.operation == 6 || envelope->first.operation == 9;
@@ -325,9 +326,15 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             baseOptions = std::move(options);
             baseSelection = selection;
         }
+        const auto previousLabel = !menuReply && !options.empty() ? options[selection].label : L"";
         menu = menuReply;
         options = std::move(answer->options);
         selection = 0;
+        if (!previousLabel.empty()) {
+            auto previous = std::find_if(options.begin(), options.end(),
+                [&](const Option& candidate) { return candidate.label == previousLabel; });
+            if (previous != options.end()) selection = static_cast<int>(previous - options.begin());
+        }
         if (deferredDigit >= 0 && deferredDigit < static_cast<int>(options.size()))
             selection = deferredDigit;
         deferredDigit = -1;
@@ -358,11 +365,12 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         showCandidates();
     }
 
-    int firstRow() const { return selection / PageSize * PageSize; }
+    int pageSize = PageSize;
+    int firstRow() const { return selection / pageSize * pageSize; }
 
     void showCandidates() {
+        refreshPreferences();
         if (!foreground || !hasAnchor || options.empty() || input.empty()) { ShowWindow(window, SW_HIDE); return; }
-        int visible = std::min(PageSize, static_cast<int>(options.size()) - firstRow());
         UINT dpi = GetDpiForWindow(window);
         const int scale = dpi ? dpi : 96;
         rowHeight = MulDiv(static_cast<int>(shortcuts.fontSize) + 14, scale, 96);
@@ -370,6 +378,8 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         MONITORINFO info{sizeof(info)};
         GetMonitorInfoW(MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST), &info);
         int width = std::min<int>(MulDiv(375, dpi ? dpi : 96, 96), info.rcWork.right - info.rcWork.left);
+        pageSize = std::clamp(static_cast<int>(info.rcWork.bottom - info.rcWork.top - panelHeader) / rowHeight, 1, PageSize);
+        int visible = std::min(pageSize, static_cast<int>(options.size()) - firstRow());
         int height = rowHeight * visible + panelHeader;
         if (width <= 0 || height <= 0) return;
         int x = std::clamp(static_cast<int>(anchor.left), static_cast<int>(info.rcWork.left),
@@ -400,7 +410,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
                       DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
         }
         int first = firstRow();
-        int count = std::min(PageSize, static_cast<int>(options.size()) - first);
+        int count = std::min(pageSize, static_cast<int>(options.size()) - first);
         for (int i = 0; i < count; ++i) {
             RECT row{0, panelHeader + i * rowHeight, area.right, panelHeader + (i + 1) * rowHeight};
             bool active = first + i == selection;
@@ -489,14 +499,17 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             || (key >= VK_LSHIFT && key <= VK_RMENU);
     }
 
+    void refreshPreferences() {
+        auto now = GetTickCount64();
+        if (now < nextShortcutRead) return;
+        shortcuts = ReadShortcuts();
+        nextShortcutRead = now + 750;
+    }
+
     unsigned shortcut(WPARAM key) {
         if (modifierKey(key) || key > 255 || GetKeyState(VK_LWIN) < 0 || GetKeyState(VK_RWIN) < 0
             || GetKeyState(VK_RMENU) < 0) return 0;
-        auto now = GetTickCount64();
-        if (now >= nextShortcutRead) {
-            shortcuts = ReadShortcuts();
-            nextShortcutRead = now + 750;
-        }
+        refreshPreferences();
         auto chord = static_cast<unsigned>(key);
         if (GetKeyState(VK_CONTROL) < 0) chord |= ModifierCtrl;
         if (GetKeyState(VK_MENU) < 0) chord |= ModifierAlt;
@@ -510,8 +523,9 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
 
     bool wants(ITfContext* target, WPARAM key, LPARAM lparam) {
         if (blocked(target)) return false;
-        if (shortcut(key)) return true;
+        if (shiftKey(key)) return true;
         if (english) return false;
+        if (shortcut(key)) return true;
         if (key == VK_CAPITAL && !commandModified() && GetKeyState(VK_SHIFT) >= 0) return true;
         if (commandModified() || modifierKey(key)) return false;
         if (key >= 'A' && key <= 'Z') return !character(key, lparam).empty();
@@ -523,6 +537,13 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     }
 
     bool process(ITfContext* target, WPARAM key, LPARAM lparam) {
+        if (shiftKey(key)) {
+            if ((lparam & (1L << 30)) == 0) {
+                shiftTap = !shiftHeld && !commandModified();
+                shiftHeld = true;
+            }
+            return true;
+        }
         unsigned action = shortcut(key);
         if (action == 7) {
             if ((lparam & (1L << 30)) == 0) StartSettings(module);
@@ -666,10 +687,7 @@ public:
     HRESULT STDMETHODCALLTYPE OnTestKeyDown(ITfContext* target, WPARAM key, LPARAM flags, BOOL* eaten) override {
         if (!eaten) return E_POINTER;
         try {
-            if (shiftKey(key)) {
-                if ((flags & (1L << 30)) == 0)
-                    shiftTap = !blocked(target) && !commandModified() && !shiftTap;
-            } else shiftTap = false;
+            if (!shiftKey(key)) shiftTap = false;
             *eaten = wants(target, key, flags);
         } catch (...) { *eaten = FALSE; }
         return S_OK;
@@ -686,14 +704,15 @@ public:
     }
     HRESULT STDMETHODCALLTYPE OnTestKeyUp(ITfContext* target, WPARAM key, LPARAM, BOOL* eaten) override {
         if (!eaten) return E_POINTER;
-        *eaten = shiftKey(key) && shiftTap && !commandModified() && !blocked(target);
+        *eaten = shiftKey(key) && shiftHeld && !blocked(target);
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE OnKeyUp(ITfContext* target, WPARAM key, LPARAM flags, BOOL* eaten) override {
         HRESULT result = OnTestKeyUp(target, key, flags, eaten);
         if (SUCCEEDED(result) && *eaten) {
-            shiftTap = false;
-            if (input.empty() || finish(selectedText())) english = !english;
+            const bool toggle = shiftTap && !commandModified();
+            shiftHeld = shiftTap = false;
+            if (toggle && (input.empty() || finish(selectedText()))) english = !english;
         }
         return result;
     }
@@ -704,7 +723,7 @@ public:
     }
     HRESULT STDMETHODCALLTYPE OnSetFocus(BOOL foreground) override {
         this->foreground = foreground != FALSE;
-        if (!this->foreground) shiftTap = false;
+        if (!this->foreground) shiftTap = shiftHeld = false;
         if (!this->foreground) ShowWindow(window, SW_HIDE);
         return S_OK;
     }
