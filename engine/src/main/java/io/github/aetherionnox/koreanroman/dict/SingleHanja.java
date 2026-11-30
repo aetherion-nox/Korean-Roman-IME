@@ -12,6 +12,7 @@ import java.io.InputStreamReader;
 import java.nio.charset.Charset;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -64,11 +65,11 @@ final class SingleHanja {
         for (int i = 0; i < korean.length(); i++) {
             if (!Hangul.isSyllable(korean.charAt(i))) continue;
             list.add(new Reading(order, new Candidate(0, 0, korean.substring(i, i + 1),
-                    "", "", "", "", "", "", List.of(segment))));
+                    "", "", "", "", "", "", Collections.singletonList(segment))));
         }
     }
 
     List<Candidate> find(String key) {
-        return candidates.getOrDefault(key, List.of());
+        return candidates.getOrDefault(key, Collections.emptyList());
     }
 }
