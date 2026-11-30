@@ -32,8 +32,12 @@ final class Engine {
 
     synchronized Result query(String raw, int selection, boolean menu, String expected, boolean useDictionary,
                               boolean formsOnly) {
+        return query(raw, selection, menu, expected, useDictionary, formsOnly, false, false);
+    }
+
+    synchronized Result query(String raw, int selection, boolean menu, String expected, boolean useDictionary,
+                              boolean formsOnly, boolean jamo, boolean meaningfulOnly) {
         Romanizer.Scheme scheme = settings.getBoolean("moe", false) ? Romanizer.Scheme.MOE1959 : Romanizer.Scheme.RR2000;
-        boolean jamo = settings.getBoolean("jamo", false);
         boolean roman = settings.getBoolean("roman", true);
         boolean pinyin = settings.getBoolean("pinyin", true);
         boolean loan = settings.getBoolean("loan", true);
@@ -75,6 +79,8 @@ final class Engine {
                     ? optionsFor(rows.get(selection).candidate(), hits, raw, mechanical, scheme, mode,
                             state.revision(), jamo, formsOnly)
                     : List.of();
+            if (meaningfulOnly && options.size() == 1 && options.get(0).label().startsWith("谚文 · "))
+                options = List.of();
         }
         return new Result(composition, options, dictionary.isBusy());
     }
@@ -90,7 +96,12 @@ final class Engine {
         }
         if (!formsOnly) {
             options.add(new Option("谚文 · " + surface, surface));
-            if (!item.origin().isEmpty()) options.add(new Option("词源 · " + item.origin(), item.origin()));
+            if (!item.origin().isEmpty()) {
+                String origin = item.origin();
+                options.add(new Option("词源 · " + origin, origin));
+                options.add(new Option("谚文及词源 · " + surface + "(" + origin + ")", surface + "(" + origin + ")"));
+                options.add(new Option("词源及谚文 · " + origin + "(" + surface + ")", origin + "(" + surface + ")"));
+            }
         }
         Candidate predicate = item;
         if (item.segments().isEmpty() && surface.equals(mechanical)) {

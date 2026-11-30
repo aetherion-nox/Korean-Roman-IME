@@ -35,6 +35,12 @@ public class DictionaryEngineTest {
             assertTrue(engine.query("hada", 0, true, "过期候选", true, true).options().isEmpty());
             var noun = engine.query("bada", -1, false, "");
             assertTrue(engine.query("bada", 0, true, noun.options().get(0).label(), true, true).options().isEmpty());
+            assertTrue(engine.query("hada", 0, true, offline.options().get(0).label(), true, false,
+                    false, true).options().stream().anyMatch(option -> option.output().equals("해요")));
+            assertTrue(engine.query("bada", 0, true, noun.options().get(0).label(), true, false,
+                    false, true).options().isEmpty());
+            assertEquals(Romanizer.standalone("gada", Romanizer.Scheme.RR2000),
+                    engine.query("gada", -1, false, "", false, false, true, false).composition());
             Engine.Result ending = engine.query("da", -1, false, "");
             assertTrue(engine.query("da", 0, true, ending.options().get(0).label())
                     .options().stream().anyMatch(option -> option.output().equals("으니까")));

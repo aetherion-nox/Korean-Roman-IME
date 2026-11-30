@@ -14,7 +14,7 @@ import javax.swing.SwingUtilities;
 public final class Main {
     private static final int PROTOCOL = 1;
     private static final int QUERY = 1, MENU = 2, SETTINGS = 3, COMPOSE = 4, SHUTDOWN = 5,
-            CONJUGATE = 6, OPEN_SETTINGS = 7;
+            CONJUGATE = 6, OPEN_SETTINGS = 7, JAMO = 8, CANDIDATE_ACTIONS = 9;
     private Main() {}
 
     private static Settings settingsWindow;
@@ -98,13 +98,15 @@ public final class Main {
                 output.flush();
                 Files.deleteIfExists(root.resolve("engine.endpoint"));
                 System.exit(0);
-            } else if (operation == QUERY || operation == MENU || operation == COMPOSE || operation == CONJUGATE) {
+            } else if (operation == QUERY || operation == MENU || operation == COMPOSE || operation == CONJUGATE
+                    || operation == JAMO || operation == CANDIDATE_ACTIONS) {
                 String raw = read(input, 640);
                 int selection = input.readInt();
                 String expected = read(input, 4096);
                 if (raw.length() > 160) return;
-                Engine.Result result = engine.query(raw, selection, operation == MENU || operation == CONJUGATE,
-                        expected, operation != COMPOSE, operation == CONJUGATE);
+                Engine.Result result = engine.query(raw, selection, operation == MENU || operation == CONJUGATE
+                        || operation == CANDIDATE_ACTIONS, expected, operation != COMPOSE && operation != JAMO,
+                        operation == CONJUGATE, operation == JAMO, operation == CANDIDATE_ACTIONS);
                 output.writeInt(PROTOCOL);
                 write(output, result.composition());
                 output.writeInt(118); // Legacy field for a Windows host that still has the old DLL loaded.

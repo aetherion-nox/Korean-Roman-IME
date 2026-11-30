@@ -172,8 +172,11 @@ Shortcuts ReadShortcuts() {
     unsigned forms, candidate, settings;
     if (file >> forms >> candidate >> settings && forms > 0 && forms <= 0x7ff
         && candidate > 0 && candidate <= 0x7ff && settings > 0 && settings <= 0x7ff
-        && forms != candidate && candidate != settings && forms != settings)
+        && forms != candidate && candidate != settings && forms != settings) {
+        unsigned size = 22;
+        if (file >> size && size >= 16 && size <= 34) return {forms, candidate, settings, size};
         return {forms, candidate, settings};
+    }
     return keys;
 }
 

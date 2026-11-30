@@ -16,9 +16,9 @@ public class ShortcutsTest {
         assertEquals(0x520, Shortcuts.parse("Control + Shift + Space"));
         assertEquals(0x3bc, Shortcuts.parse("Ctrl + Alt + ,"));
         var keys = new Shortcuts(Shortcuts.parse("Ctrl + Tab"), Shortcuts.parse("Alt + CapsLock"),
-                Shortcuts.parse("Shift + F10"));
+                Shortcuts.parse("Shift + F10"), 28);
         keys.save(root);
-        assertEquals("265 532 1145\n", java.nio.file.Files.readString(root.resolve("shortcuts.txt")));
+        assertEquals("265 532 1145 28\n", java.nio.file.Files.readString(root.resolve("shortcuts.txt")));
         assertEquals(keys, Shortcuts.load(root));
         assertEquals("Alt + CapsLock", Shortcuts.label(keys.candidate()));
     }

@@ -64,7 +64,6 @@ final class Settings {
     private JPanel input() {
         var panel = new JPanel(new GridLayout(0, 2, 6, 6));
         toggle(panel, "1959 式", "moe", false);
-        toggle(panel, "独立字母模式", "jamo", false);
         toggle(panel, "韩语罗马字", "roman", true);
         toggle(panel, "汉语拼音", "pinyin", true);
         toggle(panel, "外来语原文", "loan", true);
@@ -78,6 +77,9 @@ final class Settings {
         panel.add(new JLabel("活用语体"));
         panel.add(styles);
         Shortcuts saved = Shortcuts.load(engine.home);
+        var fontSize = new JSpinner(new SpinnerNumberModel(saved.fontSize(), 16, 34, 1));
+        panel.add(new JLabel("候选谚文字号"));
+        panel.add(fontSize);
         var forms = new JTextField(Shortcuts.label(saved.forms()));
         var candidate = new JTextField(Shortcuts.label(saved.candidate()));
         var settings = new JTextField(Shortcuts.label(saved.settings()));
@@ -87,20 +89,21 @@ final class Settings {
         panel.add(candidate);
         panel.add(new JLabel("打开设置"));
         panel.add(settings);
-        button(panel, "保存快捷键", () -> {
+        button(panel, "保存显示和快捷键", () -> {
             try {
                 var updated = new Shortcuts(Shortcuts.parse(forms.getText()),
-                        Shortcuts.parse(candidate.getText()), Shortcuts.parse(settings.getText()));
+                        Shortcuts.parse(candidate.getText()), Shortcuts.parse(settings.getText()), (int) fontSize.getValue());
                 updated.save(engine.home);
                 forms.setText(Shortcuts.label(updated.forms()));
                 candidate.setText(Shortcuts.label(updated.candidate()));
                 settings.setText(Shortcuts.label(updated.settings()));
-                message("快捷键已保存。");
+                message("显示和快捷键已保存。");
             } catch (IllegalArgumentException | java.io.IOException error) {
                 message(error.getMessage());
             }
         });
         button(panel, "填入默认值", () -> {
+            fontSize.setValue(Shortcuts.DEFAULT_FONT);
             forms.setText(Shortcuts.label(Shortcuts.DEFAULT.forms()));
             candidate.setText(Shortcuts.label(Shortcuts.DEFAULT.candidate()));
             settings.setText(Shortcuts.label(Shortcuts.DEFAULT.settings()));

@@ -152,7 +152,9 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     Worker worker;
 
     std::wstring input, rendered;
-    std::vector<Option> options;
+    std::vector<Option> options, baseOptions;
+    int baseSelection = 0;
+    bool english = false, jamo = false, shiftTap = false;
     unsigned generation = 0;
     Shortcuts shortcuts;
     ULONGLONG nextShortcutRead = 0;
@@ -163,7 +165,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     std::wstring suffix;
     RECT anchor{};
     bool hasAnchor = false;
-    int rowHeight = 28;
+    int rowHeight = 36, panelHeader = 0;
 
     template<class Action>
     HRESULT edit(ITfContext* target, DWORD flags, Action&& action) {
@@ -258,6 +260,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         input.clear();
         rendered.clear();
         options.clear();
+        baseOptions.clear();
         suffix.clear();
         context = {};
         composition = {};
@@ -286,14 +289,15 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         menu = false;
         deferredMenu = 0;
         options.clear();
+        baseOptions.clear();
         selection = 0;
         awaiting = true;
-        worker.send({++generation, 1, input, -1, {}});
+        worker.send({++generation, jamo ? 8u : 1u, input, -1, {}});
         ShowWindow(window, SW_HIDE);
     }
 
     void openMenu(unsigned operation) {
-        if (menu || pendingCommit) return;
+        if (menu || jamo || pendingCommit) return;
         if (awaiting) { deferredMenu = operation; return; }
         if (options.empty()) return;
         awaiting = true;
@@ -310,11 +314,16 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             if (pendingCommit) finish(rendered + suffix);
             return;
         }
-        bool menuReply = envelope->first.operation == 2 || envelope->first.operation == 6;
+        bool menuReply = envelope->first.operation == 2 || envelope->first.operation == 6 || envelope->first.operation == 9;
         if (menuReply && answer->options.empty()) {
             deferredMenu = 0;
-            showCandidates();
+            if (pendingCommit) finish(selectedText() + suffix);
+            else showCandidates();
             return;
+        }
+        if (menuReply) {
+            baseOptions = std::move(options);
+            baseSelection = selection;
         }
         menu = menuReply;
         options = std::move(answer->options);
@@ -355,11 +364,13 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         if (!foreground || !hasAnchor || options.empty() || input.empty()) { ShowWindow(window, SW_HIDE); return; }
         int visible = std::min(PageSize, static_cast<int>(options.size()) - firstRow());
         UINT dpi = GetDpiForWindow(window);
-        rowHeight = MulDiv(28, dpi ? dpi : 96, 96);
+        const int scale = dpi ? dpi : 96;
+        rowHeight = MulDiv(static_cast<int>(shortcuts.fontSize) + 14, scale, 96);
+        panelHeader = menu ? MulDiv(28, scale, 96) : 0;
         MONITORINFO info{sizeof(info)};
         GetMonitorInfoW(MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST), &info);
         int width = std::min<int>(MulDiv(375, dpi ? dpi : 96, 96), info.rcWork.right - info.rcWork.left);
-        int height = rowHeight * visible;
+        int height = rowHeight * visible + panelHeader;
         if (width <= 0 || height <= 0) return;
         int x = std::clamp(static_cast<int>(anchor.left), static_cast<int>(info.rcWork.left),
                            static_cast<int>(info.rcWork.right - width));
@@ -377,25 +388,56 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         FillRect(canvas, &area, GetSysColorBrush(COLOR_WINDOW));
         HGDIOBJ oldFont = SelectObject(canvas, GetStockObject(DEFAULT_GUI_FONT));
         SetBkMode(canvas, TRANSPARENT);
+        UINT dpi = GetDpiForWindow(window);
+        int scale = dpi ? dpi : 96;
+        HFONT large = CreateFontW(-MulDiv(shortcuts.fontSize, scale, 96), 0, 0, 0, FW_SEMIBOLD,
+                                  FALSE, FALSE, FALSE, DEFAULT_CHARSET, OUT_DEFAULT_PRECIS,
+                                  CLIP_DEFAULT_PRECIS, CLEARTYPE_QUALITY, DEFAULT_PITCH, L"Malgun Gothic");
+        if (menu) {
+            RECT heading{10, 0, area.right - 9, panelHeader};
+            SetTextColor(canvas, GetSysColor(COLOR_WINDOWTEXT));
+            DrawTextW(canvas, L"候选操作 · ↑↓ 选择  Enter 提交  Esc 返回", -1, &heading,
+                      DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+        }
         int first = firstRow();
         int count = std::min(PageSize, static_cast<int>(options.size()) - first);
         for (int i = 0; i < count; ++i) {
-            RECT row{0, i * rowHeight, area.right, (i + 1) * rowHeight};
+            RECT row{0, panelHeader + i * rowHeight, area.right, panelHeader + (i + 1) * rowHeight};
             bool active = first + i == selection;
             FillRect(canvas, &row, GetSysColorBrush(active ? COLOR_HIGHLIGHT : COLOR_WINDOW));
             SetTextColor(canvas, GetSysColor(active ? COLOR_HIGHLIGHTTEXT : COLOR_WINDOWTEXT));
             row.left += 8;
             row.right -= 7;
-            auto text = std::to_wstring(i + 1) + L"  " + options[first + i].label;
-            DrawTextW(canvas, text.c_str(), -1, &row, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+            constexpr UINT style = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX;
+            const auto& label = options[first + i].label;
+            auto separator = label.find(L" · ");
+            auto meta = separator == std::wstring::npos ? std::wstring{} :
+                menu ? label.substr(0, separator) : label.substr(separator + 3);
+            auto text = separator == std::wstring::npos ? label :
+                menu ? label.substr(separator + 3) : label.substr(0, separator);
+            auto number = std::to_wstring(i + 1);
+            RECT badge = row;
+            badge.right = badge.left + MulDiv(21, scale, 96);
+            DrawTextW(canvas, number.c_str(), -1, &badge, style);
+            row.left = badge.right;
+            if (!meta.empty()) {
+                RECT detail = row;
+                detail.left = row.left + (row.right - row.left) * 2 / 3;
+                DrawTextW(canvas, meta.c_str(), -1, &detail, style);
+                row.right = detail.left - MulDiv(8, scale, 96);
+            }
+            HGDIOBJ normal = large ? SelectObject(canvas, large) : nullptr;
+            DrawTextW(canvas, text.c_str(), -1, &row, style);
+            if (normal) SelectObject(canvas, normal);
         }
         SelectObject(canvas, oldFont);
+        if (large) DeleteObject(large);
         EndPaint(window, &paint);
     }
 
     void chooseMouse(int y, bool right) {
-        if (y < 0 || awaiting) return;
-        int row = firstRow() + y / rowHeight;
+        if (y < panelHeader || awaiting) return;
+        int row = firstRow() + (y - panelHeader) / rowHeight;
         if (row >= static_cast<int>(options.size())) return;
         selection = row;
         if (right) openMenu(2); else finish(selectedText());
@@ -423,7 +465,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
 
     static std::wstring character(WPARAM key, LPARAM lparam) {
         if (key >= 'A' && key <= 'Z') {
-            bool uppercase = (GetKeyState(VK_SHIFT) < 0) != ((GetKeyState(VK_CAPITAL) & 1) != 0);
+            bool uppercase = GetKeyState(VK_SHIFT) < 0;
             return std::wstring(1, static_cast<wchar_t>(uppercase ? key : key + (L'a' - L'A')));
         }
         BYTE keyboard[256]{};
@@ -436,6 +478,10 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
 
     static bool commandModified() {
         return (GetKeyState(VK_CONTROL) | GetKeyState(VK_MENU) | GetKeyState(VK_LWIN) | GetKeyState(VK_RWIN)) < 0;
+    }
+
+    static bool shiftKey(WPARAM key) {
+        return key == VK_SHIFT || key == VK_LSHIFT || key == VK_RSHIFT;
     }
 
     static bool modifierKey(WPARAM key) {
@@ -465,6 +511,8 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     bool wants(ITfContext* target, WPARAM key, LPARAM lparam) {
         if (blocked(target)) return false;
         if (shortcut(key)) return true;
+        if (english) return false;
+        if (key == VK_CAPITAL && !commandModified() && GetKeyState(VK_SHIFT) >= 0) return true;
         if (commandModified() || modifierKey(key)) return false;
         if (key >= 'A' && key <= 'Z') return !character(key, lparam).empty();
         if (input.empty()) return false;
@@ -483,8 +531,18 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         if (context && target != context.get()) {
             if (!finish(rendered)) return false;
         }
+        if (key == VK_CAPITAL && !action) {
+            if ((lparam & (1L << 30)) == 0 && (input.empty() || finish(selectedText()))) jamo = !jamo;
+            return true;
+        }
         if (key == VK_ESCAPE) {
-            if (menu) { refresh(); return true; }
+            if (menu) {
+                options = std::move(baseOptions);
+                selection = baseSelection;
+                menu = false;
+                showCandidates();
+                return true;
+            }
             return finish(L"");
         }
         if (action) { openMenu(action); return true; }
@@ -496,7 +554,11 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             }
             return true;
         }
-        if (key == VK_RETURN || key == VK_SPACE) {
+        if (key == VK_SPACE) {
+            if (!menu && !jamo) openMenu(9);
+            return true;
+        }
+        if (key == VK_RETURN) {
             if (awaiting && !menu) { pendingCommit = true; suffix.clear(); return true; }
             return finish(selectedText());
         }
@@ -603,7 +665,13 @@ public:
 
     HRESULT STDMETHODCALLTYPE OnTestKeyDown(ITfContext* target, WPARAM key, LPARAM flags, BOOL* eaten) override {
         if (!eaten) return E_POINTER;
-        try { *eaten = wants(target, key, flags); } catch (...) { *eaten = FALSE; }
+        try {
+            if (shiftKey(key)) {
+                if ((flags & (1L << 30)) == 0)
+                    shiftTap = !blocked(target) && !commandModified() && !shiftTap;
+            } else shiftTap = false;
+            *eaten = wants(target, key, flags);
+        } catch (...) { *eaten = FALSE; }
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE OnKeyDown(ITfContext* target, WPARAM key, LPARAM flags, BOOL* eaten) override {
@@ -616,13 +684,18 @@ public:
         } catch (...) { }
         return S_OK;
     }
-    HRESULT STDMETHODCALLTYPE OnTestKeyUp(ITfContext*, WPARAM, LPARAM, BOOL* eaten) override {
+    HRESULT STDMETHODCALLTYPE OnTestKeyUp(ITfContext* target, WPARAM key, LPARAM, BOOL* eaten) override {
         if (!eaten) return E_POINTER;
-        *eaten = FALSE;
+        *eaten = shiftKey(key) && shiftTap && !commandModified() && !blocked(target);
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE OnKeyUp(ITfContext* target, WPARAM key, LPARAM flags, BOOL* eaten) override {
-        return OnTestKeyUp(target, key, flags, eaten);
+        HRESULT result = OnTestKeyUp(target, key, flags, eaten);
+        if (SUCCEEDED(result) && *eaten) {
+            shiftTap = false;
+            if (input.empty() || finish(selectedText())) english = !english;
+        }
+        return result;
     }
     HRESULT STDMETHODCALLTYPE OnPreservedKey(ITfContext*, REFGUID, BOOL* eaten) override {
         if (!eaten) return E_POINTER;
@@ -631,6 +704,7 @@ public:
     }
     HRESULT STDMETHODCALLTYPE OnSetFocus(BOOL foreground) override {
         this->foreground = foreground != FALSE;
+        if (!this->foreground) shiftTap = false;
         if (!this->foreground) ShowWindow(window, SW_HIDE);
         return S_OK;
     }

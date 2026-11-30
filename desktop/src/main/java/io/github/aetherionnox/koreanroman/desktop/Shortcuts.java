@@ -8,7 +8,7 @@ import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 
-record Shortcuts(int forms, int candidate, int settings) {
+record Shortcuts(int forms, int candidate, int settings, int fontSize) {
     private static final int CTRL = 0x100, ALT = 0x200, SHIFT = 0x400;
     private static final Map<String, Integer> KEYS = new LinkedHashMap<>();
     static {
@@ -24,7 +24,12 @@ record Shortcuts(int forms, int candidate, int settings) {
     }
     static final Shortcuts DEFAULT = new Shortcuts(CTRL | SHIFT | 0x20, CTRL | ALT | 0x20, CTRL | ALT | 0xbc);
 
+    static final int DEFAULT_FONT = 22;
+
+    Shortcuts(int forms, int candidate, int settings) { this(forms, candidate, settings, DEFAULT_FONT); }
+
     Shortcuts {
+        if (fontSize < 16 || fontSize > 34) throw new IllegalArgumentException("候选字号须为 16 到 34。");
         if (forms == candidate || forms == settings || candidate == settings)
             throw new IllegalArgumentException("三个快捷键必须不同。");
         validate(forms);
@@ -86,8 +91,9 @@ record Shortcuts(int forms, int candidate, int settings) {
     static Shortcuts load(Path root) {
         try {
             String[] values = Files.readString(root.resolve("shortcuts.txt")).trim().split("\\s+");
-            if (values.length == 3)
-                return new Shortcuts(Integer.parseInt(values[0]), Integer.parseInt(values[1]), Integer.parseInt(values[2]));
+            if (values.length == 3 || values.length == 4)
+                return new Shortcuts(Integer.parseInt(values[0]), Integer.parseInt(values[1]),
+                        Integer.parseInt(values[2]), values.length == 4 ? Integer.parseInt(values[3]) : DEFAULT_FONT);
         } catch (IOException | IllegalArgumentException unavailable) {
             // Use defaults if there is no usable configuration.
         }
@@ -97,7 +103,7 @@ record Shortcuts(int forms, int candidate, int settings) {
     void save(Path root) throws IOException {
         Path temporary = Files.createTempFile(root, "shortcuts-", ".txt");
         try {
-            Files.writeString(temporary, forms + " " + candidate + " " + settings + "\n");
+            Files.writeString(temporary, forms + " " + candidate + " " + settings + " " + fontSize + "\n");
             Files.move(temporary, root.resolve("shortcuts.txt"),
                     StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         } finally {
