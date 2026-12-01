@@ -340,7 +340,7 @@ public final class RomanImeService extends InputMethodService {
     private Request request() {
         DictionaryStore.State state = dictionary.state();
         if (prefs.flag("strict", false) || (!pastedWord && (prefs.flag("jamo", false) || english))
-                || protectedField || !dictionary.hasSearchableWords() || raw.length() == 0) return null;
+                || protectedField || (!dictionary.hasSearchableWords() && !dictionary.hasFastHanja()) || raw.length() == 0) return null;
         String text = java.text.Normalizer.normalize(raw, java.text.Normalizer.Form.NFC);
         boolean hangul = text.codePoints().anyMatch(Hangul::isSyllable);
         return new Request(text, prefs.scheme(), hangul || prefs.flag("roman", true),
@@ -353,13 +353,30 @@ public final class RomanImeService extends InputMethodService {
         searchSignal = signal;
         reads.execute(() -> {
             if (request.generation != generation) return;
+            List<DictionaryStore.Hit> fast = dictionary.findFastHanja(request.text, request.pinyin);
+            if (!exactOnly) {
+                try {
+                    fast = dictionary.findFastHanja(request.text, request.pinyin, request.japanese, request.fuzzy, signal);
+                } catch (RuntimeException unavailable) {
+                    if (signal.isCanceled()) return;
+                    android.util.Log.w("RomanIME", "Fast Japanese lookup failed", unavailable);
+                }
+                List<DictionaryStore.Hit> preview = fast;
+                if (!preview.isEmpty()) main.post(() -> {
+                    if (request.generation != generation || signal.isCanceled()) return;
+                    if (dictionary.state().revision() == request.revision && !hits.equals(preview)) {
+                        hits = preview;
+                        display();
+                    }
+                });
+            }
             List<DictionaryStore.Hit> result;
             try {
                 result = dictionary.find(request.text, request.scheme, request.roman, request.pinyin,
                         request.loan, request.japanese, exactOnly, request.revision, request.fuzzy, signal);
             } catch (RuntimeException unavailable) {
                 android.util.Log.w("RomanIME", "Normal dictionary lookup failed", unavailable);
-                result = dictionary.findFastHanja(request.text, request.pinyin);
+                result = fast;
             }
             List<DictionaryStore.Hit> normal = result;
             postResults(request, signal, apply, normal, false);
