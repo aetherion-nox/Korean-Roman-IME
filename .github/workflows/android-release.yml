@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   publish:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Publish IME v1.0.17 and Windows v0.1.13')
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Publish IME v1.0.18 and Windows v0.1.14')
     runs-on: ubuntu-latest
     permissions:
       contents: write
