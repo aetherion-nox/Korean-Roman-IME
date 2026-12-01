@@ -315,6 +315,9 @@ public final class RomanImeService extends InputMethodService {
                 : roman ? Romanizer.compose(spelling, prefs.scheme()) : "";
         InputConnection input = getCurrentInputConnection();
         if (input != null) input.setComposingText(mechanical.isEmpty() ? spelling : mechanical, 1);
+        if (!prefs.flag("strict", false) && !jamo && !english && !protectedField) {
+            hits = dictionary.findFastHanja(spelling, prefs.flag("pinyin", true));
+        }
         display();
         scheduleLookup(lookupDelay);
     }
@@ -355,7 +358,8 @@ public final class RomanImeService extends InputMethodService {
                 result = dictionary.find(request.text, request.scheme, request.roman, request.pinyin,
                         request.loan, request.japanese, exactOnly, request.revision, request.fuzzy, signal);
             } catch (RuntimeException unavailable) {
-                result = Collections.emptyList();
+                android.util.Log.w("RomanIME", "Normal dictionary lookup failed", unavailable);
+                result = dictionary.findFastHanja(request.text, request.pinyin);
             }
             List<DictionaryStore.Hit> normal = result;
             postResults(request, signal, apply, normal, false);
