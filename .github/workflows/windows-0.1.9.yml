@@ -1,0 +1,33 @@
+name: Publish Windows 0.1.9 preview
+on:
+  push:
+    branches: ['release/windows-0.1.9']
+permissions:
+  contents: write
+  actions: read
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    timeout-minutes: 24
+    steps:
+      - name: Download and publish the verified installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for attempt in {1..40}; do
+            run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow platform-builds.yml \
+              --commit '5595d8f0f07769d188456f17527628f4032f6a0f' --event push --branch main --json databaseId --jq '.[0].databaseId')
+            if [[ "$run" =~ ^[0-9]+$ ]]; then break; fi
+            sleep 15
+          done
+          test -n "$run" && [ "$run" != null ]
+          gh run watch "$run" --repo "$GITHUB_REPOSITORY" --interval 15 --exit-status
+          gh run download "$run" --repo "$GITHUB_REPOSITORY" --name windows-x64-installer --dir dist
+          mv dist/Korean-Roman-IME-Windows-x64-Setup.exe dist/Korean-Roman-IME-Windows-v0.1.9-x64-Setup.exe
+          gh release create windows-v0.1.9 dist/*.exe --repo "$GITHUB_REPOSITORY" \
+            --target '5595d8f0f07769d188456f17527628f4032f6a0f' --title "Windows v0.1.9" --prerelease --latest=false --notes-file - <<'NOTES'
+          - 连续输入时保留候选面板，新候选准备好后再替换。
+          - 输入框允许 TSF 插入、拒绝行内组字时，可通过候选面板输入和提交。微信实机聊天框尚未验证。
+          - 系统模式项显示 한、자모、a 或 A。系统未接管该模式项时，可在任务栏通知区域查看图标。
+          NOTES
