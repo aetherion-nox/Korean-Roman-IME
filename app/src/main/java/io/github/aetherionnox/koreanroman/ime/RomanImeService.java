@@ -312,7 +312,7 @@ public final class RomanImeService extends InputMethodService {
         boolean jamo = !pastedWord && prefs.flag("jamo", false);
         boolean roman = prefs.flag("roman", true) || prefs.flag("strict", false);
         mechanical = jamo ? Romanizer.standalone(spelling, prefs.scheme())
-                : roman ? Romanizer.compose(spelling, prefs.scheme(), prefs.codaMode().compatible(), prefs.codaMode().spellingFirst()) : "";
+                : roman ? Romanizer.compose(spelling, prefs.scheme(), prefs.codaMode()) : "";
         InputConnection input = getCurrentInputConnection();
         if (input != null) input.setComposingText(mechanical.isEmpty() ? spelling : mechanical, 1);
         if (!prefs.flag("strict", false) && !jamo && !english && !protectedField) {

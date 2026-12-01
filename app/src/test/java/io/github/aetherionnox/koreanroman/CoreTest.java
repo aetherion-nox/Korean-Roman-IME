@@ -101,6 +101,33 @@ public final class CoreTest {
         assertEquals(Romanizer.CodaMode.DIRECT, Romanizer.CodaMode.fromLegacy(true, false));
     }
 
+    @Test public void rrDirectModeAcceptsCompoundCodaAliases() {
+        var direct = Romanizer.CodaMode.DIRECT;
+        assertEquals("한굯", Romanizer.compose("hanguks", RR, direct));
+        assertEquals("한굯", Romanizer.compose("hangugs", RR, direct));
+        assertEquals("한굯이", Romanizer.compose("hanguks-i", RR, direct));
+        String[][] pairs = {{"gs", "ks"}, {"lg", "lk"}, {"lb", "lp"},
+                {"lt", "ld"}, {"bs", "ps"}, {"kk", "gg"}};
+        int[] finals = {3, 9, 11, 13, 18, 2};
+        for (int i = 0; i < pairs.length; i++) {
+            String expected = String.valueOf(Hangul.syllable(0, 0, finals[i]));
+            for (String alias : pairs[i])
+                assertEquals(alias, expected, Romanizer.compose("ga" + alias, RR, direct));
+        }
+        assertEquals("각사", Romanizer.compose("gaksa", RR, direct));
+        assertEquals("가까", Romanizer.compose("gakka", RR, direct));
+        assertEquals("각한굯", Romanizer.compose("gak-hanguks", RR, direct));
+        assertEquals("한국", Romanizer.compose("hanguk", RR, direct));
+        assertEquals("한국", Romanizer.compose("hangug", RR, direct));
+        assertEquals("", Romanizer.compose("hanguks", RR, Romanizer.CodaMode.PHONETIC));
+        assertEquals("", Romanizer.compose("hanguks", RR, Romanizer.CodaMode.SPELLING));
+        assertEquals("", Romanizer.compose("hanguks", MOE, direct));
+        assertTrue(Romanizer.equivalentCodaSearchKeys("hanguks").contains("hangugs"));
+        String lp = Romanizer.compose("galp", RR, direct);
+        assertTrue(Romanizer.menuCodaAlternatives("galp", lp, lp, direct)
+                .contains(String.valueOf(Hangul.syllable(0, 0, 14))));
+    }
+
     @Test public void displayRomanizationUsesTheCandidateAndSelectedScheme() {
         assertEquals("gachi", Romanizer.displaySpelling("같이", RR));
         assertEquals("eui", Romanizer.displaySpelling("의", MOE));

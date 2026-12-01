@@ -65,7 +65,7 @@ final class Engine {
         var codaMode = codaMode();
         boolean rrSpelling = scheme == Romanizer.Scheme.RR2000 && codaMode.compatible();
         String mechanical = jamo ? Romanizer.standalone(raw, scheme) : roman
-                ? Romanizer.compose(raw, scheme, rrSpelling, codaMode.spellingFirst()) : "";
+                ? Romanizer.compose(raw, scheme, codaMode) : "";
         String composition = mechanical.isEmpty() ? raw : mechanical;
         var state = dictionary.state();
         var key = new Search(raw, scheme, state.revision(), fuzzy, roman, pinyin, loan, japanese, state.count(), state.phase(),

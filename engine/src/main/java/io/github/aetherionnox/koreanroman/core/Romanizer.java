@@ -55,6 +55,25 @@ public final class Romanizer {
             spellingOnsets(), RULES_00.vowel,
             inOrder(CODA_00_SPELLING, CODA_ORDER_00_SPELLING, null), RULES_00.jamo);
 
+    // These are IME-only aliases, not changes to official RR transliteration.
+    private static final Rules RULES_00_DIRECT = new Rules(
+            spellingOnsets(), RULES_00.vowel, directCodas(), RULES_00.jamo);
+
+    private static List<Token> directCodas() {
+        var tokens = new java.util.LinkedHashMap<String, Token>();
+        for (Token token : RULES_00.coda) tokens.put(token.spelling, token);
+        for (Token token : RULES_00_SPELLING.coda) tokens.putIfAbsent(token.spelling, token);
+        tokens.put("ks", new Token("ks", 3));   // ㄳ
+        tokens.put("lk", new Token("lk", 9));   // ㄺ
+        tokens.put("lp", new Token("lp", 11));  // ㄼ; official ㄿ remains available in the menu
+        tokens.put("ld", new Token("ld", 13));  // ㄾ
+        tokens.put("ps", new Token("ps", 18));  // ㅄ
+        tokens.put("gg", new Token("gg", 2));   // ㄲ
+        List<Token> ordered = new ArrayList<>(tokens.values());
+        ordered.sort((a, b) -> Integer.compare(b.spelling.length(), a.spelling.length()));
+        return ordered;
+    }
+
     private static List<Token> spellingOnsets() {
         List<Token> tokens = new ArrayList<>(RULES_00.initial);
         tokens.add(0, new Token("l", 5));
@@ -75,6 +94,14 @@ public final class Romanizer {
         String preferred = composeWith(input, spellingFirst ? RULES_00_SPELLING : RULES_00);
         return preferred.isEmpty()
                 ? composeWith(input, spellingFirst ? RULES_00 : RULES_00_SPELLING) : preferred;
+    }
+
+    public static String compose(String input, Scheme scheme, CodaMode mode) {
+        if (scheme != Scheme.RR2000 || mode != CodaMode.DIRECT)
+            return compose(input, scheme, mode.compatible(), mode.spellingFirst());
+        // Prefer the existing syllable boundaries whenever ordinary RR can parse them.
+        String phonetic = composeWith(input, RULES_00);
+        return phonetic.isEmpty() ? composeWith(input, RULES_00_DIRECT) : phonetic;
     }
 
     public static String composeSpelling(String input) {
@@ -113,7 +140,7 @@ public final class Romanizer {
 
     /** Equivalent RR and 1959 search keys derived from parsed syllables. */
     public static Set<String> equivalentCodaSearchKeys(String input) {
-        String surface = compose(input, Scheme.RR2000, true, false);
+        String surface = compose(input, Scheme.RR2000, CodaMode.DIRECT);
         if (surface.isEmpty()) return Set.of();
         Set<String> result = new LinkedHashSet<>();
         result.addAll(spellings(surface, Scheme.RR2000));
