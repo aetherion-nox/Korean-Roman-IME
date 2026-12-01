@@ -7,6 +7,7 @@ import static org.junit.Assert.assertTrue;
 import io.github.aetherionnox.koreanroman.core.Candidate;
 import io.github.aetherionnox.koreanroman.core.Conjugator;
 import io.github.aetherionnox.koreanroman.core.Origin;
+import io.github.aetherionnox.koreanroman.core.Hangul;
 import io.github.aetherionnox.koreanroman.core.PhraseComponents;
 import io.github.aetherionnox.koreanroman.core.Romanizer;
 
@@ -65,10 +66,14 @@ public final class CoreTest {
         assertTrue(Romanizer.alternateCodas("악").contains("앍"));
         assertFalse(Romanizer.alternateCodas("압").contains("앎"));
         String[] codas = "_ g kk gs n nj nh d l lg lm lb ls lt lp lh m b bs s ss ng j ch k t p h".split(" ");
-        for (int i = 0; i < codas.length; i++) {
-            String key = "a" + (i == 0 ? "" : codas[i]);
-            assertEquals(key, String.valueOf(Hangul.syllable(11, 0, i)), Romanizer.composeSpelling(key));
-        }
+        String[] onsets = "g kk n d tt l m b pp s ss _ j jj ch k t p h".split(" ");
+        String[] vowels = "a ae ya yae eo e yeo ye o wa wae oe yo u wo we wi yu eu ui i".split(" ");
+        for (int i = 0; i < onsets.length; i++)
+            for (int v = 0; v < vowels.length; v++)
+                for (int c = 0; c < codas.length; c++) {
+                    String key = (i == 11 ? "" : onsets[i]) + vowels[v] + (c == 0 ? "" : codas[c]);
+                    assertEquals(key, String.valueOf(Hangul.syllable(i, v, c)), Romanizer.composeSpelling(key));
+                }
     }
 
     @Test public void displayRomanizationUsesTheCandidateAndSelectedScheme() {

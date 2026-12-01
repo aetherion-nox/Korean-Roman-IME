@@ -650,9 +650,19 @@ final class DictionaryIndex implements AutoCloseable {
         // Seed exact standalone Hanja before expensive main-index scans.
         addStandalone(ranked, singleHanja, pinyinKey, readings);
         String composed = korean ? (hangul ? raw : Romanizer.compose(raw, scheme)) : "";
+        // Only probe the existing Hangul index for a spelling not already covered by
+        // either romanization index. No additional persisted aliases or prefix scans.
+        List<Key> spellingInputs = new ArrayList<>();
+        if (korean && !hangul && scheme == Romanizer.Scheme.RR2000) {
+            String spelling = Romanizer.composeSpelling(raw);
+            if (!spelling.isEmpty() && !Romanizer.spellings(spelling, Romanizer.Scheme.RR2000).contains(roman)
+                    && !Romanizer.spellings(spelling, Romanizer.Scheme.MOE1959).contains(roman))
+                addInput(spellingInputs, Source.HANGUL, Pinyin.koreanKey(spelling));
+        }
         for (DictionaryIndex index : indexes) {
             if (index == null) continue;
             if (!inputs.isEmpty()) index.query(ranked, inputs, exactOnly, signal);
+            if (!spellingInputs.isEmpty()) index.query(ranked, spellingInputs, true, signal);
             if (index.sharedPinyin() && !pinyinKey.isEmpty()) {
                 index.querySharedPinyin(ranked, new FuzzyRules.Needle(pinyinKey, 0, false), exactOnly, signal);
             }

@@ -31,9 +31,8 @@ public final class Candidates {
         // mechanical alternative if no dictionary candidate already provides it.
         Set<String> words = new LinkedHashSet<>();
         for (Row row : rows) words.add(row.candidate().word());
-        int position = rows.size();
         for (String alternate : alternatives)
-            if (words.add(alternate)) rows.add(position++, new Row(Candidate.plain(alternate), 0));
+            if (words.add(alternate)) rows.add(new Row(Candidate.plain(alternate), 0));
         return rows;
     }
 
