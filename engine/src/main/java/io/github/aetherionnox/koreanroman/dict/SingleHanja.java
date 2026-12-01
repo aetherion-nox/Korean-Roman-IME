@@ -18,6 +18,7 @@ import java.util.Map;
 /** Standalone common Hanja can have published readings without a dictionary headword. */
 final class SingleHanja {
     private final Map<String, List<Candidate>> candidates = new HashMap<>();
+    private final Map<String, List<Candidate>> byOrigin = new HashMap<>();
 
     SingleHanja(Context context) throws IOException {
         try (var file = new BufferedReader(new InputStreamReader(
@@ -28,12 +29,20 @@ final class SingleHanja {
                 for (String pair : line.substring(tab + 1).split(" ")) {
                     int hanjaEnd = Character.charCount(pair.codePointAt(0));
                     var segment = new Origin.Segment(0, 1, Origin.Kind.HANJA, pair.substring(0, hanjaEnd));
-                    matches.add(new Candidate(0, 0, pair.substring(hanjaEnd), "", "", "", "", "", "",
-                            Collections.singletonList(segment)));
+                    Candidate candidate = new Candidate(0, 0, pair.substring(hanjaEnd), "", "", "", "", "", "",
+                            Collections.singletonList(segment));
+                    matches.add(candidate);
+                    List<Candidate> sameOrigin = byOrigin.computeIfAbsent(candidate.origin(), ignored -> new ArrayList<>());
+                    if (sameOrigin.stream().noneMatch(existing -> existing.word().equals(candidate.word())))
+                        sameOrigin.add(candidate);
                 }
                 candidates.put(line.substring(0, tab), matches);
             }
         }
+    }
+
+    List<Candidate> findOrigin(String origin) {
+        return byOrigin.getOrDefault(origin, Collections.emptyList());
     }
 
     List<Candidate> find(String key) {
