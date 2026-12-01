@@ -55,7 +55,7 @@ final class Settings {
         language = UiText.selected(engine.settings);
         JComponent.setDefaultLocale(language.locale);
         frame.setLocale(language.locale);
-        frame.setTitle(t("韩语罗马字输入法设置") + " · Windows v0.1.12");
+        frame.setTitle(t("韩语罗马字输入法设置") + " · Windows v0.1.13");
         var languages = new JComboBox<>(UiText.values());
         languages.setSelectedItem(language);
         languages.addActionListener(event -> {

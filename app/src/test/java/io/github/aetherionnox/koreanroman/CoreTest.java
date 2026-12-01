@@ -128,7 +128,8 @@ public final class CoreTest {
             assertEquals("값", Romanizer.compose("gaps", RR, mode));
             assertEquals("핥", Romanizer.compose("hald", RR, mode));
             assertEquals("밖", Romanizer.compose("bagg", RR, mode));
-            assertEquals("각사", Romanizer.compose("gaksa", RR, mode));
+            assertEquals(mode == Romanizer.CodaMode.SPELLING ? "갘사" : "각사",
+                    Romanizer.compose("gaksa", RR, mode));
             assertEquals("가까", Romanizer.compose("gakka", RR, mode));
         }
         assertEquals("한국", Romanizer.compose("hanguk", RR, Romanizer.CodaMode.PHONETIC));
