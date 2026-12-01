@@ -40,7 +40,7 @@ public final class DictionaryStore implements AutoCloseable {
     public static final int JAPANESE_BADGE = 4;
     private static final String BUILTIN = "builtin-hanja.zip";
     private volatile JapaneseReadings japanese;
-    private SingleHanja singleHanja;
+    private volatile SingleHanja singleHanja;
     private Pinyin pinyinReadings;
     public record ChannelMatch(String channel, int tier, int position) {}
     public record Hit(Candidate candidate, boolean exact, int badges, List<ChannelMatch> channels) {}
@@ -266,13 +266,20 @@ public final class DictionaryStore implements AutoCloseable {
         return find(raw, scheme, korean, pinyin, loan, false, exactOnly, revision, options, signal);
     }
 
+    /** Immutable, in-memory exact single-Hanja candidates; never waits for the main index lock. */
+    public List<Hit> findFastHanja(String raw, boolean pinyin) {
+        SingleHanja table = singleHanja;
+        if (!pinyin || table == null || raw.isEmpty()) return Collections.emptyList();
+        return hits(DictionaryIndex.singleHanjaMatches(table, Pinyin.key(raw)));
+    }
+
     public List<Hit> find(String raw, Romanizer.Scheme scheme, boolean korean, boolean pinyin, boolean loan,
                           boolean useJapanese, boolean exactOnly, long revision, FuzzyConfig options,
                           CancellationSignal signal) {
         synchronized (access) {
             DictionaryIndex personal = personalIndex();
-            if ((index == null && personal == null) || status.revision + customRevision != revision)
-                return Collections.emptyList();
+            if (status.revision + customRevision != revision) return Collections.emptyList();
+            if (index == null && personal == null) return findFastHanja(raw, pinyin);
             return hits(DictionaryIndex.searchAll(raw, scheme, korean, pinyin, loan, exactOnly, options,
                     useJapanese ? japanese : null, singleHanja, signal, index, personal));
         }
