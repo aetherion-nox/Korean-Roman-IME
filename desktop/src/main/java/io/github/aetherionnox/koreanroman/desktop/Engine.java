@@ -28,21 +28,21 @@ final class Engine {
         dictionary = DictionaryStore.get(new Application(home, assets));
     }
 
-    synchronized Result query(String raw, int selection, boolean menu, String expected) {
+    Result query(String raw, int selection, boolean menu, String expected) {
         return query(raw, selection, menu, expected, true, false);
     }
 
-    synchronized Result query(String raw, int selection, boolean menu, String expected, boolean useDictionary,
+    Result query(String raw, int selection, boolean menu, String expected, boolean useDictionary,
                               boolean formsOnly) {
         return query(raw, selection, menu, expected, useDictionary, formsOnly, false, false);
     }
 
-    synchronized Result query(String raw, int selection, boolean menu, String expected, boolean useDictionary,
+    Result query(String raw, int selection, boolean menu, String expected, boolean useDictionary,
                               boolean formsOnly, boolean jamo, boolean meaningfulOnly) {
         return query(raw, selection, menu, expected, useDictionary, formsOnly, jamo, meaningfulOnly, false);
     }
 
-    synchronized Result query(String raw, int selection, boolean menu, String expected, boolean useDictionary,
+    Result query(String raw, int selection, boolean menu, String expected, boolean useDictionary,
                               boolean formsOnly, boolean jamo, boolean meaningfulOnly, boolean allStyles) {
         Romanizer.Scheme scheme = settings.getBoolean("moe", false) ? Romanizer.Scheme.MOE1959 : Romanizer.Scheme.RR2000;
         boolean roman = settings.getBoolean("roman", true);
@@ -59,7 +59,8 @@ final class Engine {
                 : dictionary.findFastHanja(raw, pinyin, japanese, fuzzy ? FuzzyConfig.DEFAULT : FuzzyConfig.OFF, null);
         if (useDictionary && !jamo && !raw.isEmpty() && dictionary.hasSearchableWords()) {
             try {
-                hits = cache.computeIfAbsent(key, search -> {
+                synchronized (cache) {
+                    var found = cache.computeIfAbsent(key, search -> {
                     FuzzyConfig config = search.fuzzy ? FuzzyConfig.DEFAULT : FuzzyConfig.OFF;
                     var normal = dictionary.find(raw, scheme, roman, pinyin, loan, japanese, false, state.revision(), config, null);
                     if (!search.fuzzy) return normal;
@@ -71,7 +72,9 @@ final class Engine {
                         android.util.Log.w("RomanIME", "Fuzzy dictionary lookup failed", unavailable);
                         return normal;
                     }
-                });
+                    });
+                    if (!found.isEmpty()) hits = found;
+                }
             } catch (RuntimeException unavailable) {
                 android.util.Log.w("RomanIME", "Normal dictionary lookup failed", unavailable);
                 // Keep the fast standalone Hanja candidates on index errors.
