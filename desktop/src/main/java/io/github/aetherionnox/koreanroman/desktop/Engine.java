@@ -55,7 +55,8 @@ final class Engine {
         String composition = mechanical.isEmpty() ? raw : mechanical;
         var state = dictionary.state();
         var key = new Search(raw, scheme, state.revision(), fuzzy, roman, pinyin, loan, japanese, state.count(), state.phase());
-        List<DictionaryStore.Hit> hits = jamo ? Collections.emptyList() : dictionary.findFastHanja(raw, pinyin);
+        List<DictionaryStore.Hit> hits = jamo ? Collections.emptyList()
+                : dictionary.findFastHanja(raw, pinyin, japanese, fuzzy ? FuzzyConfig.DEFAULT : FuzzyConfig.OFF, null);
         if (useDictionary && !jamo && !raw.isEmpty() && dictionary.hasSearchableWords()) {
             try {
                 hits = cache.computeIfAbsent(key, search -> {
