@@ -601,10 +601,21 @@ final class DictionaryIndex implements AutoCloseable {
         return searchAll(raw, scheme, korean, pinyin, loan, exactOnly, options, japanese, null, signal, this);
     }
 
-    static List<Match> singleHanjaMatches(SingleHanja table, String key) {
+    static List<Match> singleHanjaMatches(SingleHanja table, String key, Map<String, Integer> japanese) {
         RankedMatches ranked = new RankedMatches(MAX_MATCHES, Collections.emptySet());
-        for (Candidate candidate : table.find(key)) ranked.addSingleHanja(candidate);
+        addStandalone(ranked, table, key, japanese);
         return ranked.matches();
+    }
+
+    private static void addStandalone(RankedMatches ranked, SingleHanja table, String pinyinKey,
+                                      Map<String, Integer> japanese) {
+        if (table == null) return;
+        if (!pinyinKey.isEmpty()) for (Candidate candidate : table.find(pinyinKey))
+            ranked.addSingleHanja(candidate, Source.PINYIN);
+        japanese.forEach((origin, quality) -> {
+            if (quality == 0) for (Candidate candidate : table.findOrigin(origin))
+                ranked.addSingleHanja(candidate, Source.JAPANESE);
+        });
     }
 
     static List<Match> searchAll(String raw, Romanizer.Scheme scheme, boolean korean, boolean pinyin, boolean loan,
@@ -634,12 +645,10 @@ final class DictionaryIndex implements AutoCloseable {
         }
 
         RankedMatches ranked = new RankedMatches(MAX_MATCHES, Collections.emptySet());
-        // Seed the bounded ranking before the expensive index scans.
-        if (singleHanja != null && !pinyinKey.isEmpty()) {
-            for (Candidate candidate : singleHanja.find(pinyinKey)) ranked.addSingleHanja(candidate);
-        }
         Map<String, Integer> readings = japanese == null ? Collections.emptyMap()
                 : japanese.find(raw, false, exactOnly, options, signal);
+        // Seed exact standalone Hanja before expensive main-index scans.
+        addStandalone(ranked, singleHanja, pinyinKey, readings);
         String composed = korean ? (hangul ? raw : Romanizer.compose(raw, scheme)) : "";
         for (DictionaryIndex index : indexes) {
             if (index == null) continue;
@@ -654,9 +663,7 @@ final class DictionaryIndex implements AutoCloseable {
                 if (!key.isEmpty()) index.queryInflections(ranked, key, signal);
             }
         }
-        if (singleHanja != null && !pinyinKey.isEmpty()) {
-            for (Candidate candidate : singleHanja.find(pinyinKey)) ranked.addSingleHanja(candidate);
-        }
+        addStandalone(ranked, singleHanja, pinyinKey, readings);
         return ranked.matches();
     }
 
@@ -774,9 +781,9 @@ final class DictionaryIndex implements AutoCloseable {
                     || tier == last.match().quality().tier() && length <= last.length();
         }
 
-        void addSingleHanja(Candidate candidate) {
+        void addSingleHanja(Candidate candidate, Source source) {
             Ranked indexed = visible.get(new Appearance(candidate.word(), candidate.segments()));
-            add(indexed == null ? candidate : indexed.candidate(), 1, new Quality(0, 0), Source.PINYIN);
+            add(indexed == null ? candidate : indexed.candidate(), 1, new Quality(0, 0), source);
         }
 
         void add(Candidate candidate, int length, Quality quality, Source source) {
