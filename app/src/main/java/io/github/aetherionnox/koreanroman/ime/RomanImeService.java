@@ -418,7 +418,8 @@ public final class RomanImeService extends InputMethodService {
         var codaMode = prefs.codaMode();
         List<String> alternatives = rr
                 ? Romanizer.inputAlternatives(raw.toString(), mechanical, codaMode) : List.of();
-        for (Candidates.Row row : Candidates.rows(raw.toString(), mechanical, hits, alternatives)) {
+        for (Candidates.Row row : Candidates.rows(raw.toString(), mechanical, hits, alternatives,
+                rr && codaMode == Romanizer.CodaMode.DIRECT)) {
             list.add(row.candidate());
             badges.put(row.candidate(), row.badges() & mask);
         }

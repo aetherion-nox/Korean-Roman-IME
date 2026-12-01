@@ -99,7 +99,9 @@ public class DictionaryEngineTest {
                 assertEquals("한국", rows.composition());
                 assertEquals("한국", rows.options().get(0).output());
                 assertTrue(rows.options().stream().anyMatch(row -> row.label().contains("韓國")));
-                assertFalse(rows.options().stream().anyMatch(row -> row.output().equals("한궄")));
+                assertEquals(raw.equals("hanguk") ? "한궄" : raw, rows.options().get(1).output());
+                if (raw.equals("hanguk")) assertEquals(raw, rows.options().get(2).output());
+                assertFalse(rows.options().stream().anyMatch(row -> row.output().equals("한굯")));
                 var menu = engine.query(raw, 0, true, rows.options().get(0).label());
                 assertTrue(menu.options().stream().anyMatch(row -> row.output().equals("한궄")));
             }

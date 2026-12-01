@@ -30,7 +30,8 @@ final class Engine {
             settings.putBoolean("moe", false);
             settings.put("rrCodaMode", Romanizer.CodaMode.DIRECT.name());
             settings.putBoolean("rrDefault202612", true);
-        } else if ("STRICT".equals(settings.get("rrCodaMode", ""))) {
+        } else if ("STRICT".equals(settings.get("rrCodaMode", ""))
+                || "PHONETIC".equals(settings.get("rrCodaMode", ""))) {
             settings.put("rrCodaMode", Romanizer.CodaMode.DIRECT.name());
         }
     }
@@ -98,7 +99,8 @@ final class Engine {
             }
         }
         var rows = Candidates.rows(raw, mechanical, hits, rrSpelling && !jamo
-                ? Romanizer.inputAlternatives(raw, mechanical, codaMode) : List.of());
+                ? Romanizer.inputAlternatives(raw, mechanical, codaMode) : List.of(),
+                rrSpelling && !jamo && codaMode == Romanizer.CodaMode.DIRECT);
         List<Option> options = new ArrayList<>();
         for (Candidates.Row row : rows) {
             Candidate candidate = row.candidate();

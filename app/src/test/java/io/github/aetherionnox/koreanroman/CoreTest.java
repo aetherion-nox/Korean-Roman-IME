@@ -81,10 +81,25 @@ public final class CoreTest {
         String mechanical = Romanizer.compose(raw, RR);
         var variants = Romanizer.menuCodaAlternatives(raw, mechanical, mechanical, Romanizer.CodaMode.DIRECT);
         var rows = io.github.aetherionnox.koreanroman.dict.Candidates.rows(raw, mechanical, List.of(),
-                Romanizer.inputAlternatives(raw, mechanical, Romanizer.CodaMode.DIRECT));
+                Romanizer.inputAlternatives(raw, mechanical, Romanizer.CodaMode.DIRECT), true);
         assertEquals("한국", rows.get(0).candidate().word());
-        assertEquals("hanguk", rows.get(1).candidate().word());
-        assertEquals(2, rows.size());
+        assertEquals("한궄", rows.get(1).candidate().word());
+        assertEquals("hanguk", rows.get(2).candidate().word());
+        assertEquals(3, rows.size());
+        for (String key : List.of("hak", "nat", "ap", "hangug", "hanguks")) {
+            String base = Romanizer.compose(key, RR, Romanizer.CodaMode.DIRECT);
+            var pinned = io.github.aetherionnox.koreanroman.dict.Candidates.rows(key, base, List.of(),
+                    Romanizer.inputAlternatives(key, base, Romanizer.CodaMode.DIRECT), true);
+            var words = pinned.stream().map(row -> row.candidate().word()).toList();
+            var expected = switch (key) {
+                case "hak" -> List.of("학", "핰", "hak");
+                case "nat" -> List.of("낟", "낱", "nat");
+                case "ap" -> List.of("압", "앞", "ap");
+                case "hangug" -> List.of("한국", "hangug");
+                default -> List.of("한굯", "hanguks");
+            };
+            assertEquals(key, expected, words);
+        }
         assertTrue(variants.contains("한궄"));
         assertTrue(Romanizer.menuCodaAlternatives("hangug", "한국", "한국", Romanizer.CodaMode.DIRECT).contains("한궄"));
         assertTrue(Romanizer.equivalentCodaSearchKeys("hanguk").contains("hangug"));
@@ -96,10 +111,11 @@ public final class CoreTest {
         assertTrue(Romanizer.menuCodaAlternatives("nat", "낟", "낟", Romanizer.CodaMode.DIRECT).containsAll(
                 List.of("낫", "났", "낮", "낯", "낱", "낳")));
         assertTrue(Romanizer.menuCodaAlternatives("ap", "압", "압", Romanizer.CodaMode.DIRECT).containsAll(List.of("앞", "앖")));
-        assertEquals(3, Romanizer.CodaMode.values().length);
-        assertEquals(Romanizer.CodaMode.DIRECT, Romanizer.CodaMode.parse("STRICT", Romanizer.CodaMode.PHONETIC));
+        assertEquals(2, Romanizer.CodaMode.values().length);
+        assertEquals(Romanizer.CodaMode.DIRECT, Romanizer.CodaMode.parse("STRICT", Romanizer.CodaMode.SPELLING));
+        assertEquals(Romanizer.CodaMode.DIRECT, Romanizer.CodaMode.parse("PHONETIC", Romanizer.CodaMode.SPELLING));
         assertEquals(Romanizer.CodaMode.DIRECT, Romanizer.CodaMode.fromLegacy(false, false));
-        assertFalse(Romanizer.inputAlternatives("hanguk", "한국", Romanizer.CodaMode.PHONETIC).contains("한궊"));
+        assertEquals(List.of("한궄"), Romanizer.inputAlternatives("hanguk", "한국", Romanizer.CodaMode.DIRECT));
         assertEquals(Romanizer.CodaMode.DIRECT, Romanizer.CodaMode.fromLegacy(true, false));
     }
 
@@ -132,7 +148,6 @@ public final class CoreTest {
                     Romanizer.compose("gaksa", RR, mode));
             assertEquals("가까", Romanizer.compose("gakka", RR, mode));
         }
-        assertEquals("한국", Romanizer.compose("hanguk", RR, Romanizer.CodaMode.PHONETIC));
         assertEquals("한궄", Romanizer.compose("hanguk", RR, Romanizer.CodaMode.SPELLING));
         assertEquals("밟", Romanizer.compose("balp", RR, direct));
         assertEquals("밢", Romanizer.compose("balp", RR, Romanizer.CodaMode.SPELLING));

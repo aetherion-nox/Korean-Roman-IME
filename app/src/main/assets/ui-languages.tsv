@@ -294,3 +294,6 @@ Alt + Tab 已用于 Windows 窗口切换。	Alt + Tab 已用於 Windows 視窗�
 释义（可选）	釋義（選填）	Definition (optional)	語義（任意）	뜻 (선택)
 词性（可选）	詞性（選填）	Part of speech (optional)	品詞（任意）	품사 (선택)
 词典占用：原始词典 %s · 查询库 %s · WAL %s · 其他词典目录 %s	詞典用量：原始詞典 %s · 查詢庫 %s · WAL %s · 其他詞典資料夾 %s	Dictionary storage: source %s · search database %s · WAL %s · other dictionary folders %s	辞書の容量：元の辞書 %s · 検索データベース %s · WAL %s · 他の辞書フォルダー %s	사전 용량: 원본 사전 %s · 검색 DB %s · WAL %s · 기타 사전 폴더 %s
+2000 式收音模式	2000 式收音模式	2000 final consonant mode	2000年式の終声モード	2000년식 받침 모드
+发音与拼写	發音與拼寫	Sound and spelling	発音と綴り	발음과 표기
+拼写优先	拼寫優先	Spelling first	綴り優先	표기 우선

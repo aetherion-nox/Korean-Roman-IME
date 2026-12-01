@@ -30,9 +30,12 @@ public final class Candidates {
         if (!direct) return rows(raw, mechanical, hits, alternatives);
         List<Row> rows = new ArrayList<>();
         if (raw.isEmpty()) return rows;
-        if (!mechanical.isEmpty()) rows.add(new Row(plain(mechanical, hits), 0));
-        if (!raw.equals(mechanical)) rows.add(new Row(plain(raw, hits), 0));
-        return appendRows(rows, mechanical, raw, hits, alternatives, true);
+        Set<String> fixed = new LinkedHashSet<>();
+        if (!mechanical.isEmpty() && fixed.add(mechanical)) rows.add(new Row(plain(mechanical, hits), 0));
+        for (String alternate : alternatives)
+            if (!alternate.isEmpty() && fixed.add(alternate)) rows.add(new Row(plain(alternate, hits), 0));
+        if (fixed.add(raw)) rows.add(new Row(plain(raw, hits), 0));
+        return appendRows(rows, mechanical, raw, hits, List.of(), true);
     }
 
     private static List<Row> appendRows(List<Row> rows, String mechanical, String raw,

@@ -668,7 +668,7 @@ final class DictionaryIndex implements AutoCloseable {
         addStandalone(ranked, singleHanja, pinyinKey, readings);
         String composed = korean ? (hangul ? raw : directCodas
                 ? Romanizer.compose(raw, scheme, Romanizer.CodaMode.DIRECT)
-                : Romanizer.compose(raw, scheme, Romanizer.CodaMode.PHONETIC)) : "";
+                : Romanizer.compose(raw, scheme, Romanizer.CodaMode.DIRECT)) : "";
         // Only probe the existing Hangul index for a spelling not already covered by
         // either romanization index. No additional persisted aliases or prefix scans.
         List<Key> spellingInputs = new ArrayList<>();

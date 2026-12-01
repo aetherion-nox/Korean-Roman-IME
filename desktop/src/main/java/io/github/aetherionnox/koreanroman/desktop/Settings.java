@@ -98,7 +98,7 @@ final class Settings {
         var panel = new JPanel(new GridLayout(0, 2, 6, 6));
         toggle(panel, "1959 式", "moe", false);
         panel.add(new JLabel(t("2000 式收音模式")));
-        String[] codaLabels = {"同音收音直接候选", "发音优先（兼容拼写）", "拼写优先"};
+        String[] codaLabels = {"发音与拼写", "拼写优先"};
         var codaModes = new JComboBox<>(java.util.Arrays.stream(codaLabels).map(this::t).toArray(String[]::new));
         codaModes.setSelectedIndex(engine.codaMode().ordinal());
         codaModes.addActionListener(event -> engine.settings.put("rrCodaMode",

@@ -10,14 +10,14 @@ import java.util.Set;
 public final class Romanizer {
     public enum Scheme { MOE1959, RR2000 }
     public enum CodaMode {
-        DIRECT, PHONETIC, SPELLING;
+        DIRECT, SPELLING;
         public boolean compatible() { return true; }
         public boolean spellingFirst() { return this == SPELLING; }
         public static CodaMode fromLegacy(boolean compatible, boolean spellingFirst) {
             return compatible && spellingFirst ? SPELLING : DIRECT;
         }
         public static CodaMode parse(String value, CodaMode fallback) {
-            if ("STRICT".equals(value)) return DIRECT;
+            if ("STRICT".equals(value) || "PHONETIC".equals(value)) return DIRECT;
             try { return valueOf(value); } catch (IllegalArgumentException | NullPointerException invalid) { return fallback; }
         }
     }
@@ -99,7 +99,7 @@ public final class Romanizer {
 
     public static String compose(String input, Scheme scheme, CodaMode mode) {
         if (scheme != Scheme.RR2000) return composeWith(input, RULES_59);
-        // All three input modes accept compound aliases. Priority still determines
+        // Both input modes accept compound aliases. Priority still determines
         // how ambiguous ordinary spellings are interpreted.
         if (mode == CodaMode.DIRECT) {
             String phonetic = composeWith(input, RULES_00);
@@ -137,8 +137,13 @@ public final class Romanizer {
 
     public static List<String> inputAlternatives(String input, String mechanical, CodaMode mode) {
         return switch (mode) {
-            case DIRECT -> List.of(); // Pure spelling variants belong to the candidate menu.
-            case PHONETIC, SPELLING -> spellingAlternatives(input, mechanical);
+            // Only the explicit spelling reading is pinned; other coda variants stay in the menu.
+            case DIRECT -> {
+                String spelling = composeSpelling(input);
+                yield mechanical.isEmpty() || spelling.isEmpty() || spelling.equals(mechanical)
+                        ? List.of() : List.of(spelling);
+            }
+            case SPELLING -> spellingAlternatives(input, mechanical);
          };
     }
 
