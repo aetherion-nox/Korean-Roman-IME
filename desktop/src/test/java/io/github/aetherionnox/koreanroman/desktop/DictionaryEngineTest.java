@@ -75,6 +75,41 @@ public class DictionaryEngineTest {
         }
     }
 
+    @Test public void directCodaModeSharesRomanAliasesAndKeepsPureVariantsInMenu() throws Exception {
+        Path repo = Path.of(System.getProperty("ime.root"));
+        Engine engine = new Engine(storage.newFolder().toPath(), repo.resolve("app/src/main/assets"));
+        var prefs = engine.settings;
+        String oldMode = prefs.get("rrCodaMode", null);
+        boolean oldMoe = prefs.getBoolean("moe", false);
+        try {
+            prefs.putBoolean("moe", false);
+            prefs.put("rrCodaMode", Romanizer.CodaMode.DIRECT.name());
+            waitForDictionary(engine.dictionary);
+            assertTrue(engine.dictionary.saveCustom(0, "한국", "韓國", "Korea", true).saved());
+            assertTrue(engine.dictionary.saveCustom(0, "곶", "串", "cape", true).saved());
+            long revision = engine.dictionary.state().revision();
+            for (String raw : new String[]{"hanguk", "hangug", "got", "god"}) {
+                String expected = raw.startsWith("han") ? "韓國" : "串";
+                var hits = engine.dictionary.find(raw, Romanizer.Scheme.RR2000, true, false, false,
+                        false, true, revision, FuzzyConfig.OFF, null, true);
+                assertTrue(raw, hits.stream().anyMatch(hit -> hit.exact() && hit.candidate().origin().equals(expected)));
+            }
+            for (String raw : new String[]{"hanguk", "hangug"}) {
+                var rows = engine.query(raw, -1, false, "");
+                assertEquals("한국", rows.composition());
+                assertEquals("한국", rows.options().get(0).output());
+                assertTrue(rows.options().stream().anyMatch(row -> row.label().contains("韓國")));
+                assertFalse(rows.options().stream().anyMatch(row -> row.output().equals("한궄")));
+                var menu = engine.query(raw, 0, true, rows.options().get(0).label());
+                assertTrue(menu.options().stream().anyMatch(row -> row.output().equals("한궄")));
+            }
+        } finally {
+            prefs.putBoolean("moe", oldMoe);
+            if (oldMode == null) prefs.remove("rrCodaMode"); else prefs.put("rrCodaMode", oldMode);
+            engine.dictionary.close();
+        }
+    }
+
     @Test public void compressedSqliteSourceSurvivesRestartAndRebuild() throws Exception {
         Path repo = Path.of(System.getProperty("ime.root"));
         Path home = storage.newFolder().toPath();
