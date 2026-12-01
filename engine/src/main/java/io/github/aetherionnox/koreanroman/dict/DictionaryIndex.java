@@ -621,6 +621,14 @@ final class DictionaryIndex implements AutoCloseable {
     static List<Match> searchAll(String raw, Romanizer.Scheme scheme, boolean korean, boolean pinyin, boolean loan,
                                  boolean exactOnly, FuzzyConfig options, JapaneseReadings japanese,
                                  SingleHanja singleHanja, CancellationSignal signal, DictionaryIndex... indexes) {
+        return searchAll(raw, scheme, korean, pinyin, loan, exactOnly, options, japanese,
+                singleHanja, signal, false, indexes);
+    }
+
+    static List<Match> searchAll(String raw, Romanizer.Scheme scheme, boolean korean, boolean pinyin, boolean loan,
+                                 boolean exactOnly, FuzzyConfig options, JapaneseReadings japanese,
+                                 SingleHanja singleHanja, CancellationSignal signal, boolean directCodas,
+                                 DictionaryIndex... indexes) {
         List<Key> inputs = new ArrayList<>();
         String roman = Pinyin.latinKey(raw);
         boolean hangul = raw.codePoints().anyMatch(Hangul::isSyllable);
@@ -629,6 +637,14 @@ final class DictionaryIndex implements AutoCloseable {
             String markedRoman = raw.chars().allMatch(c -> c < 128) ? roman : FuzzyRules.koreanKey(raw);
             addInput(inputs, Source.RR2000, markedRoman);
             addInput(inputs, Source.MOE1959, markedRoman);
+        }
+        List<Key> equivalentInputs = new ArrayList<>();
+        if (directCodas && korean && !hangul && scheme == Romanizer.Scheme.RR2000) {
+            for (String key : Romanizer.equivalentCodaSearchKeys(raw)) {
+                if (key.equals(roman)) continue;
+                addInput(equivalentInputs, Source.RR2000, key);
+                addInput(equivalentInputs, Source.MOE1959, key);
+            }
         }
         String pinyinKey = "";
         if (pinyin) {
@@ -662,6 +678,7 @@ final class DictionaryIndex implements AutoCloseable {
         for (DictionaryIndex index : indexes) {
             if (index == null) continue;
             if (!inputs.isEmpty()) index.query(ranked, inputs, exactOnly, signal);
+            if (!equivalentInputs.isEmpty()) index.query(ranked, equivalentInputs, true, signal);
             if (!spellingInputs.isEmpty()) index.query(ranked, spellingInputs, true, signal);
             if (index.sharedPinyin() && !pinyinKey.isEmpty()) {
                 index.querySharedPinyin(ranked, new FuzzyRules.Needle(pinyinKey, 0, false), exactOnly, signal);

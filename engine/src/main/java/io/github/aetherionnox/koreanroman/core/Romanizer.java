@@ -98,16 +98,34 @@ public final class Romanizer {
         Set<String> result = new LinkedHashSet<>(spellingAlternatives(input, mechanical));
         String phonetic = composeWith(input, RULES_00);
         if (!phonetic.isEmpty()) result.addAll(alternateCodas(phonetic));
+        else result.addAll(alternateCodas(mechanical));
         result.remove(mechanical);
         return new ArrayList<>(result);
     }
 
     public static List<String> inputAlternatives(String input, String mechanical, CodaMode mode) {
         return switch (mode) {
-            case DIRECT -> directCodaAlternatives(input, mechanical);
+            case DIRECT -> List.of(); // Pure spelling variants belong to the candidate menu.
             case PHONETIC, SPELLING -> spellingAlternatives(input, mechanical);
             case STRICT -> List.of();
         };
+    }
+
+    /** Equivalent RR and 1959 search keys derived from parsed syllables. */
+    public static Set<String> equivalentCodaSearchKeys(String input) {
+        String surface = compose(input, Scheme.RR2000, true, false);
+        if (surface.isEmpty()) return Set.of();
+        Set<String> result = new LinkedHashSet<>();
+        result.addAll(spellings(surface, Scheme.RR2000));
+        result.addAll(spellings(surface, Scheme.MOE1959));
+        return result;
+    }
+
+    public static List<String> menuCodaAlternatives(String raw, String surface, String mechanical, CodaMode mode) {
+        if (mode == CodaMode.STRICT) return List.of();
+        if (mode == CodaMode.DIRECT && surface.equals(mechanical))
+            return directCodaAlternatives(raw, surface);
+        return alternateCodas(surface);
     }
 
     /** Change one coda at a time; bounded, dictionary-independent, no Cartesian product. */

@@ -290,12 +290,18 @@ public final class DictionaryStore implements AutoCloseable {
     public List<Hit> find(String raw, Romanizer.Scheme scheme, boolean korean, boolean pinyin, boolean loan,
                           boolean useJapanese, boolean exactOnly, long revision, FuzzyConfig options,
                           CancellationSignal signal) {
+        return find(raw, scheme, korean, pinyin, loan, useJapanese, exactOnly, revision, options, signal, false);
+    }
+
+    public List<Hit> find(String raw, Romanizer.Scheme scheme, boolean korean, boolean pinyin, boolean loan,
+                          boolean useJapanese, boolean exactOnly, long revision, FuzzyConfig options,
+                          CancellationSignal signal, boolean directCodas) {
         synchronized (access) {
             DictionaryIndex personal = personalIndex();
             if (status.revision + customRevision != revision) return Collections.emptyList();
             if (index == null && personal == null) return findFastHanja(raw, pinyin, useJapanese, options, signal);
             return hits(DictionaryIndex.searchAll(raw, scheme, korean, pinyin, loan, exactOnly, options,
-                    useJapanese ? japanese : null, singleHanja, signal, index, personal));
+                    useJapanese ? japanese : null, singleHanja, signal, directCodas, index, personal));
         }
     }
 

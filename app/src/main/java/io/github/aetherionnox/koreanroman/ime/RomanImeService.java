@@ -91,7 +91,7 @@ public final class RomanImeService extends InputMethodService {
             };
 
     private record Request(String text, Romanizer.Scheme scheme, boolean roman, boolean pinyin,
-                           boolean loan, boolean japanese, long revision, long generation, FuzzyConfig fuzzy) {}
+                           boolean loan, boolean japanese, long revision, long generation, FuzzyConfig fuzzy, boolean directCodas) {}
 
     @Override public void onCreate() {
         super.onCreate();
@@ -344,7 +344,8 @@ public final class RomanImeService extends InputMethodService {
         String text = java.text.Normalizer.normalize(raw, java.text.Normalizer.Form.NFC);
         boolean hangul = text.codePoints().anyMatch(Hangul::isSyllable);
         return new Request(text, prefs.scheme(), hangul || prefs.flag("roman", true),
-                prefs.flag("pinyin", true), prefs.flag("loan", true), prefs.flag("japanese", true), state.revision(), generation, fuzzyConfig);
+                prefs.flag("pinyin", true), prefs.flag("loan", true), prefs.flag("japanese", true), state.revision(), generation, fuzzyConfig,
+                prefs.scheme() == Romanizer.Scheme.RR2000 && prefs.codaMode() == Romanizer.CodaMode.DIRECT);
     }
 
     private void search(Request request, boolean exactOnly, Consumer<List<DictionaryStore.Hit>> apply) {
@@ -373,7 +374,7 @@ public final class RomanImeService extends InputMethodService {
             List<DictionaryStore.Hit> result;
             try {
                 result = dictionary.find(request.text, request.scheme, request.roman, request.pinyin,
-                        request.loan, request.japanese, exactOnly, request.revision, request.fuzzy, signal);
+                        request.loan, request.japanese, exactOnly, request.revision, request.fuzzy, signal, request.directCodas);
             } catch (RuntimeException unavailable) {
                 android.util.Log.w("RomanIME", "Normal dictionary lookup failed", unavailable);
                 result = fast;
@@ -417,8 +418,7 @@ public final class RomanImeService extends InputMethodService {
         var codaMode = prefs.codaMode();
         List<String> alternatives = rr
                 ? Romanizer.inputAlternatives(raw.toString(), mechanical, codaMode) : List.of();
-        for (Candidates.Row row : Candidates.rows(raw.toString(), mechanical, hits, alternatives,
-                rr && codaMode == Romanizer.CodaMode.DIRECT)) {
+        for (Candidates.Row row : Candidates.rows(raw.toString(), mechanical, hits, alternatives)) {
             list.add(row.candidate());
             badges.put(row.candidate(), row.badges() & mask);
         }
@@ -470,8 +470,9 @@ public final class RomanImeService extends InputMethodService {
             keyboard.textAction(stack, composed, () -> commit(composed, ""));
             for (String word : Romanizer.alternateBoundaries(composed))
                 keyboard.textAction(stack, word, () -> commit(word, ""));
-            if (rrSpelling()) for (String word : Romanizer.alternateCodas(composed))
-                keyboard.textAction(stack, word, () -> commit(word, ""));
+            if (rrSpelling() && prefs.codaMode() != Romanizer.CodaMode.DIRECT)
+                for (String word : Romanizer.alternateCodas(composed))
+                    keyboard.textAction(stack, word, () -> commit(word, ""));
         });
     }
 
@@ -590,7 +591,7 @@ public final class RomanImeService extends InputMethodService {
             menu(item);
             return;
         }
-        if (request == null) {
+        if (request == null || !menuCodas(item).isEmpty()) {
             showPlainCandidateMenu(item);
             return;
         }
@@ -628,13 +629,18 @@ public final class RomanImeService extends InputMethodService {
         });
     }
 
+    private List<String> menuCodas(Candidate item) {
+        if (!rrSpelling() || !item.segments().isEmpty() || prefs.flag("jamo", false)) return List.of();
+        return Romanizer.menuCodaAlternatives(raw.toString(), item.word(), mechanical, prefs.codaMode());
+    }
+
     private void showPlainCandidateMenu(Candidate item) {
         if (item.entryId() != 0 || canConjugate(item)) {
             menu(item);
         } else {
             keyboard.showPanel(item.word(), stack -> {
                 keyboard.textAction(stack, "输出谚文  " + item.word(), () -> commit(item.word(), ""));
-                if (rrSpelling()) for (String word : Romanizer.alternateCodas(item.word()))
+                for (String word : menuCodas(item))
                     keyboard.textAction(stack, word, () -> commit(word, ""));
             });
         }
@@ -652,7 +658,7 @@ public final class RomanImeService extends InputMethodService {
         if (keyboard == null || finishing || raw.length() == 0) return;
         boolean origins = prefs.flag("origins", true) && !item.origin().isEmpty();
         boolean verbs = canConjugate(item);
-        List<String> codas = rrSpelling() ? Romanizer.alternateCodas(item.word()) : List.of();
+        List<String> codas = menuCodas(item);
         if (!origins && !verbs && item.entryId() == 0 && codas.isEmpty()) return;
         panelGeneration++;
         keyboard.showPanel(item.word(), stack -> {

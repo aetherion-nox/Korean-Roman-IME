@@ -13,7 +13,7 @@ final class Engine {
     }
     record Result(String composition, List<Option> options, boolean initializing, String preferredStyle) {}
     private record Search(String raw, Romanizer.Scheme scheme, long revision, boolean fuzzy,
-                          boolean roman, boolean pinyin, boolean loan, boolean japanese, int count, String phase) {}
+                          boolean roman, boolean pinyin, boolean loan, boolean japanese, int count, String phase, boolean directCodas) {}
     final DictionaryStore dictionary;
     final Path home;
     final Preferences settings = Preferences.userNodeForPackage(Engine.class);
@@ -26,6 +26,11 @@ final class Engine {
     Engine(Path home, Path assets) {
         this.home = home;
         dictionary = DictionaryStore.get(new Application(home, assets));
+        if (!settings.getBoolean("rrDefault202612", false)) {
+            settings.putBoolean("moe", false);
+            settings.put("rrCodaMode", Romanizer.CodaMode.DIRECT.name());
+            settings.putBoolean("rrDefault202612", true);
+        }
     }
 
     Romanizer.CodaMode codaMode() {
@@ -63,7 +68,8 @@ final class Engine {
                 ? Romanizer.compose(raw, scheme, rrSpelling, codaMode.spellingFirst()) : "";
         String composition = mechanical.isEmpty() ? raw : mechanical;
         var state = dictionary.state();
-        var key = new Search(raw, scheme, state.revision(), fuzzy, roman, pinyin, loan, japanese, state.count(), state.phase());
+        var key = new Search(raw, scheme, state.revision(), fuzzy, roman, pinyin, loan, japanese, state.count(), state.phase(),
+                rrSpelling && codaMode == Romanizer.CodaMode.DIRECT);
         List<DictionaryStore.Hit> hits = jamo ? Collections.emptyList()
                 : dictionary.findFastHanja(raw, pinyin, japanese, fuzzy ? FuzzyConfig.DEFAULT : FuzzyConfig.OFF, null);
         if (useDictionary && !jamo && !raw.isEmpty() && dictionary.hasSearchableWords()) {
@@ -71,7 +77,7 @@ final class Engine {
                 synchronized (cache) {
                     var found = cache.computeIfAbsent(key, search -> {
                     FuzzyConfig config = search.fuzzy ? FuzzyConfig.DEFAULT : FuzzyConfig.OFF;
-                    var normal = dictionary.find(raw, scheme, roman, pinyin, loan, japanese, false, state.revision(), config, null);
+                    var normal = dictionary.find(raw, scheme, roman, pinyin, loan, japanese, false, state.revision(), config, null, search.directCodas);
                     if (!search.fuzzy) return normal;
                     try {
                         var expanded = dictionary.findFuzzy(raw, scheme, roman, pinyin, loan, japanese,
@@ -90,8 +96,7 @@ final class Engine {
             }
         }
         var rows = Candidates.rows(raw, mechanical, hits, rrSpelling && !jamo
-                ? Romanizer.inputAlternatives(raw, mechanical, codaMode) : List.of(),
-                rrSpelling && !jamo && codaMode == Romanizer.CodaMode.DIRECT);
+                ? Romanizer.inputAlternatives(raw, mechanical, codaMode) : List.of());
         List<Option> options = new ArrayList<>();
         for (Candidates.Row row : rows) {
             Candidate candidate = row.candidate();
@@ -144,9 +149,9 @@ final class Engine {
                 options.add(new Option("词源及谚文 · " + origin + "(" + surface + ")", origin + "(" + surface + ")"));
             }
         }
-        if (!formsOnly && !jamo && scheme == Romanizer.Scheme.RR2000
-                && codaMode().compatible())
-            for (String word : Romanizer.alternateCodas(surface)) options.add(new Option(word, word));
+        if (!formsOnly && !jamo && scheme == Romanizer.Scheme.RR2000 && item.segments().isEmpty())
+            for (String word : Romanizer.menuCodaAlternatives(raw, surface, mechanical, codaMode()))
+                options.add(new Option(word, word));
         Candidate predicate = item;
         if (item.segments().isEmpty() && surface.equals(mechanical)) {
             Candidate resolved = Candidates.menuPredicate(item, hits, raw, scheme, true);

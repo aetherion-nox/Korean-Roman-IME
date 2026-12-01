@@ -20,6 +20,12 @@ public final class Prefs {
     public Prefs(Context context) {
         data = context.getSharedPreferences("keyboard_settings", Context.MODE_PRIVATE);
         density = context.getResources().getDisplayMetrics().density;
+        // One-time migration for existing installations; subsequent choices persist.
+        if (!data.getBoolean("rrDefault202612", false)) {
+            data.edit().putString("scheme", Romanizer.Scheme.RR2000.name())
+                    .putString("rrCodaMode", Romanizer.CodaMode.DIRECT.name())
+                    .putBoolean("rrDefault202612", true).apply();
+        }
     }
 
     public UiLanguage uiLanguage() {
