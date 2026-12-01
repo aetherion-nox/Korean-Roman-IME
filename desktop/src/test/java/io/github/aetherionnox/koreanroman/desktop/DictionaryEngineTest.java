@@ -33,6 +33,10 @@ public class DictionaryEngineTest {
             waitForDictionary(dictionary);
             assertTrue(dictionary.findFastHanja("de", true).stream().anyMatch(hit -> hit.candidate().origin().equals("德")));
             assertTrue(dictionary.findFastHanja("de", false).isEmpty());
+            assertTrue(dictionary.findFastHanja("hana", false, true, FuzzyConfig.OFF, null)
+                    .stream().anyMatch(hit -> hit.candidate().origin().equals("花")
+                            && hit.badges() == DictionaryStore.JAPANESE_BADGE));
+            assertTrue(dictionary.findFastHanja("hana", false, false, FuzzyConfig.OFF, null).isEmpty());
             assertTrue(dictionary.importFile(new Uri(repo.resolve("app/src/androidTest/assets/dictionary-test.zip")),
                     "test.zip"));
             waitForDictionary(dictionary);
