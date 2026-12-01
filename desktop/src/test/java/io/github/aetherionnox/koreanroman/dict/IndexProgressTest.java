@@ -1,6 +1,8 @@
 package io.github.aetherionnox.koreanroman.dict;
 
 import android.app.Application;
+import io.github.aetherionnox.koreanroman.core.FuzzyConfig;
+import io.github.aetherionnox.koreanroman.core.Romanizer;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -23,8 +25,13 @@ public class IndexProgressTest {
         var source = repo.resolve("app/src/androidTest/assets/dictionary-test.zip").toFile();
         DictionaryIndex.build(index, source, true, "test", new Pinyin(context), (stage, rows, percent) -> {}, null);
 
+        try (var preview = new DictionaryIndex(index, new Pinyin(context))) {
+            assertTrue(preview.spellingPending());
+            assertPinyin(preview, "jingji", "經濟", true);
+        }
+
         List<Integer> spelling = new ArrayList<>();
-        DictionaryIndex.buildSpelling(index, (stage, rows, percent) -> spelling.add(percent));
+        DictionaryIndex.buildSpelling(index, new Pinyin(context), (stage, rows, percent) -> spelling.add(percent));
         assertEquals(-1, spelling.get(0).intValue());
         assertEquals(100, spelling.get(spelling.size() - 1).intValue());
 
@@ -34,9 +41,27 @@ public class IndexProgressTest {
             if (percent == 100) assertTrue(rows > 0);
         });
         assertEquals(List.of(-1, 0, 100), inflections);
-        try (var ready = new DictionaryIndex(index)) {
+        try (var ready = new DictionaryIndex(index, new Pinyin(context))) {
             assertFalse(ready.spellingPending());
             assertFalse(ready.inflectionsPending());
+            assertPinyin(ready, "jingji", "經濟", true);
+            assertPinyin(ready, "ingji", "經濟", false);
+            assertPinyin(ready, "chongyao", "重要", true);
+            assertPinyin(ready, "yinxing", "銀杏", true);
+            assertPinyin(ready, "gerentaxi", "個人taxi", true);
+            assertPinyin(ready, "gongfu", "工夫하다", false);
+            assertTrue(ready.search("经济", Romanizer.Scheme.RR2000, false, true, false, true,
+                    FuzzyConfig.OFF, null, null).stream().anyMatch(hit -> hit.candidate().origin().equals("經濟")));
+            assertTrue(ready.searchFuzzy("jinji", Romanizer.Scheme.RR2000, false, true, false,
+                    FuzzyConfig.DEFAULT, List.of(), null, null).stream().anyMatch(hit ->
+                    hit.candidate().origin().equals("經濟") && hit.badges() == DictionaryStore.PINYIN_BADGE));
         }
+    }
+
+    private static void assertPinyin(DictionaryIndex index, String input, String origin, boolean exact) {
+        assertTrue(input + " → " + origin, index.search(input, Romanizer.Scheme.RR2000, false,
+                true, false, exact, FuzzyConfig.OFF, null, null).stream().anyMatch(hit ->
+                hit.candidate().origin().equals(origin) && hit.badges() == DictionaryStore.PINYIN_BADGE
+                        && hit.exact() == exact));
     }
 }

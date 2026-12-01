@@ -113,6 +113,17 @@ final class Pinyin {
         return result;
     }
 
+    List<String> scopedReadings(String key) {
+        boolean before = key.startsWith("\uE000"), after = key.endsWith("\uE000");
+        String origin = key.replace("\uE000", "");
+        if (!origin.codePoints().allMatch(Origin::isHanja)) return Collections.emptyList();
+        List<String> spellings = readings(origin);
+        if (!before && !after) return spellings;
+        List<String> scoped = new ArrayList<>(spellings.size());
+        for (String spelling : spellings) scoped.add((before ? "\uE000" : "") + spelling + (after ? "\uE000" : ""));
+        return scoped;
+    }
+
     List<String> readings(String hanja) {
         List<String> cached = readingsCache.get(hanja);
         if (cached != null) return cached;

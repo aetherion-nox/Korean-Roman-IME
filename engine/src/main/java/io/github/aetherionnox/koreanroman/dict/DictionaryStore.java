@@ -41,6 +41,7 @@ public final class DictionaryStore implements AutoCloseable {
     private static final String BUILTIN = "builtin-hanja.zip";
     private volatile JapaneseReadings japanese;
     private SingleHanja singleHanja;
+    private Pinyin pinyinReadings;
     public record ChannelMatch(String channel, int tier, int position) {}
     public record Hit(Candidate candidate, boolean exact, int badges, List<ChannelMatch> channels) {}
     public record Sense(String number, String definition) {}
@@ -458,7 +459,7 @@ public final class DictionaryStore implements AutoCloseable {
                 return;
             }
             DictionaryIndex.reclaimWal(indexFile);
-            DictionaryIndex loaded = new DictionaryIndex(indexFile);
+            DictionaryIndex loaded = new DictionaryIndex(indexFile, pinyinReadings());
             try {
                 info = loaded.info();
             } catch (RuntimeException e) {
@@ -576,7 +577,7 @@ public final class DictionaryStore implements AutoCloseable {
             stage(zip ? "读取官方 JSON" : "检查 SQLite", 0, -1);
             int count = DictionaryIndex.build(database, original, zip, name, new Pinyin(context),
                     this::stage, index == null ? rows -> preview(database, name, rows) : null);
-            DictionaryIndex built = new DictionaryIndex(database);
+            DictionaryIndex built = new DictionaryIndex(database, pinyinReadings());
             try {
                 setPointer(target.getName());
                 synchronized (access) {
@@ -617,19 +618,30 @@ public final class DictionaryStore implements AutoCloseable {
         synchronized (access) {
             State previous = status;
             boolean first = index == null;
-            if (first) index = new DictionaryIndex(database);
+            if (first) index = new DictionaryIndex(database, pinyinReadings());
             status = new State(name, rows, previous.phase, rows, "", previous.revision + (first ? 1 : 0),
                     previous.percent, true);
         }
         notifySearchable();
     }
 
-    private void finishSpelling(File database, String name, int count) {
-        DictionaryIndex.buildSpelling(database, this::stage);
+    private Pinyin pinyinReadings() {
+        if (pinyinReadings == null) {
+            try {
+                pinyinReadings = new Pinyin(context);
+            } catch (IOException unavailable) {
+                android.util.Log.w("RomanIME", "Could not load dictionary pinyin readings", unavailable);
+            }
+        }
+        return pinyinReadings;
+    }
+
+    private void finishSpelling(File database, String name, int count) throws IOException {
+        DictionaryIndex.buildSpelling(database, new Pinyin(context), this::stage);
         DictionaryIndex.buildInflections(database, this::stage);
         stage("正在启用新索引", 0, -1);
         DictionaryIndex.reclaimWal(database);
-        DictionaryIndex ready = new DictionaryIndex(database);
+        DictionaryIndex ready = new DictionaryIndex(database, pinyinReadings());
         synchronized (access) {
             index.close();
             index = ready;

@@ -22,7 +22,7 @@ import static io.github.aetherionnox.koreanroman.dict.DictionaryIndex.Source.*;
 final class FuzzyLookup {
     private static final int MAX_KEYS = 256;
     private static final int MAX_KEYS_PER_NEEDLE = 12;
-    private static final int MAX_NEEDLES_PER_CHANNEL = 48;
+    static final int MAX_NEEDLES_PER_CHANNEL = 48;
     private static final int MAX_ENGLISH_KEYS = 384;
     private static final int MAX_ENGLISH_PROBES = 16;
     private static final String LIMITING_JOIN = " FROM spelling_grams JOIN spelling_keys s ON s.id=spelling_grams.docid"
@@ -54,7 +54,7 @@ final class FuzzyLookup {
         return android.database.DatabaseUtils.longForQuery(db, "SELECT count(*) FROM spelling_build", null) > 0;
     }
 
-    static void build(SQLiteDatabase db, DictionaryIndex.Progress progress) {
+    static void build(SQLiteDatabase db, Pinyin pinyin, DictionaryIndex.Progress progress) {
         int kind;
         String last;
         int seen;
@@ -66,24 +66,28 @@ final class FuzzyLookup {
         }
         progress.update("统计待索引的拼写", seen, -1);
         long total = android.database.DatabaseUtils.longForQuery(db,
-                "SELECT count(*) FROM (SELECT DISTINCT kind,key FROM lookup)", null);
+                "SELECT count(*) FROM (SELECT DISTINCT kind,key FROM lookup WHERE kind<" + PINYIN_PREVIEW.ordinal() + ")", null);
         db.execSQL("CREATE TABLE IF NOT EXISTS spelling_keys"
                 + " (id INTEGER PRIMARY KEY, kind INTEGER NOT NULL, key TEXT NOT NULL)");
         db.execSQL("CREATE VIRTUAL TABLE IF NOT EXISTS spelling_grams USING fts4(grams,content='',matchinfo=fts3)");
         try (SQLiteStatement put = db.compileStatement("INSERT INTO spelling_keys VALUES (?,?,?)");
              SQLiteStatement index = db.compileStatement("INSERT INTO spelling_grams(docid,grams) VALUES (?,?)")) {
-            while (kind < DictionaryIndex.Source.values().length) {
+            while (kind < PINYIN_PREVIEW.ordinal()) {
                 progress.update("建立模糊检索索引", seen,
                         (int) Math.min(99, seen * 100L / Math.max(1, total)));
                 db.beginTransactionNonExclusive();
                 try {
                     int size = 0;
-                    try (Cursor keys = db.rawQuery("SELECT DISTINCT key FROM lookup WHERE kind=? AND key>?"
-                            + " ORDER BY key LIMIT " + BUILD_PAGE, new String[]{Integer.toString(kind), last})) {
+                    String primary = kind == HANJA.ordinal() && pinyin != null
+                            ? ", EXISTS(SELECT 1 FROM lookup original WHERE original.kind=" + HANJA.ordinal() + " AND original.key=k.key AND original.weight=0)"
+                            : ", 0";
+                    try (Cursor keys = db.rawQuery("SELECT DISTINCT k.key" + primary
+                            + " FROM lookup k WHERE k.kind=? AND k.key>?"
+                            + " ORDER BY k.key LIMIT " + BUILD_PAGE, new String[]{Integer.toString(kind), last})) {
                         while (keys.moveToNext()) {
                             last = keys.getString(0);
                             size++;
-                            indexKey(put, index, ++seen, kind, last);
+                            indexKey(put, index, ++seen, kind, last, keys.getInt(1) == 1 ? pinyin : null);
                         }
                     }
                     if (size < BUILD_PAGE) {
@@ -141,8 +145,28 @@ final class FuzzyLookup {
         }
     }
 
-    private static void indexKey(SQLiteStatement put, SQLiteStatement index, long id, int kind, String key) {
-        String grams = grams(kind, key);
+    static String sharedPinyinTerms(String text) {
+        if (text.length() == 1) return gram(PINYIN.ordinal(), text);
+        Set<String> tokens = new LinkedHashSet<>();
+        addPinyinBigrams(tokens, text);
+        return android.text.TextUtils.join(" ", tokens);
+    }
+
+    private static void addPinyinBigrams(Set<String> tokens, String text) {
+        for (int i = 1; i < text.length(); i++) tokens.add(gram(PINYIN.ordinal(), text.substring(i - 1, i + 1)));
+    }
+
+    private static void indexKey(SQLiteStatement put, SQLiteStatement index, long id, int kind, String key, Pinyin pinyin) {
+        Set<String> tokens = new LinkedHashSet<>();
+        collectGrams(tokens, kind, key);
+        if (kind == HANJA.ordinal() && pinyin != null) {
+            for (String spelling : pinyin.scopedReadings(key)) {
+                addPinyinBigrams(tokens, spelling);
+                for (int i = 0; i < spelling.length(); i++)
+                    tokens.add(gram(PINYIN.ordinal(), spelling.substring(i, i + 1)));
+            }
+        }
+        String grams = android.text.TextUtils.join(" ", tokens);
         if (grams.isEmpty()) return;
         put.bindLong(1, id);
         put.bindLong(2, kind);
@@ -155,6 +179,11 @@ final class FuzzyLookup {
 
     private static String grams(int kind, String key) {
         Set<String> grams = new LinkedHashSet<>();
+        collectGrams(grams, kind, key);
+        return android.text.TextUtils.join(" ", grams);
+    }
+
+    private static void collectGrams(Set<String> grams, int kind, String key) {
         for (int size = 2; size <= 3; size++) {
             for (int i = 0; i + size <= key.length(); i++)
                 grams.add(gram(kind, key.substring(i, i + size)));
@@ -163,7 +192,6 @@ final class FuzzyLookup {
             String sound = FuzzyRules.englishSound(key.replace("\uE000", ""), FuzzyConfig.DEFAULT);
             if (!sound.isEmpty()) grams.add("sound" + sound);
         }
-        return android.text.TextUtils.join(" ", grams);
     }
 
     static String gram(int kind, String value) {

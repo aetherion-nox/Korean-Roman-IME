@@ -34,7 +34,7 @@ import io.github.aetherionnox.koreanroman.core.Hangul;
 
 
 final class DictionaryIndex implements AutoCloseable {
-    enum Source { RR2000, MOE1959, PINYIN, LOAN, HANJA, HANGUL, JAPANESE, INFLECTED }
+    enum Source { RR2000, MOE1959, PINYIN, LOAN, HANJA, HANGUL, JAPANESE, INFLECTED, PINYIN_PREVIEW }
     record Quality(int tier, int position) implements Comparable<Quality> {
         @Override public int compareTo(Quality other) {
             int order = Integer.compare(tier, other.tier);
@@ -68,6 +68,8 @@ final class DictionaryIndex implements AutoCloseable {
     private final boolean spellingPending;
     private final boolean hasInflections;
     private final boolean packedInflections;
+    private final boolean compactPinyin;
+    private final Pinyin pinyinData;
 
     static boolean compatible(File file) {
         if (!file.isFile()) return false;
@@ -78,6 +80,11 @@ final class DictionaryIndex implements AutoCloseable {
     }
 
     DictionaryIndex(File index) {
+        this(index, null);
+    }
+
+    DictionaryIndex(File index, Pinyin pinyinData) {
+        this.pinyinData = pinyinData;
         db = SQLiteDatabase.openDatabase(index.getPath(), null,
                 SQLiteDatabase.OPEN_READWRITE | SQLiteDatabase.ENABLE_WRITE_AHEAD_LOGGING
                         | SQLiteDatabase.NO_LOCALIZED_COLLATORS);
@@ -93,6 +100,7 @@ final class DictionaryIndex implements AutoCloseable {
             hasInflections = table.moveToFirst();
             packedInflections = hasInflections && table.getString(0).equals("inflection_forms");
         }
+        compactPinyin = compactPinyin(db);
         spellingPending = FuzzyLookup.pending(db);
         hasSpellingIndex = !spellingPending && FuzzyLookup.available(db);
     }
@@ -105,10 +113,17 @@ final class DictionaryIndex implements AutoCloseable {
             db.beginTransactionNonExclusive();
             try {
                 createBaseSchema(db, name, preview);
+                db.execSQL("CREATE TABLE compact_pinyin (format INTEGER)");
                 db.setTransactionSuccessful();
             } finally {
                 db.endTransaction();
             }
+        }
+    }
+
+    private static boolean compactPinyin(SQLiteDatabase db) {
+        try (Cursor c = db.rawQuery("SELECT 1 FROM sqlite_master WHERE name='compact_pinyin'", null)) {
+            return c.moveToFirst();
         }
     }
 
@@ -146,6 +161,7 @@ final class DictionaryIndex implements AutoCloseable {
         try (SQLiteDatabase db = openWriter(index)) {
             db.execSQL("PRAGMA temp_store=FILE");
             db.execSQL("PRAGMA cache_size=-8000");
+            boolean compact = compactPinyin(db);
             int committed = (int) android.database.DatabaseUtils.longForQuery(db, "SELECT words FROM metadata", null);
             DictionarySources.Position resume;
             try (Cursor c = db.rawQuery("SELECT member,row_position FROM base_progress", null)) {
@@ -164,7 +180,7 @@ final class DictionaryIndex implements AutoCloseable {
                 long[] work = {0, 0};
                 java.util.function.BiConsumer<DictionarySources.Word, DictionarySources.Position> onEntry = (row, position) -> {
                     int id = ++count[0];
-                    putWord(row, id, pinyin, words, variants, keys);
+                    putWord(row, id, pinyin, words, variants, keys, surface(row.headword()), null, compact);
                     putComponents(row, id, components);
                     if (id == checkpoint[0]) {
                         keys.flush();
@@ -237,9 +253,9 @@ final class DictionaryIndex implements AutoCloseable {
         db.execSQL("UPDATE metadata SET words=?", new Object[]{count});
     }
 
-    static void buildSpelling(File file, Progress progress) {
+    static void buildSpelling(File file, Pinyin pinyin, Progress progress) {
         try (SQLiteDatabase db = openWriter(file)) {
-            FuzzyLookup.build(db, progress);
+            FuzzyLookup.build(db, compactPinyin(db) ? pinyin : null, progress);
         }
     }
 
@@ -316,11 +332,6 @@ final class DictionaryIndex implements AutoCloseable {
 
     boolean spellingPending() { return spellingPending; }
 
-    private static void putWord(DictionarySources.Word row, int id, Pinyin pinyin,
-                                SQLiteStatement words, SQLiteStatement variants, LookupBatch keys) {
-        putWord(row, id, pinyin, words, variants, keys, surface(row.headword()), null);
-    }
-
     static String surface(String headword) {
         String edge = PhraseComponents.edgeHeadword(headword);
         if (!edge.isEmpty()) return edge;
@@ -330,7 +341,7 @@ final class DictionaryIndex implements AutoCloseable {
 
     private static void putWord(DictionarySources.Word row, int id, Pinyin pinyin,
                                 SQLiteStatement words, SQLiteStatement variants, LookupBatch keys,
-                                String surface, List<List<Origin.Segment>> checkedOrigins) {
+                                String surface, List<List<Origin.Segment>> checkedOrigins, boolean compact) {
         JSONArray senses = new JSONArray();
         String definition = "";
         for (DictionarySources.Sense sense : row.senses()) {
@@ -369,7 +380,7 @@ final class DictionaryIndex implements AutoCloseable {
             variants.executeInsert();
 
             Map<Key, Integer> aliases = origins.size() == 1 ? common : new LinkedHashMap<>(common);
-            putOrigins(aliases, pinyin, surface, pieces);
+            putOrigins(aliases, pinyin, surface, pieces, compact);
             for (Map.Entry<Key, Integer> alias : aliases.entrySet()) {
                 keys.add(alias.getKey(), alias.getValue(), id, i);
             }
@@ -382,7 +393,7 @@ final class DictionaryIndex implements AutoCloseable {
              SQLiteStatement variants = db.compileStatement("INSERT INTO variants VALUES (?,?,?)");
              LookupBatch keys = new LookupBatch(db);
              SQLiteStatement components = db.compileStatement("INSERT INTO components VALUES (?,?,?,?,?)")) {
-            putWord(row, id, pinyin, words, variants, keys, surface(checked.prototype()), checked.segments());
+            putWord(row, id, pinyin, words, variants, keys, surface(checked.prototype()), checked.segments(), false);
             keys.flush();
             if (!checked.segments().isEmpty())
                 putComponents(row, id, components, Collections.singletonList(checked.indexOrigin()));
@@ -485,7 +496,7 @@ final class DictionaryIndex implements AutoCloseable {
         for (String roman : Romanizer.spellings(word, scheme)) put(aliases, kind, roman, weight++);
     }
 
-    private static void putOrigins(Map<Key, Integer> aliases, Pinyin pinyin, String surface, List<Origin.Segment> pieces) {
+    private static void putOrigins(Map<Key, Integer> aliases, Pinyin pinyin, String surface, List<Origin.Segment> pieces, boolean compact) {
         if (pieces.isEmpty()) return;
         if (pieces.size() == 1) {
             Origin.Segment piece = pieces.get(0);
@@ -494,7 +505,14 @@ final class DictionaryIndex implements AutoCloseable {
                 put(aliases, Source.LOAN, scope.apply(Pinyin.latinKey(piece.spelling())), 0);
             } else {
                 putHanja(aliases, pinyin, piece.spelling(), 0, scope);
-                putPinyin(aliases, pinyin.readings(piece.spelling()), 0, scope);
+                List<String> readings = pinyin == null ? Collections.emptyList() : pinyin.readings(piece.spelling());
+                if (compact && piece.spelling().codePoints().allMatch(Origin::isHanja)
+                        && piece.spelling().equals(Pinyin.koreanKey(piece.spelling()))) {
+                    if (!readings.isEmpty())
+                        put(aliases, Source.PINYIN_PREVIEW, scope.apply(readings.get(0)), 0);
+                } else {
+                    putPinyin(aliases, readings, 0, scope);
+                }
             }
             return;
         }
@@ -616,6 +634,9 @@ final class DictionaryIndex implements AutoCloseable {
         for (DictionaryIndex index : indexes) {
             if (index == null) continue;
             if (!inputs.isEmpty()) index.query(ranked, inputs, exactOnly, signal);
+            if (index.sharedPinyin() && !pinyinKey.isEmpty()) {
+                index.querySharedPinyin(ranked, new FuzzyRules.Needle(pinyinKey, 0, false), exactOnly, signal);
+            }
             index.queryJapanese(ranked, readings, exactOnly, signal);
             if (!composed.isEmpty()) index.findComponents(ranked, composed, signal);
             if (korean && index.hasInflections && !composed.equals("다")) {
@@ -666,6 +687,13 @@ final class DictionaryIndex implements AutoCloseable {
                             boolean pinyin, boolean loan, FuzzyConfig options, CancellationSignal signal) {
         List<FuzzyLookup.Probe> probes = FuzzyLookup.probes(db, hasSpellingIndex, raw, scheme,
                 roman, pinyin, loan, options, signal);
+        if (pinyin && sharedPinyin() && options.enabled(FuzzyConfig.MASTER)) {
+            int count = 0;
+            for (FuzzyRules.Needle needle : FuzzyRules.pinyin(Pinyin.key(raw), options)) {
+                if (count++ == FuzzyLookup.MAX_NEEDLES_PER_CHANNEL) break;
+                querySharedPinyin(ranked, needle, false, signal);
+            }
+        }
         // Android SQLite builds can have the historical 999 variable limit.
         for (int start = 0; start < probes.size(); start += 160) {
             List<FuzzyLookup.Probe> batch = probes.subList(start, Math.min(probes.size(), start + 160));
@@ -811,7 +839,7 @@ final class DictionaryIndex implements AutoCloseable {
                     + " JOIN inflection_forms f ON f.entry=p.entry"
                     + " JOIN variants v ON v.entry=p.entry WHERE p.prefix=?) "
                     + MATCH_FIELDS + ",m.spellings" + MATCH_JOIN;
-            readMatches(out, sql, Collections.singletonList(PackedInflections.prefix(key)), signal, key);
+            readMatches(out, sql, Collections.singletonList(PackedInflections.prefix(key)), signal, key, false);
         } else {
             String sql = "WITH matched AS (" + source + " FROM inflections f"
                     + " JOIN variants v ON v.entry=f.entry WHERE f.key=?) " + MATCH_COLUMNS;
@@ -821,6 +849,11 @@ final class DictionaryIndex implements AutoCloseable {
 
     private void queryJapanese(RankedMatches out, Map<String, Integer> readings, boolean exactOnly,
                                CancellationSignal signal) {
+        queryHanja(out, readings, Source.JAPANESE, exactOnly, signal);
+    }
+
+    private void queryHanja(RankedMatches out, Map<String, Integer> readings, Source source, boolean exactOnly,
+                            CancellationSignal signal) {
         if (readings.isEmpty()) return;
         List<String> args = new ArrayList<>();
         readings.forEach((key, quality) -> {
@@ -834,17 +867,72 @@ final class DictionaryIndex implements AutoCloseable {
         if (!exactOnly) quality = "(" + quality + "/4)*4+max(" + quality + "%4,"
                 + "CASE WHEN k.key=i.key THEN 0 WHEN substr(k.key,1,1)<>char(57344) THEN 1"
                 + " WHEN substr(k.key,-1)=char(57344) THEN 2 ELSE 3 END)";
+        boolean pinyin = source == Source.PINYIN;
         String sql = "WITH inputs(key,quality) AS (VALUES " + rows + "), matched AS (SELECT k.entry,k.variant,"
-                + Source.JAPANESE.ordinal() + " AS kind, MIN(" + quality + ") AS quality"
+                + source.ordinal() + " AS kind, " + (pinyin ? quality : "MIN(" + quality + ")") + " AS quality"
+                + (pinyin ? ", k.key AS origin_key" : "")
                 + " FROM inputs i CROSS JOIN lookup k ON k.kind=" + Source.HANJA.ordinal() + " AND " + keyCondition
-                + " GROUP BY k.entry,k.variant) " + MATCH_COLUMNS;
-        readMatches(out, sql, args, signal);
+                + (pinyin ? " AND k.weight=0" : " GROUP BY k.entry,k.variant")
+                + ") " + MATCH_FIELDS + (pinyin ? ",m.origin_key" : "") + MATCH_JOIN;
+        readMatches(out, sql, args, signal, null, pinyin);
+    }
+
+    private boolean sharedPinyin() {
+        return compactPinyin && hasSpellingIndex && pinyinData != null;
+    }
+
+    private void querySharedPinyin(RankedMatches out, FuzzyRules.Needle needle, boolean exactOnly,
+                                   CancellationSignal signal) {
+        String text = needle.text();
+        if (text.length() > 160 || !FuzzyRules.asciiWord(text)) return;
+        String grams = FuzzyLookup.sharedPinyinTerms(text);
+        String length = "length(trim(s.key,char(57344)))";
+        String sql = "SELECT s.key," + length + " FROM spelling_grams CROSS JOIN spelling_keys s"
+                + " ON s.id=spelling_grams.docid WHERE s.kind=" + Source.HANJA.ordinal()
+                + " AND spelling_grams MATCH ?";
+        if (exactOnly) sql += " AND " + length + "<=" + text.length();
+        if (needle.edits() == 0) sql += " ORDER BY 2,s.id";
+        int matches = 0;
+        int previousLength = 0;
+        Map<String, Integer> batch = new LinkedHashMap<>();
+        try (Cursor c = db.rawQuery(sql, new String[]{grams}, signal)) {
+            while (c.moveToNext()) {
+                if (signal != null) signal.throwIfCanceled();
+                int minimumSyllables = c.getInt(1);
+                if (!batch.isEmpty() && (batch.size() == 160 || (needle.edits() == 0 && minimumSyllables != previousLength))) {
+                    queryHanja(out, batch, Source.PINYIN, true, signal);
+                    batch.clear();
+                }
+                // Every stored ideograph occupies one Hangul syllable in these aligned origins.
+                if (needle.edits() == 0 && !out.canPlace("", minimumSyllables, 0)) break;
+                previousLength = minimumSyllables;
+                String key = c.getString(0);
+                int best = 4;
+                for (String spelling : pinyinData.scopedReadings(key)) {
+                    int offset = spelling.indexOf(text);
+                    if (offset < 0 || needle.unfinished() && offset != 0) continue;
+                    int position = offset == 0
+                            ? (spelling.equals(text) && !needle.unfinished() ? 0 : 1)
+                            : (offset + text.length() == spelling.length() ? 3 : 2);
+                    best = Math.min(best, position);
+                }
+                if (best == 4 || exactOnly && best != 0) continue;
+                batch.put(key, needle.edits() * 4 + best);
+                if (needle.edits() > 0 && ++matches == 32) break;
+            }
+        }
+        queryHanja(out, batch, Source.PINYIN, true, signal);
     }
 
     private void query(RankedMatches out, List<Key> inputs, boolean exactOnly, CancellationSignal signal) {
         List<String> args = new ArrayList<>();
         List<String> sources = new ArrayList<>();
-        for (Key input : inputs) {
+        List<Key> probes = new ArrayList<>(inputs);
+        if (compactPinyin && !sharedPinyin()) {
+            for (Key input : inputs) if (input.source() == Source.PINYIN)
+                probes.add(new Key(Source.PINYIN_PREVIEW, input.text()));
+        }
+        for (Key input : probes) {
             String kind = Integer.toString(input.source().ordinal()), needle = input.text();
             String terms = hasSpellingIndex && !exactOnly ? FuzzyLookup.containsTerms(input.source().ordinal(), needle) : "";
             if (spellingPending && !exactOnly) {
@@ -872,7 +960,8 @@ final class DictionaryIndex implements AutoCloseable {
                 + " WHEN instr(key,needle)=1 THEN 1"
                 + " WHEN instr(key,needle)+length(needle)-1=length(key) THEN 3 ELSE 2 END";
         String sql = "WITH probes AS (" + android.text.TextUtils.join(" UNION ALL ", sources)
-                + "), matched AS (SELECT entry,variant,kind,MIN(" + positions + ") AS quality"
+                + "), matched AS (SELECT entry,variant,CASE WHEN kind=" + Source.PINYIN_PREVIEW.ordinal()
+                + " THEN " + Source.PINYIN.ordinal() + " ELSE kind END AS kind,MIN(" + positions + ") AS quality"
                 + " FROM probes GROUP BY entry,variant,kind) " + MATCH_COLUMNS;
         readMatches(out, sql, args, signal);
     }
@@ -885,11 +974,11 @@ final class DictionaryIndex implements AutoCloseable {
     }
 
     private void readMatches(RankedMatches out, String sql, List<String> args, CancellationSignal signal) {
-        readMatches(out, sql, args, signal, null);
+        readMatches(out, sql, args, signal, null, false);
     }
 
     private void readMatches(RankedMatches out, String sql, List<String> args, CancellationSignal signal,
-                             String inflectionKey) {
+                             String inflectionKey, boolean verifyPinyinOrigin) {
         Source[] sources = Source.values();
         try (Cursor c = db.rawQuery(sql, args.toArray(new String[0]), signal)) {
             while (c.moveToNext()) {
@@ -898,13 +987,22 @@ final class DictionaryIndex implements AutoCloseable {
                 int length = syllables(word), quality = c.getInt(10);
                 if (!out.canPlace(word, length, quality / 4)) continue;
                 if (inflectionKey != null && !PackedInflections.matches(c.getBlob(13), inflectionKey)) continue;
+                List<Origin.Segment> segments = decodeSegments(c.getString(9));
+                if (verifyPinyinOrigin && !matchesPinyinOrigin(word, segments, c.getString(13))) continue;
                 Candidate candidate = new Candidate(c.getLong(0), c.getInt(1), word,
                         c.getString(3), c.getString(4), c.getString(5), c.getString(6), c.getString(7),
-                        c.getString(8), decodeSegments(c.getString(9)),
+                        c.getString(8), segments,
                         BuiltinPredicates.find(word) == null ? Collections.emptyList() : decodeForms(c.getString(12)));
                 out.add(candidate, length, new Quality(quality / 4, quality % 4), sources[c.getInt(11)]);
             }
         }
+    }
+
+    private static boolean matchesPinyinOrigin(String word, List<Origin.Segment> segments, String key) {
+        if (segments.size() != 1) return false;
+        Origin.Segment segment = segments.get(0);
+        return segment.kind() == Origin.Kind.HANJA
+                && scope(word, segment.start(), segment.end()).apply(segment.spelling()).equals(key);
     }
 
     private static List<Origin.Segment> decodeSegments(String json) {

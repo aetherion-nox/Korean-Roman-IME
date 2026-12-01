@@ -80,7 +80,7 @@ public final class ProgressiveIndexOnDeviceTest {
             int[] checkpoint = {0};
             long fuzzyStart = SystemClock.elapsedRealtime();
             try {
-                DictionaryIndex.buildSpelling(index, (stage, processed, percent) -> {
+                DictionaryIndex.buildSpelling(index, new Pinyin(context), (stage, processed, percent) -> {
                     if (percent > 0 && processed >= 4096) {
                         checkpoint[0] = processed;
                         throw new InterruptedBuild();
@@ -97,7 +97,7 @@ public final class ProgressiveIndexOnDeviceTest {
             }
 
             List<Integer> progress = new ArrayList<>();
-            DictionaryIndex.buildSpelling(index, (stage, processed, percent) -> {
+            DictionaryIndex.buildSpelling(index, new Pinyin(context), (stage, processed, percent) -> {
                 if (percent >= 0) progress.add(processed);
             });
             assertFalse(progress.isEmpty());
