@@ -601,6 +601,12 @@ final class DictionaryIndex implements AutoCloseable {
         return searchAll(raw, scheme, korean, pinyin, loan, exactOnly, options, japanese, null, signal, this);
     }
 
+    static List<Match> singleHanjaMatches(SingleHanja table, String key) {
+        RankedMatches ranked = new RankedMatches(MAX_MATCHES, Collections.emptySet());
+        for (Candidate candidate : table.find(key)) ranked.addSingleHanja(candidate);
+        return ranked.matches();
+    }
+
     static List<Match> searchAll(String raw, Romanizer.Scheme scheme, boolean korean, boolean pinyin, boolean loan,
                                  boolean exactOnly, FuzzyConfig options, JapaneseReadings japanese,
                                  SingleHanja singleHanja, CancellationSignal signal, DictionaryIndex... indexes) {
@@ -628,6 +634,10 @@ final class DictionaryIndex implements AutoCloseable {
         }
 
         RankedMatches ranked = new RankedMatches(MAX_MATCHES, Collections.emptySet());
+        // Seed the bounded ranking before the expensive index scans.
+        if (singleHanja != null && !pinyinKey.isEmpty()) {
+            for (Candidate candidate : singleHanja.find(pinyinKey)) ranked.addSingleHanja(candidate);
+        }
         Map<String, Integer> readings = japanese == null ? Collections.emptyMap()
                 : japanese.find(raw, false, exactOnly, options, signal);
         String composed = korean ? (hangul ? raw : Romanizer.compose(raw, scheme)) : "";
@@ -678,8 +688,21 @@ final class DictionaryIndex implements AutoCloseable {
             index.queryJapanese(ranked, readings, false, signal);
         }
         List<Match> combined = new ArrayList<>();
-        for (DictionaryStore.Hit hit : normal) combined.add(ranked.forCandidate(hit.candidate()));
-        for (Match match : ranked.matches()) if (match.quality().tier() > 0) combined.add(match);
+        for (DictionaryStore.Hit hit : normal) {
+            Match match = ranked.forCandidate(hit.candidate());
+            if (match != null) combined.add(match);
+            else {
+                Map<Source, Quality> channels = new java.util.EnumMap<>(Source.class);
+                for (DictionaryStore.ChannelMatch evidence : hit.channels())
+                    channels.put(Source.valueOf(evidence.channel()), new Quality(evidence.tier(), evidence.position()));
+                Quality quality = channels.values().stream().min(Quality::compareTo).orElse(new Quality(0, 0));
+                combined.add(new Match(hit.candidate(), quality, channels));
+            }
+        }
+        Set<Appearance> seen = new LinkedHashSet<>();
+        for (DictionaryStore.Hit hit : normal) seen.add(new Appearance(hit.candidate().word(), hit.candidate().segments()));
+        for (Match match : ranked.matches()) if (match.quality().tier() > 0
+                && seen.add(new Appearance(match.candidate().word(), match.candidate().segments()))) combined.add(match);
         return combined;
     }
 
@@ -787,7 +810,8 @@ final class DictionaryIndex implements AutoCloseable {
         }
 
         Match forCandidate(Candidate candidate) {
-            return visible.get(new Appearance(candidate.word(), candidate.segments())).match();
+            Ranked match = visible.get(new Appearance(candidate.word(), candidate.segments()));
+            return match == null ? null : match.match();
         }
 
         List<Match> matches() {
