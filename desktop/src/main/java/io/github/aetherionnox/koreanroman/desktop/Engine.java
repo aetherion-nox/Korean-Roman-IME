@@ -55,19 +55,25 @@ final class Engine {
         String composition = mechanical.isEmpty() ? raw : mechanical;
         var state = dictionary.state();
         var key = new Search(raw, scheme, state.revision(), fuzzy, roman, pinyin, loan, japanese, state.count(), state.phase());
-        List<DictionaryStore.Hit> hits = Collections.emptyList();
+        List<DictionaryStore.Hit> hits = jamo ? Collections.emptyList() : dictionary.findFastHanja(raw, pinyin);
         if (useDictionary && !jamo && !raw.isEmpty() && dictionary.hasSearchableWords()) {
             try {
                 hits = cache.computeIfAbsent(key, search -> {
                     FuzzyConfig config = search.fuzzy ? FuzzyConfig.DEFAULT : FuzzyConfig.OFF;
                     var normal = dictionary.find(raw, scheme, roman, pinyin, loan, japanese, false, state.revision(), config, null);
                     if (!search.fuzzy) return normal;
-                    var expanded = dictionary.findFuzzy(raw, scheme, roman, pinyin, loan, japanese,
-                            state.revision(), config, normal, null);
-                    return expanded.isEmpty() ? normal : expanded;
+                    try {
+                        var expanded = dictionary.findFuzzy(raw, scheme, roman, pinyin, loan, japanese,
+                                state.revision(), config, normal, null);
+                        return expanded.isEmpty() ? normal : expanded;
+                    } catch (RuntimeException unavailable) {
+                        android.util.Log.w("RomanIME", "Fuzzy dictionary lookup failed", unavailable);
+                        return normal;
+                    }
                 });
             } catch (RuntimeException unavailable) {
-                // The mechanical candidates still work if the reader cannot open the index.
+                android.util.Log.w("RomanIME", "Normal dictionary lookup failed", unavailable);
+                // Keep the fast standalone Hanja candidates on index errors.
             }
         }
         var rows = Candidates.rows(raw, mechanical, hits);
