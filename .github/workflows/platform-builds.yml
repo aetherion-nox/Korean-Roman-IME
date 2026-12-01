@@ -72,7 +72,7 @@ jobs:
           name: windows-x64-installer
           path: out/Korean-Roman-IME-Windows-x64-Setup.exe
   publish-windows:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Publish IME v1.0.14 and Windows v0.1.10'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Publish IME v1.0.15 and Windows v0.1.11'
     needs: [android, windows]
     runs-on: ubuntu-latest
     permissions:
@@ -87,6 +87,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag=windows-v0.1.10
-          mv dist/Korean-Roman-IME-Windows-x64-Setup.exe dist/Korean-Roman-IME-Windows-v0.1.10-x64-Setup.exe
-          gh release create "$tag" dist/*.exe --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Windows v0.1.10" --generate-notes --prerelease
+          tag=windows-v0.1.11
+          mv dist/Korean-Roman-IME-Windows-x64-Setup.exe dist/Korean-Roman-IME-Windows-v0.1.11-x64-Setup.exe
+          gh release create "$tag" dist/*.exe --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Windows v0.1.11" --generate-notes --prerelease
