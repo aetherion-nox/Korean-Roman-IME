@@ -12,6 +12,7 @@
 #include <olectl.h>
 #include <oleauto.h>
 #include <windowsx.h>
+#include <shellapi.h>
 
 #include "broker.h"
 
@@ -150,7 +151,7 @@ class ModeItem final : public ITfLangBarItemButton, public ITfSource {
     Com<ITfLangBarItemSink> sink;
     std::function<void()> toggle;
     unsigned mode = 0;
-    static constexpr const wchar_t* Glyphs[] = {L"한", L"ㄱ", L"a", L"A"};
+    static constexpr const wchar_t* Glyphs[] = {L"한", L"자모", L"a", L"A"};
     static constexpr const wchar_t* Names[] = {
         L"Korean input", L"Korean letters", L"English lowercase", L"English uppercase"
     };
@@ -164,6 +165,9 @@ public:
         if (sink) sink->OnUpdate(TF_LBI_ICON | TF_LBI_TEXT | TF_LBI_TOOLTIP);
     }
     void detach() { toggle = {}; sink = {}; }
+    bool observed() const { return static_cast<bool>(sink); }
+    const wchar_t* tooltip() const { return Names[mode]; }
+    unsigned currentMode() const { return mode; }
 
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** result) override {
         if (!result) return E_POINTER;
@@ -222,7 +226,7 @@ public:
         HBITMAP colors = CreateDIBSection(canvas, &bitmap, DIB_RGB_COLORS, &pixels, nullptr, 0);
         BYTE maskBits[size * size / 8]{};
         HBITMAP mask = CreateBitmap(size, size, 1, 1, maskBits);
-        HFONT font = CreateFontW(-25, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
+        HFONT font = CreateFontW(mode == 1 ? -15 : -25, 0, 0, 0, FW_SEMIBOLD, FALSE, FALSE, FALSE, DEFAULT_CHARSET,
             OUT_DEFAULT_PRECIS, CLIP_DEFAULT_PRECIS, ANTIALIASED_QUALITY, DEFAULT_PITCH, L"Malgun Gothic");
         if (colors && mask && font) {
             HGDIOBJ previous = SelectObject(canvas, colors);
@@ -274,6 +278,9 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     Com<ITfLangBarItemMgr> languageBar;
     Com<ModeItem> modeItem;
     Com<ITfCompartment> sharedMode;
+    bool modeRegistered = false, trayVisible = false;
+    unsigned trayMode = 0;
+    UINT taskbarCreated = 0;
     Com<ITfContext> context;
     Com<ITfComposition> composition;
     TfClientId client = 0;
@@ -297,7 +304,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     bool openingMenu = false;
     int selection = 0, deferredDigit = -1;
     bool menu = false, awaiting = false, pendingCommit = false, foreground = true;
-    bool needsRender = false, caretAway = false;
+    bool needsRender = false, caretAway = false, popupOnly = false, updatingInput = false;
     std::wstring suffix;
     RECT anchor{};
     bool hasAnchor = false;
@@ -317,8 +324,49 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         return FAILED(request) ? request : result;
     }
 
+    void removeTrayIcon() {
+        if (!trayVisible) return;
+        NOTIFYICONDATAW data{sizeof(data)};
+        data.hWnd = window;
+        data.uID = 1;
+        Shell_NotifyIconW(NIM_DELETE, &data);
+        trayVisible = false;
+    }
+
     void updateModeIcon() {
-        if (modeItem) modeItem->update(english ? (GetKeyState(VK_CAPITAL) & 1 ? 3u : 2u) : jamo ? 1u : 0u);
+        if (!modeItem) return;
+        modeItem->update(english ? (GetKeyState(VK_CAPITAL) & 1 ? 3u : 2u) : jamo ? 1u : 0u);
+        // Some shells do not subscribe to the TSF language bar item. Advertise
+        // a notification icon only while this text service owns the foreground thread.
+        if (!foreground || modeItem->observed()
+            || GetWindowThreadProcessId(GetForegroundWindow(), nullptr) != GetCurrentThreadId()) {
+            removeTrayIcon();
+            return;
+        }
+        if (trayVisible && trayMode == modeItem->currentMode()) return;
+        NOTIFYICONDATAW data{sizeof(data)};
+        data.hWnd = window;
+        data.uID = 1;
+        data.uFlags = NIF_ICON | NIF_TIP;
+        lstrcpynW(data.szTip, modeItem->tooltip(), static_cast<int>(std::size(data.szTip)));
+        if (FAILED(modeItem->GetIcon(&data.hIcon))) return;
+        if (!trayVisible || !Shell_NotifyIconW(NIM_MODIFY, &data))
+            trayVisible = Shell_NotifyIconW(NIM_ADD, &data) != FALSE;
+        DestroyIcon(data.hIcon);
+        if (trayVisible) trayMode = modeItem->currentMode();
+    }
+
+    void publishConversionMode() {
+        if (!foreground || !manager) return;
+        Com<ITfCompartmentMgr> compartments;
+        Com<ITfCompartment> conversion;
+        if (FAILED(manager.as(compartments)) ||
+            FAILED(compartments->GetCompartment(GUID_COMPARTMENT_KEYBOARD_INPUTMODE_CONVERSION, conversion.put())))
+            return;
+        VARIANT value{};
+        value.vt = VT_I4;
+        value.lVal = english ? TF_CONVERSIONMODE_ALPHANUMERIC : TF_CONVERSIONMODE_NATIVE;
+        conversion->SetValue(client, &value);
     }
 
     void writeMode() {
@@ -328,10 +376,12 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             value.lVal = (english ? 1 : 0) | (jamo ? 2 : 0);
             sharedMode->SetValue(client, &value);
         }
+        publishConversionMode();
         updateModeIcon();
     }
 
     void syncMode() {
+        bool previousEnglish = english;
         if (sharedMode && input.empty() && !shiftHeld) {
             VARIANT value{};
             if (SUCCEEDED(sharedMode->GetValue(&value)) && value.vt == VT_I4) {
@@ -340,6 +390,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             }
             VariantClear(&value);
         }
+        if (english != previousEnglish) publishConversionMode();
         updateModeIcon();
     }
 
@@ -353,16 +404,19 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         Com<ITfCompartmentMgr> compartments;
         if (SUCCEEDED(manager->GetGlobalCompartment(compartments.put())))
             compartments->GetCompartment(SharedModeId, sharedMode.put());
-        if (SUCCEEDED(manager.as(languageBar))) {
-            auto* item = new ModeItem([this] { syncMode(); toggleEnglish(); });
-            *modeItem.put() = item;
-            if (FAILED(languageBar->AddItem(modeItem.get()))) modeItem = {};
-        }
+        *modeItem.put() = new ModeItem([this] { syncMode(); toggleEnglish(); });
+        if (SUCCEEDED(manager.as(languageBar)))
+            modeRegistered = SUCCEEDED(languageBar->AddItem(modeItem.get()));
+        taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
         syncMode();
+        publishConversionMode();
         SetTimer(window, ModeTimer, 300, nullptr);
     }
 
     static bool blocked(ITfContext* target) {
+        TF_STATUS status{};
+        if (target && SUCCEEDED(target->GetStatus(&status)) && (status.dwDynamicFlags & TF_SD_READONLY))
+            return true;
         Com<ITfCompartmentMgr> compartments;
         if (!target || FAILED(target->QueryInterface(__uuidof(ITfCompartmentMgr),
                 reinterpret_cast<void**>(compartments.put())))) return false;
@@ -415,19 +469,28 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         }
 
         HWND viewWindow = nullptr;
-        if (FAILED(view->GetWnd(&viewWindow)) || !viewWindow) return;
+        view->GetWnd(&viewWindow);
         GUITHREADINFO gui{sizeof(gui)};
-        DWORD thread = GetWindowThreadProcessId(viewWindow, nullptr);
+        DWORD thread = viewWindow ? GetWindowThreadProcessId(viewWindow, nullptr) : GetCurrentThreadId();
         if (thread && GetGUIThreadInfo(thread, &gui) && gui.hwndCaret
-            && (viewWindow == gui.hwndCaret || IsChild(viewWindow, gui.hwndCaret))
+            && (!viewWindow || viewWindow == gui.hwndCaret || IsChild(viewWindow, gui.hwndCaret))
             && usable(gui.rcCaret)) {
             MapWindowPoints(gui.hwndCaret, nullptr, reinterpret_cast<POINT*>(&gui.rcCaret), 2);
             anchorTo(gui.rcCaret);
+        } else if (popupOnly && !hasAnchor && SUCCEEDED(view->GetScreenExt(&bounds)) && usable(bounds)) {
+            anchorTo({bounds.left, bounds.bottom - 1, bounds.left, bounds.bottom});
         }
         // Keep this composition's last anchor while its editor has no current layout.
     }
 
     HRESULT updateText(TfEditCookie cookie, const std::wstring& text, bool finish) {
+        if (popupOnly) {
+            if (!finish || text.empty()) return S_OK;
+            Com<ITfInsertAtSelection> insert;
+            HRESULT result = context.as(insert);
+            return FAILED(result) ? result : insert->InsertTextAtSelection(
+                cookie, TF_IAS_NOQUERY, text.data(), static_cast<LONG>(text.size()), nullptr);
+        }
         Com<ITfRange> range;
         if (composition) {
             HRESULT result = composition->GetRange(range.put());
@@ -443,14 +506,32 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             if (FAILED(result)) return result;
             if (!finish) {
                 Com<ITfContextComposition> owner;
-                if (FAILED(context.as(owner))) return E_NOINTERFACE;
-                result = owner->StartComposition(cookie, range.get(), this, composition.put());
-                if (FAILED(result) || !composition) return FAILED(result) ? result : E_FAIL;
-                result = composition->GetRange(range.put());
+                Com<ITfComposition> started;
+                result = context.as(owner);
+                if (SUCCEEDED(result))
+                    result = owner->StartComposition(cookie, range.get(), this, started.put());
+                if (FAILED(result) || !started) {
+                    // This text store accepts insertion but declines inline
+                    // compositions. Keep preedit in our popup and commit through TSF.
+                    popupOnly = true;
+                    position(cookie, range.get());
+                    return S_OK;
+                }
+                result = started->GetRange(range.put());
+                if (FAILED(result)) {
+                    started->EndComposition(cookie);
+                    return result;
+                }
+                result = range->SetText(cookie, 0, text.data(), static_cast<LONG>(text.size()));
+                if (FAILED(result)) {
+                    started->EndComposition(cookie);
+                    return result;
+                }
+                composition = std::move(started);
+            } else {
+                result = range->SetText(cookie, 0, text.data(), static_cast<LONG>(text.size()));
                 if (FAILED(result)) return result;
             }
-            result = range->SetText(cookie, 0, text.data(), static_cast<LONG>(text.size()));
-            if (FAILED(result)) return result;
         }
         Com<ITfRange> caret;
         if (SUCCEEDED(range->Clone(caret.put())) && SUCCEEDED(caret->Collapse(cookie, TF_ANCHOR_END))) {
@@ -468,6 +549,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     }
 
     bool replace(const std::wstring& text, bool finish) {
+        if (popupOnly && !finish) return true;
         auto result = edit(context.get(), TF_ES_READWRITE, [&](TfEditCookie cookie) {
             return updateText(cookie, text, finish);
         });
@@ -487,7 +569,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         suffix.clear();
         context = {};
         composition = {};
-        pendingCommit = awaiting = menu = hasAnchor = needsRender = false;
+        pendingCommit = awaiting = menu = hasAnchor = needsRender = popupOnly = updatingInput = false;
         selection = 0;
         deferredDigit = -1;
         deferredMenu = 0;
@@ -505,24 +587,25 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     }
 
     std::wstring selectedText() const {
-        return selection >= 0 && selection < static_cast<int>(options.size())
+        return !updatingInput && selection >= 0 && selection < static_cast<int>(options.size())
             ? options[selection].output : rendered;
     }
 
     void refresh() {
+        if (menu) {
+            options = std::move(baseOptions);
+            selection = baseSelection;
+        }
         menu = false;
         deferredMenu = 0;
         openingMenu = false;
-        options.clear();
         baseOptions.clear();
         tabOptions.clear();
         tabSelection.clear();
         caretAway = false;
         styles.clear();
-        selection = 0;
-        awaiting = true;
+        updatingInput = awaiting = true;
         worker.send({++generation, jamo ? 8u : 1u, input, -1, {}});
-        ShowWindow(window, SW_HIDE);
     }
 
     void openMenu(unsigned operation) {
@@ -561,10 +644,16 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         if (!envelope || envelope->first.generation != generation || input.empty()) return;
         bool partial = envelope->first.operation == 4;
         awaiting = partial;
+        if (!partial) updatingInput = false;
         if (envelope->first.operation == CandidateGrid || envelope->first.operation == ConjugationGrid)
             openingMenu = false;
         auto& answer = envelope->second;
         if (!answer) {
+            if (envelope->first.operation == 1 || envelope->first.operation == 8) {
+                options.clear();
+                selection = 0;
+                showCandidates();
+            }
             if (pendingCommit) finish(selectedText() + suffix);
             else if (!options.empty() && deferredMenu) openMenu(std::exchange(deferredMenu, 0));
             return;
@@ -575,6 +664,12 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             deferredMenu = 0;
             if (pendingCommit) finish(selectedText() + suffix);
             else showCandidates();
+            return;
+        }
+        if (partial && !options.empty()) {
+            rendered = std::move(answer->composition);
+            needsRender = !replace(rendered, false);
+            SetTimer(window, RefreshTimer, 150, nullptr);
             return;
         }
         const auto previousLabel = !menuReply && !options.empty() ? options[selection].label : L"";
@@ -608,9 +703,9 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
                 [&](const Option& candidate) { return candidate.label == previousLabel; });
             if (previous != options.end()) selection = static_cast<int>(previous - options.begin());
         }
-        if (deferredDigit >= 0 && deferredDigit < static_cast<int>(options.size()))
+        if (!partial && deferredDigit >= 0 && deferredDigit < static_cast<int>(options.size()))
             selection = deferredDigit;
-        deferredDigit = -1;
+        if (!partial) deferredDigit = -1;
         rendered = std::move(answer->composition);
         if (pendingCommit && !partial) {
             if (!finish(selectedText() + suffix)) SetTimer(window, RefreshTimer, 100, nullptr);
@@ -714,9 +809,13 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
 
     void paint() {
         PAINTSTRUCT paint{};
-        HDC canvas = BeginPaint(window, &paint);
+        HDC destination = BeginPaint(window, &paint);
         RECT area{};
         GetClientRect(window, &area);
+        HDC buffer = CreateCompatibleDC(destination);
+        HBITMAP frame = buffer ? CreateCompatibleBitmap(destination, area.right, area.bottom) : nullptr;
+        HGDIOBJ previousFrame = frame ? SelectObject(buffer, frame) : nullptr;
+        HDC canvas = previousFrame ? buffer : destination;
         FillRect(canvas, &area, GetSysColorBrush(COLOR_WINDOW));
         HGDIOBJ oldFont = SelectObject(canvas, GetStockObject(DEFAULT_GUI_FONT));
         SetBkMode(canvas, TRANSPARENT);
@@ -782,6 +881,14 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             if (normal) SelectObject(canvas, normal);
         }
         SelectObject(canvas, oldFont);
+        if (previousFrame) {
+            const RECT& dirty = paint.rcPaint;
+            BitBlt(destination, dirty.left, dirty.top, dirty.right - dirty.left, dirty.bottom - dirty.top,
+                   buffer, dirty.left, dirty.top, SRCCOPY);
+            SelectObject(buffer, previousFrame);
+        }
+        if (frame) DeleteObject(frame);
+        if (buffer) DeleteDC(buffer);
         EndPaint(window, &paint);
     }
 
@@ -810,13 +917,19 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         }
         if (!service) return DefWindowProcW(hwnd, message, wparam, lparam);
         try {
+            if (service->taskbarCreated && message == service->taskbarCreated) {
+                service->trayVisible = false;
+                service->updateModeIcon();
+                return 0;
+            }
             switch (message) {
+            case WM_ERASEBKGND: return 1; // WM_PAINT draws the background and rows together.
             case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
             case WM_PAINT: service->paint(); return 0;
             case WM_LBUTTONUP: service->chooseMouse(GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam), false); return 0;
             case WM_RBUTTONUP: service->chooseMouse(GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam), true); return 0;
             case WM_TIMER:
-                if (wparam == ModeTimer) { if (service->foreground) service->syncMode(); }
+                if (wparam == ModeTimer) service->syncMode();
                 else if (wparam == RefreshTimer) service->tick();
                 return 0;
             case ResponseMessage: service->onReply(); return 0;
@@ -935,7 +1048,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             return true;
         }
         if (key == VK_UP || key == VK_DOWN) {
-            if (!options.empty() && !openingMenu && !deferredMenu) {
+            if (!updatingInput && !options.empty() && !openingMenu && !deferredMenu) {
                 int count = static_cast<int>(options.size());
                 int next = menu ? std::clamp(selection + (key == VK_DOWN ? 1 : -1), 0, count - 1)
                                 : (selection + (key == VK_DOWN ? 1 : count - 1)) % count;
@@ -953,7 +1066,8 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         }
         auto text = character(key, lparam);
         if (text.size() == 1 && text[0] >= L'1' && text[0] <= L'9') {
-            int index = firstRow() + text[0] - L'1';
+            int index = (updatingInput ? 0 : firstRow()) + text[0] - L'1';
+            if (updatingInput) { deferredDigit = index; pendingCommit = true; return true; }
             if (index < static_cast<int>(options.size())) return finish(options[index].output);
             if (awaiting) { deferredDigit = index; pendingCommit = true; return true; }
         }
@@ -970,9 +1084,12 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
                 if (next.empty()) return finish(L"");
             } else if (next.size() < 160) next += text;
             else return true;
-            // Place the raw input under a TSF composition immediately. The worker replaces it
-            // with the shared engine's Hangul surface on the UI thread.
-            if (!replace(next, false)) return false;
+            // Establish the text store's composition once. Keep the last rendered
+            // Korean text on subsequent keystrokes until the broker responds.
+            if (!composition && !popupOnly && !replace(next, false)) {
+                reset();
+                return false;
+            }
             input = next;
             rendered = next;
             refresh();
@@ -989,6 +1106,7 @@ public:
     TextService() { ++objects; }
     ~TextService() {
         worker.stop();
+        removeTrayIcon();
         if (window) DestroyWindow(window);
         if (candidateFont) DeleteObject(candidateFont);
         --objects;
@@ -1047,11 +1165,13 @@ public:
         try { if (context) finish(rendered); } catch (...) { }
         reset();
         worker.stop();
+        removeTrayIcon();
         if (modeItem) {
-            languageBar->RemoveItem(modeItem.get());
+            if (modeRegistered) languageBar->RemoveItem(modeItem.get());
             modeItem->detach();
             modeItem = {};
         }
+        modeRegistered = false;
         languageBar = {};
         sharedMode = {};
         if (window) { DestroyWindow(window); window = nullptr; }
@@ -1107,13 +1227,19 @@ public:
     HRESULT STDMETHODCALLTYPE OnSetFocus(BOOL foreground) override {
         this->foreground = foreground != FALSE;
         if (!this->foreground) shiftTap = shiftHeld = false;
-        if (!this->foreground) ShowWindow(window, SW_HIDE);
-        else syncMode();
+        if (!this->foreground) {
+            ShowWindow(window, SW_HIDE);
+            removeTrayIcon();
+        } else {
+            syncMode();
+            publishConversionMode();
+            if (!input.empty()) showCandidates();
+        }
         return S_OK;
     }
-    HRESULT STDMETHODCALLTYPE OnSetFocus(ITfDocumentMgr*, ITfDocumentMgr*) override {
+    HRESULT STDMETHODCALLTYPE OnSetFocus(ITfDocumentMgr* next, ITfDocumentMgr* previous) override {
         try {
-            if (context && !finish(rendered)) reset();
+            if (next != previous && context && (popupOnly || !finish(rendered))) reset();
             syncMode();
         } catch (...) { reset(); }
         return S_OK;
@@ -1205,11 +1331,14 @@ HRESULT RegisterProfiles(bool add) {
                 nullptr, 0, 0);
             if (SUCCEEDED(status)) status = categories->RegisterCategory(ServiceId, GUID_TFCAT_TIP_KEYBOARD, ServiceId);
             if (SUCCEEDED(status)) status = categories->RegisterCategory(ServiceId, GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT, ServiceId);
+            if (SUCCEEDED(status)) status = categories->RegisterCategory(
+                ServiceId, GUID_TFCAT_TIPCAP_INPUTMODECOMPARTMENT, ServiceId);
             if (SUCCEEDED(status)) status = profiles->EnableLanguageProfileByDefault(ServiceId, Korean, ProfileId, TRUE);
             if (SUCCEEDED(status)) status = profiles->EnableLanguageProfile(ServiceId, Korean, ProfileId, TRUE);
         } else if (SUCCEEDED(status)) {
             categories->UnregisterCategory(ServiceId, GUID_TFCAT_TIP_KEYBOARD, ServiceId);
             categories->UnregisterCategory(ServiceId, GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT, ServiceId);
+            categories->UnregisterCategory(ServiceId, GUID_TFCAT_TIPCAP_INPUTMODECOMPARTMENT, ServiceId);
             profiles->RemoveLanguageProfile(ServiceId, Korean, ProfileId);
             status = profiles->Unregister(ServiceId);
         }

@@ -42,6 +42,7 @@ jobs:
         run: |
           cmake -S windows -B out/native -A x64
           cmake --build out/native --config Release
+          ctest --test-dir out/native -C Release --output-on-failure
           cmake --install out/native --config Release --prefix out/bin
           cmake -S windows -B out/native32 -A Win32
           cmake --build out/native32 --config Release --target KoreanRomanTIP KoreanRomanKeyTest
