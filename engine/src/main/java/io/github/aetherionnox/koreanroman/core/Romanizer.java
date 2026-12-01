@@ -9,6 +9,17 @@ import java.util.Set;
 
 public final class Romanizer {
     public enum Scheme { MOE1959, RR2000 }
+    public enum CodaMode {
+        DIRECT, PHONETIC, SPELLING, STRICT;
+        public boolean compatible() { return this != STRICT; }
+        public boolean spellingFirst() { return this == SPELLING; }
+        public static CodaMode fromLegacy(boolean compatible, boolean spellingFirst) {
+            return !compatible ? STRICT : spellingFirst ? SPELLING : DIRECT;
+        }
+        public static CodaMode parse(String value, CodaMode fallback) {
+            try { return valueOf(value); } catch (IllegalArgumentException | NullPointerException invalid) { return fallback; }
+        }
+    }
 
     private static final String[] INITIAL_59 = "g gg n d dd r m b bb s ss _ j jj ch k t p h".split(" ");
     private static final String[] INITIAL_00 = "g kk n d tt r m b pp s ss _ j jj ch k t p h".split(" ");
@@ -79,6 +90,24 @@ public final class Romanizer {
         if (!spelling.isEmpty() && !spelling.equals(mechanical)) result.add(spelling);
         if (!phonetic.isEmpty() && !phonetic.equals(mechanical)) result.add(phonetic);
         return new ArrayList<>(result);
+    }
+
+    /** Direct RR candidates, without any dictionary access or cross-syllable product. */
+    public static List<String> directCodaAlternatives(String input, String mechanical) {
+        if (mechanical.isEmpty()) return List.of();
+        Set<String> result = new LinkedHashSet<>(spellingAlternatives(input, mechanical));
+        String phonetic = composeWith(input, RULES_00);
+        if (!phonetic.isEmpty()) result.addAll(alternateCodas(phonetic));
+        result.remove(mechanical);
+        return new ArrayList<>(result);
+    }
+
+    public static List<String> inputAlternatives(String input, String mechanical, CodaMode mode) {
+        return switch (mode) {
+            case DIRECT -> directCodaAlternatives(input, mechanical);
+            case PHONETIC, SPELLING -> spellingAlternatives(input, mechanical);
+            case STRICT -> List.of();
+        };
     }
 
     /** Change one coda at a time; bounded, dictionary-independent, no Cartesian product. */

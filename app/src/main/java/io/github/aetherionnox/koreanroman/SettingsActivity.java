@@ -141,8 +141,8 @@ public final class SettingsActivity extends Activity {
                 prefs.scheme().ordinal(), i -> prefs.set("scheme", Romanizer.Scheme.values()[i]));
         choice("输入方式", new String[]{"词典辅助", "严格转写"}, prefs.flag("strict", false) ? 1 : 0,
                 i -> prefs.set("strict", i == 1));
-        toggle("2000 式兼容拼写收音", "rrSpelling", true);
-        toggle("2000 式拼写优先", "rrSpellingFirst", false);
+        choice("2000 式收音模式", new String[]{"同音收音直接候选", "发音优先（兼容拼写）", "拼写优先", "仅发音式"},
+                prefs.codaMode().ordinal(), i -> prefs.set("rrCodaMode", Romanizer.CodaMode.values()[i]));
         toggle("韩语罗马字候选", "roman", true);
         toggle("汉语拼音与汉字候选", "pinyin", true);
         toggle("日语罗马音候选", "japanese", true);

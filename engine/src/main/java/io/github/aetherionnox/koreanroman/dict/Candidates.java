@@ -22,17 +22,38 @@ public final class Candidates {
         if (raw.isEmpty()) return rows;
         if (!mechanical.isEmpty()) rows.add(new Row(plain(mechanical, hits), 0));
         if (!raw.equals(mechanical)) rows.add(new Row(plain(raw, hits), 0));
+        return appendRows(rows, mechanical, raw, hits, alternatives, false);
+    }
+
+    public static List<Row> rows(String raw, String mechanical, List<DictionaryStore.Hit> hits,
+                                 List<String> alternatives, boolean direct) {
+        if (!direct) return rows(raw, mechanical, hits, alternatives);
+        List<Row> rows = new ArrayList<>();
+        if (raw.isEmpty()) return rows;
+        if (!mechanical.isEmpty()) rows.add(new Row(plain(mechanical, hits), 0));
+        if (!raw.equals(mechanical)) rows.add(new Row(plain(raw, hits), 0));
+        return appendRows(rows, mechanical, raw, hits, alternatives, true);
+    }
+
+    private static List<Row> appendRows(List<Row> rows, String mechanical, String raw,
+                                        List<DictionaryStore.Hit> hits, List<String> alternatives, boolean direct) {
+        Set<String> pinnedWords = new LinkedHashSet<>();
+        for (Row row : rows) pinnedWords.add(row.candidate().word());
+        if (direct) {
+            for (String alternate : alternatives)
+                if (pinnedWords.add(alternate)) rows.add(new Row(plain(alternate, hits), 0));
+        }
         for (DictionaryStore.Hit hit : hits) {
             Candidate item = hit.candidate();
-            boolean pinned = item.segments().isEmpty() && (item.word().equals(mechanical) || item.word().equals(raw));
-            if (!pinned) rows.add(new Row(item, hit.badges()));
+            if (!(item.segments().isEmpty() && pinnedWords.contains(item.word())))
+                rows.add(new Row(item, hit.badges()));
         }
-        // Preserve the first two fixed rows and dictionary ordering. Only add a
-        // mechanical alternative if no dictionary candidate already provides it.
-        Set<String> words = new LinkedHashSet<>();
-        for (Row row : rows) words.add(row.candidate().word());
-        for (String alternate : alternatives)
-            if (words.add(alternate)) rows.add(new Row(Candidate.plain(alternate), 0));
+        if (!direct) {
+            Set<String> words = new LinkedHashSet<>();
+            for (Row row : rows) words.add(row.candidate().word());
+            for (String alternate : alternatives)
+                if (words.add(alternate)) rows.add(new Row(Candidate.plain(alternate), 0));
+        }
         return rows;
     }
 

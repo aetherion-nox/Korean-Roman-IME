@@ -2,6 +2,7 @@ package io.github.aetherionnox.koreanroman.desktop;
 
 import android.net.Uri;
 import io.github.aetherionnox.koreanroman.core.Conjugator;
+import io.github.aetherionnox.koreanroman.core.Romanizer;
 import io.github.aetherionnox.koreanroman.dict.DictionaryStore;
 import javax.swing.*;
 import java.awt.BorderLayout;
@@ -96,8 +97,13 @@ final class Settings {
     private JPanel input() {
         var panel = new JPanel(new GridLayout(0, 2, 6, 6));
         toggle(panel, "1959 式", "moe", false);
-        toggle(panel, "2000 式兼容拼写收音", "rrSpelling", true);
-        toggle(panel, "2000 式拼写优先", "rrSpellingFirst", false);
+        panel.add(new JLabel(t("2000 式收音模式")));
+        String[] codaLabels = {"同音收音直接候选", "发音优先（兼容拼写）", "拼写优先", "仅发音式"};
+        var codaModes = new JComboBox<>(java.util.Arrays.stream(codaLabels).map(this::t).toArray(String[]::new));
+        codaModes.setSelectedIndex(engine.codaMode().ordinal());
+        codaModes.addActionListener(event -> engine.settings.put("rrCodaMode",
+                Romanizer.CodaMode.values()[codaModes.getSelectedIndex()].name()));
+        panel.add(codaModes);
         toggle(panel, "韩语罗马字", "roman", true);
         toggle(panel, "汉语拼音", "pinyin", true);
         toggle(panel, "外来语原文", "loan", true);

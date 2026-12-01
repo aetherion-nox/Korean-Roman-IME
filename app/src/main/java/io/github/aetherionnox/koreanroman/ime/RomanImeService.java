@@ -312,7 +312,7 @@ public final class RomanImeService extends InputMethodService {
         boolean jamo = !pastedWord && prefs.flag("jamo", false);
         boolean roman = prefs.flag("roman", true) || prefs.flag("strict", false);
         mechanical = jamo ? Romanizer.standalone(spelling, prefs.scheme())
-                : roman ? Romanizer.compose(spelling, prefs.scheme(), prefs.flag("rrSpelling", true), prefs.flag("rrSpellingFirst", false)) : "";
+                : roman ? Romanizer.compose(spelling, prefs.scheme(), prefs.codaMode().compatible(), prefs.codaMode().spellingFirst()) : "";
         InputConnection input = getCurrentInputConnection();
         if (input != null) input.setComposingText(mechanical.isEmpty() ? spelling : mechanical, 1);
         if (!prefs.flag("strict", false) && !jamo && !english && !protectedField) {
@@ -413,9 +413,12 @@ public final class RomanImeService extends InputMethodService {
             if (prefs.flag("badge.loan", true)) mask |= DictionaryStore.LOAN_BADGE;
             if (prefs.flag("badge.japanese", true)) mask |= DictionaryStore.JAPANESE_BADGE;
         }
-        List<String> alternatives = rrSpelling() && !prefs.flag("jamo", false)
-                ? Romanizer.spellingAlternatives(raw.toString(), mechanical) : List.of();
-        for (Candidates.Row row : Candidates.rows(raw.toString(), mechanical, hits, alternatives)) {
+        boolean rr = rrSpelling() && !prefs.flag("jamo", false);
+        var codaMode = prefs.codaMode();
+        List<String> alternatives = rr
+                ? Romanizer.inputAlternatives(raw.toString(), mechanical, codaMode) : List.of();
+        for (Candidates.Row row : Candidates.rows(raw.toString(), mechanical, hits, alternatives,
+                rr && codaMode == Romanizer.CodaMode.DIRECT)) {
             list.add(row.candidate());
             badges.put(row.candidate(), row.badges() & mask);
         }
@@ -453,7 +456,7 @@ public final class RomanImeService extends InputMethodService {
     }
 
     private boolean rrSpelling() {
-        return prefs.scheme() == Romanizer.Scheme.RR2000 && prefs.flag("rrSpelling", true);
+        return prefs.scheme() == Romanizer.Scheme.RR2000 && prefs.codaMode().compatible();
     }
 
     private void showBoundaries() {

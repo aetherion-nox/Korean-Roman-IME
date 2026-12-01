@@ -76,6 +76,26 @@ public final class CoreTest {
                 }
     }
 
+    @Test public void rrDirectCodaCandidatesWithoutDictionary() {
+        String raw = "hanguk";
+        String mechanical = Romanizer.compose(raw, RR);
+        var variants = Romanizer.inputAlternatives(raw, mechanical, Romanizer.CodaMode.DIRECT);
+        var rows = io.github.aetherionnox.koreanroman.dict.Candidates.rows(raw, mechanical, List.of(), variants, true);
+        assertEquals("한국", rows.get(0).candidate().word());
+        assertEquals("hanguk", rows.get(1).candidate().word());
+        assertEquals("한궄", rows.get(2).candidate().word());
+        for (int coda : new int[]{2, 3, 9, 24}) {
+            String expected = "한" + Hangul.syllable(Hangul.initial('국'), Hangul.vowel('국'), coda);
+            assertTrue(expected, variants.contains(expected));
+        }
+        assertTrue(Romanizer.inputAlternatives("nat", "낟", Romanizer.CodaMode.DIRECT).containsAll(
+                List.of("낫", "났", "낮", "낯", "낱", "낳")));
+        assertTrue(Romanizer.inputAlternatives("ap", "압", Romanizer.CodaMode.DIRECT).containsAll(List.of("앞", "앖")));
+        assertTrue(Romanizer.inputAlternatives("hanguk", "한국", Romanizer.CodaMode.STRICT).isEmpty());
+        assertFalse(Romanizer.inputAlternatives("hanguk", "한국", Romanizer.CodaMode.PHONETIC).contains("한궊"));
+        assertEquals(Romanizer.CodaMode.DIRECT, Romanizer.CodaMode.fromLegacy(true, false));
+    }
+
     @Test public void displayRomanizationUsesTheCandidateAndSelectedScheme() {
         assertEquals("gachi", Romanizer.displaySpelling("같이", RR));
         assertEquals("eui", Romanizer.displaySpelling("의", MOE));

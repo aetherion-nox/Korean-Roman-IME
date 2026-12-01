@@ -29,6 +29,10 @@ public final class Prefs {
     public Romanizer.Scheme scheme() {
         return value("scheme", Romanizer.Scheme.values(), Romanizer.Scheme.RR2000);
     }
+    public Romanizer.CodaMode codaMode() {
+        return value("rrCodaMode", Romanizer.CodaMode.values(),
+                Romanizer.CodaMode.fromLegacy(flag("rrSpelling", true), flag("rrSpellingFirst", false)));
+    }
     public Candidate.Output output() {
         return flag("mixedHanja", false) ? Candidate.Output.MIXED : Candidate.Output.HANGUL;
     }

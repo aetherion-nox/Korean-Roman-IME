@@ -28,6 +28,12 @@ final class Engine {
         dictionary = DictionaryStore.get(new Application(home, assets));
     }
 
+    Romanizer.CodaMode codaMode() {
+        return Romanizer.CodaMode.parse(settings.get("rrCodaMode", ""),
+                Romanizer.CodaMode.fromLegacy(settings.getBoolean("rrSpelling", true),
+                        settings.getBoolean("rrSpellingFirst", false)));
+    }
+
     Result query(String raw, int selection, boolean menu, String expected) {
         return query(raw, selection, menu, expected, true, false);
     }
@@ -51,9 +57,10 @@ final class Engine {
         boolean japanese = settings.getBoolean("japanese", true);
         boolean fuzzy = settings.getBoolean("fuzzy", true);
         Candidate.Output mode = settings.getBoolean("mixed", false) ? Candidate.Output.MIXED : Candidate.Output.HANGUL;
-        boolean rrSpelling = scheme == Romanizer.Scheme.RR2000 && settings.getBoolean("rrSpelling", true);
+        var codaMode = codaMode();
+        boolean rrSpelling = scheme == Romanizer.Scheme.RR2000 && codaMode.compatible();
         String mechanical = jamo ? Romanizer.standalone(raw, scheme) : roman
-                ? Romanizer.compose(raw, scheme, rrSpelling, settings.getBoolean("rrSpellingFirst", false)) : "";
+                ? Romanizer.compose(raw, scheme, rrSpelling, codaMode.spellingFirst()) : "";
         String composition = mechanical.isEmpty() ? raw : mechanical;
         var state = dictionary.state();
         var key = new Search(raw, scheme, state.revision(), fuzzy, roman, pinyin, loan, japanese, state.count(), state.phase());
@@ -83,7 +90,8 @@ final class Engine {
             }
         }
         var rows = Candidates.rows(raw, mechanical, hits, rrSpelling && !jamo
-                ? Romanizer.spellingAlternatives(raw, mechanical) : List.of());
+                ? Romanizer.inputAlternatives(raw, mechanical, codaMode) : List.of(),
+                rrSpelling && !jamo && codaMode == Romanizer.CodaMode.DIRECT);
         List<Option> options = new ArrayList<>();
         for (Candidates.Row row : rows) {
             Candidate candidate = row.candidate();
@@ -137,7 +145,7 @@ final class Engine {
             }
         }
         if (!formsOnly && !jamo && scheme == Romanizer.Scheme.RR2000
-                && settings.getBoolean("rrSpelling", true))
+                && codaMode().compatible())
             for (String word : Romanizer.alternateCodas(surface)) options.add(new Option(word, word));
         Candidate predicate = item;
         if (item.segments().isEmpty() && surface.equals(mechanical)) {
