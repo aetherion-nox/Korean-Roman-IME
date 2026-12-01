@@ -31,10 +31,20 @@ public class DictionaryEngineTest {
         var dictionary = new Engine(home, assets).dictionary;
         try {
             waitForDictionary(dictionary);
+            assertTrue(dictionary.findFastHanja("de", true).stream().anyMatch(hit -> hit.candidate().origin().equals("德")));
+            assertTrue(dictionary.findFastHanja("de", false).isEmpty());
             assertTrue(dictionary.importFile(new Uri(repo.resolve("app/src/androidTest/assets/dictionary-test.zip")),
                     "test.zip"));
             waitForDictionary(dictionary);
             long revision = dictionary.state().revision();
+            var overlap = dictionary.find("de", Romanizer.Scheme.RR2000, true, true, true,
+                    true, false, revision, FuzzyConfig.DEFAULT, null);
+            for (String hanja : java.util.List.of("德", "得", "的", "地"))
+                assertTrue(hanja, overlap.stream().anyMatch(hit -> hit.candidate().origin().equals(hanja)));
+            var expanded = dictionary.findFuzzy("de", Romanizer.Scheme.RR2000, true, true, true, true,
+                    revision, FuzzyConfig.DEFAULT, overlap, null);
+            for (String hanja : java.util.List.of("德", "得", "的", "地"))
+                assertTrue(hanja, expanded.stream().anyMatch(hit -> hit.candidate().origin().equals(hanja)));
             for (boolean exactOnly : new boolean[]{false, true}) {
                 for (var item : java.util.Map.of("hua", "花", "shan", "山", "shui", "水").entrySet()) {
                     var hits = dictionary.find(item.getKey(), Romanizer.Scheme.RR2000, false, true, false,
@@ -53,7 +63,7 @@ public class DictionaryEngineTest {
             assertEquals(1, flower.size());
             assertTrue(flower.get(0).candidate().entryId() < 0);
             assertEquals("flower", flower.get(0).candidate().definition());
-            assertTrue(dictionary.find("hana", Romanizer.Scheme.MOE1959, false, false, false, true, true,
+            assertTrue(dictionary.find("hana", Romanizer.Scheme.MOE1959, true, false, false, true, true,
                     revision, FuzzyConfig.OFF, null).stream().anyMatch(hit -> hit.candidate().origin().equals("花")
                     && hit.badges() == DictionaryStore.JAPANESE_BADGE));
         } finally {
