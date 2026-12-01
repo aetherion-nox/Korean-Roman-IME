@@ -96,6 +96,8 @@ final class Settings {
     private JPanel input() {
         var panel = new JPanel(new GridLayout(0, 2, 6, 6));
         toggle(panel, "1959 式", "moe", false);
+        toggle(panel, "2000 式兼容拼写收音", "rrSpelling", true);
+        toggle(panel, "2000 式拼写优先", "rrSpellingFirst", false);
         toggle(panel, "韩语罗马字", "roman", true);
         toggle(panel, "汉语拼音", "pinyin", true);
         toggle(panel, "外来语原文", "loan", true);

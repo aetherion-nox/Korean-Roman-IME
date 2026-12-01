@@ -47,6 +47,30 @@ public final class CoreTest {
         assertEquals("", Romanizer.compose("qwerty", RR));
     }
 
+    @Test public void rrSpellingCompatibilityAndCodaAlternatives() {
+        assertEquals("부억", Romanizer.compose("bueok", RR));
+        assertEquals("부엌", Romanizer.compose("bueok", RR, true, true));
+        assertEquals("부억", Romanizer.compose("bueog", RR));
+        assertEquals("꽃", Romanizer.compose("kkoch", RR));
+        assertEquals("값", Romanizer.compose("gabs", RR));
+        assertEquals("닭", Romanizer.compose("dalg", RR));
+        assertEquals("않", Romanizer.compose("anh", RR));
+        assertEquals("좋다", Romanizer.compose("joh-da", RR));
+        assertEquals("앞", Romanizer.compose("ap", RR, true, true));
+        assertEquals("압", Romanizer.compose("ab", RR));
+        assertEquals("", Romanizer.compose("gabs", RR, false, false));
+        assertTrue(Romanizer.spellingAlternatives("bueok", "부억").contains("부엌"));
+        assertTrue(Romanizer.alternateCodas("꼳").contains("꽃"));
+        assertTrue(Romanizer.alternateCodas("압").contains("앞"));
+        assertTrue(Romanizer.alternateCodas("악").contains("앍"));
+        assertFalse(Romanizer.alternateCodas("압").contains("앎"));
+        String[] codas = "_ g kk gs n nj nh d l lg lm lb ls lt lp lh m b bs s ss ng j ch k t p h".split(" ");
+        for (int i = 0; i < codas.length; i++) {
+            String key = "a" + (i == 0 ? "" : codas[i]);
+            assertEquals(key, String.valueOf(Hangul.syllable(11, 0, i)), Romanizer.composeSpelling(key));
+        }
+    }
+
     @Test public void displayRomanizationUsesTheCandidateAndSelectedScheme() {
         assertEquals("gachi", Romanizer.displaySpelling("같이", RR));
         assertEquals("eui", Romanizer.displaySpelling("의", MOE));

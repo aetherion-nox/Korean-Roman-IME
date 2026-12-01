@@ -312,7 +312,7 @@ public final class RomanImeService extends InputMethodService {
         boolean jamo = !pastedWord && prefs.flag("jamo", false);
         boolean roman = prefs.flag("roman", true) || prefs.flag("strict", false);
         mechanical = jamo ? Romanizer.standalone(spelling, prefs.scheme())
-                : roman ? Romanizer.compose(spelling, prefs.scheme()) : "";
+                : roman ? Romanizer.compose(spelling, prefs.scheme(), prefs.flag("rrSpelling", true), prefs.flag("rrSpellingFirst", false)) : "";
         InputConnection input = getCurrentInputConnection();
         if (input != null) input.setComposingText(mechanical.isEmpty() ? spelling : mechanical, 1);
         if (!prefs.flag("strict", false) && !jamo && !english && !protectedField) {
@@ -413,7 +413,9 @@ public final class RomanImeService extends InputMethodService {
             if (prefs.flag("badge.loan", true)) mask |= DictionaryStore.LOAN_BADGE;
             if (prefs.flag("badge.japanese", true)) mask |= DictionaryStore.JAPANESE_BADGE;
         }
-        for (Candidates.Row row : Candidates.rows(raw.toString(), mechanical, hits)) {
+        List<String> alternatives = rrSpelling() && !prefs.flag("jamo", false)
+                ? Romanizer.spellingAlternatives(raw.toString(), mechanical) : List.of();
+        for (Candidates.Row row : Candidates.rows(raw.toString(), mechanical, hits, alternatives)) {
             list.add(row.candidate());
             badges.put(row.candidate(), row.badges() & mask);
         }
@@ -450,6 +452,10 @@ public final class RomanImeService extends InputMethodService {
         return mechanical.isEmpty() ? raw.toString() : mechanical;
     }
 
+    private boolean rrSpelling() {
+        return prefs.scheme() == Romanizer.Scheme.RR2000 && prefs.flag("rrSpelling", true);
+    }
+
     private void showBoundaries() {
         if (keyboard == null || raw.length() == 0 || protectedField || english
                 || prefs.flag("jamo", false)) return;
@@ -460,6 +466,8 @@ public final class RomanImeService extends InputMethodService {
         keyboard.showPanel("分字 · " + composed, stack -> {
             keyboard.textAction(stack, composed, () -> commit(composed, ""));
             for (String word : Romanizer.alternateBoundaries(composed))
+                keyboard.textAction(stack, word, () -> commit(word, ""));
+            if (rrSpelling()) for (String word : Romanizer.alternateCodas(composed))
                 keyboard.textAction(stack, word, () -> commit(word, ""));
         });
     }
@@ -621,8 +629,11 @@ public final class RomanImeService extends InputMethodService {
         if (item.entryId() != 0 || canConjugate(item)) {
             menu(item);
         } else {
-            keyboard.showPanel(item.word(), stack ->
-                    keyboard.textAction(stack, "输出谚文  " + item.word(), () -> commit(item.word(), "")));
+            keyboard.showPanel(item.word(), stack -> {
+                keyboard.textAction(stack, "输出谚文  " + item.word(), () -> commit(item.word(), ""));
+                if (rrSpelling()) for (String word : Romanizer.alternateCodas(item.word()))
+                    keyboard.textAction(stack, word, () -> commit(word, ""));
+            });
         }
     }
 
@@ -638,7 +649,8 @@ public final class RomanImeService extends InputMethodService {
         if (keyboard == null || finishing || raw.length() == 0) return;
         boolean origins = prefs.flag("origins", true) && !item.origin().isEmpty();
         boolean verbs = canConjugate(item);
-        if (!origins && !verbs && item.entryId() == 0) return;
+        List<String> codas = rrSpelling() ? Romanizer.alternateCodas(item.word()) : List.of();
+        if (!origins && !verbs && item.entryId() == 0 && codas.isEmpty()) return;
         panelGeneration++;
         keyboard.showPanel(item.word(), stack -> {
             if (verbs) keyboard.textAction(stack, "活用", () -> {
@@ -664,6 +676,7 @@ public final class RomanImeService extends InputMethodService {
                 }
             }
             if (item.entryId() != 0) keyboard.textAction(stack, "查看词义和来源", () -> loadDetail(item, false));
+            for (String word : codas) keyboard.textAction(stack, word, () -> commit(word, ""));
         });
     }
 

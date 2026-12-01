@@ -13,6 +13,11 @@ public final class Candidates {
     private Candidates() {}
 
     public static List<Row> rows(String raw, String mechanical, List<DictionaryStore.Hit> hits) {
+        return rows(raw, mechanical, hits, List.of());
+    }
+
+    public static List<Row> rows(String raw, String mechanical, List<DictionaryStore.Hit> hits,
+                                 List<String> alternatives) {
         List<Row> rows = new ArrayList<>();
         if (raw.isEmpty()) return rows;
         if (!mechanical.isEmpty()) rows.add(new Row(plain(mechanical, hits), 0));
@@ -22,6 +27,13 @@ public final class Candidates {
             boolean pinned = item.segments().isEmpty() && (item.word().equals(mechanical) || item.word().equals(raw));
             if (!pinned) rows.add(new Row(item, hit.badges()));
         }
+        // Preserve the first two fixed rows and dictionary ordering. Only add a
+        // mechanical alternative if no dictionary candidate already provides it.
+        Set<String> words = new LinkedHashSet<>();
+        for (Row row : rows) words.add(row.candidate().word());
+        int position = rows.size();
+        for (String alternate : alternatives)
+            if (words.add(alternate)) rows.add(position++, new Row(Candidate.plain(alternate), 0));
         return rows;
     }
 

@@ -23,6 +23,9 @@ public final class Romanizer {
     private static final String[] VOWEL_ORDER_59 = "yae yeo eui wae eo eu ae ya yo yu ye oe wi wa wo we a o u i e".split(" ");
     private static final String[] VOWEL_ORDER_00 = "yae yeo wae eo eu ae ya yo yu ye oe wi ui wa wo we a o u i e".split(" ");
     private static final String[] CODA_ORDER_59 = "ng gg gs nj nh lg lm lb ls lt lp lh bs ss ch g n d l m b s j k t p h _".split(" ");
+    // RR chapter 3 article 8, with optional ordinary r onset for IME compatibility.
+    private static final String[] CODA_00_SPELLING = "_ g kk gs n nj nh d l lg lm lb ls lt lp lh m b bs s ss ng j ch k t p h".split(" ");
+    private static final String[] CODA_ORDER_00_SPELLING = "ng kk gs nj nh lg lm lb ls lt lp lh bs ss ch g n d l m b s j k t p h _".split(" ");
     private static final String[] CODA_ORDER_00 = "ng ss kk n l m k t p _".split(" ");
 
     private record Token(String spelling, int letter) {}
@@ -37,11 +40,65 @@ public final class Romanizer {
             inOrder(VOWEL_00, VOWEL_ORDER_00, null),
             inOrder(CODA_00, CODA_ORDER_00, CODA_00_VALUES), jamo(INITIAL_00, VOWEL_00, true));
 
+    private static final Rules RULES_00_SPELLING = new Rules(
+            spellingOnsets(), RULES_00.vowel,
+            inOrder(CODA_00_SPELLING, CODA_ORDER_00_SPELLING, null), RULES_00.jamo);
+
+    private static List<Token> spellingOnsets() {
+        List<Token> tokens = new ArrayList<>(RULES_00.initial);
+        tokens.add(0, new Token("l", 5));
+        return tokens;
+    }
+
     private Romanizer() {}
 
     /** One mechanical reading, keeping the desktop bridge's preference for fewer syllables. */
     public static String compose(String input, Scheme scheme) {
-        Rules rules = scheme == Scheme.MOE1959 ? RULES_59 : RULES_00;
+        return compose(input, scheme, true, false);
+    }
+
+    /** Keep the old phonetic reading unless spelling is explicitly preferred or required. */
+    public static String compose(String input, Scheme scheme, boolean spellingCompatible, boolean spellingFirst) {
+        if (scheme == Scheme.MOE1959) return composeWith(input, RULES_59);
+        if (!spellingCompatible) return composeWith(input, RULES_00);
+        String preferred = composeWith(input, spellingFirst ? RULES_00_SPELLING : RULES_00);
+        return preferred.isEmpty()
+                ? composeWith(input, spellingFirst ? RULES_00 : RULES_00_SPELLING) : preferred;
+    }
+
+    public static String composeSpelling(String input) {
+        return composeWith(input, RULES_00_SPELLING);
+    }
+
+    /** A second mechanical reading, without enumerating combinations of ambiguous syllables. */
+    public static List<String> spellingAlternatives(String input, String mechanical) {
+        if (mechanical.isEmpty()) return List.of();
+        String spelling = composeSpelling(input);
+        String phonetic = composeWith(input, RULES_00);
+        Set<String> result = new LinkedHashSet<>();
+        if (!spelling.isEmpty() && !spelling.equals(mechanical)) result.add(spelling);
+        if (!phonetic.isEmpty() && !phonetic.equals(mechanical)) result.add(phonetic);
+        return new ArrayList<>(result);
+    }
+
+    /** Change one coda at a time; bounded, dictionary-independent, no Cartesian product. */
+    public static List<String> alternateCodas(String surface) {
+        Set<String> result = new LinkedHashSet<>();
+        for (int i = surface.length() - 1; i >= 0; i--) {
+            char syllable = surface.charAt(i);
+            if (!Hangul.isSyllable(syllable)) continue;
+            int tail = Hangul.coda(syllable);
+            if (tail == 0) continue;
+            for (int other = 1; other < CODA_00_FORWARD.length; other++) {
+                if (other == tail || !CODA_00_FORWARD[tail].equals(CODA_00_FORWARD[other])) continue;
+                char changed = Hangul.syllable(Hangul.initial(syllable), Hangul.vowel(syllable), other);
+                result.add(surface.substring(0, i) + changed + surface.substring(i + 1));
+            }
+        }
+        return new ArrayList<>(result);
+    }
+
+    private static String composeWith(String input, Rules rules) {
         String text = input.toLowerCase(Locale.ROOT).replace('\'', '-').replace('’', '-');
         if (text.isEmpty() || text.length() > 160) return "";
         String[] pieces = text.split("-", -1);

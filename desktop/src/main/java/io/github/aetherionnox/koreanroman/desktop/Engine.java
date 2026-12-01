@@ -51,7 +51,9 @@ final class Engine {
         boolean japanese = settings.getBoolean("japanese", true);
         boolean fuzzy = settings.getBoolean("fuzzy", true);
         Candidate.Output mode = settings.getBoolean("mixed", false) ? Candidate.Output.MIXED : Candidate.Output.HANGUL;
-        String mechanical = jamo ? Romanizer.standalone(raw, scheme) : roman ? Romanizer.compose(raw, scheme) : "";
+        boolean rrSpelling = scheme == Romanizer.Scheme.RR2000 && settings.getBoolean("rrSpelling", true);
+        String mechanical = jamo ? Romanizer.standalone(raw, scheme) : roman
+                ? Romanizer.compose(raw, scheme, rrSpelling, settings.getBoolean("rrSpellingFirst", false)) : "";
         String composition = mechanical.isEmpty() ? raw : mechanical;
         var state = dictionary.state();
         var key = new Search(raw, scheme, state.revision(), fuzzy, roman, pinyin, loan, japanese, state.count(), state.phase());
@@ -80,7 +82,8 @@ final class Engine {
                 // Keep the fast standalone Hanja candidates on index errors.
             }
         }
-        var rows = Candidates.rows(raw, mechanical, hits);
+        var rows = Candidates.rows(raw, mechanical, hits, rrSpelling && !jamo
+                ? Romanizer.spellingAlternatives(raw, mechanical) : List.of());
         List<Option> options = new ArrayList<>();
         for (Candidates.Row row : rows) {
             Candidate candidate = row.candidate();
@@ -133,6 +136,9 @@ final class Engine {
                 options.add(new Option("词源及谚文 · " + origin + "(" + surface + ")", origin + "(" + surface + ")"));
             }
         }
+        if (!formsOnly && !jamo && scheme == Romanizer.Scheme.RR2000
+                && settings.getBoolean("rrSpelling", true))
+            for (String word : Romanizer.alternateCodas(surface)) options.add(new Option(word, word));
         Candidate predicate = item;
         if (item.segments().isEmpty() && surface.equals(mechanical)) {
             Candidate resolved = Candidates.menuPredicate(item, hits, raw, scheme, true);
