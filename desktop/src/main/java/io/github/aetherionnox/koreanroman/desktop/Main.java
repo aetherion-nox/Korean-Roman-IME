@@ -64,7 +64,7 @@ public final class Main {
         byte[] key = new byte[32];
         new SecureRandom().nextBytes(key);
         String token = HexFormat.of().formatHex(key);
-        var executor = new ThreadPoolExecutor(1, 2, 20, TimeUnit.SECONDS, new ArrayBlockingQueue<>(32));
+        var executor = new ThreadPoolExecutor(2, 2, 20, TimeUnit.SECONDS, new ArrayBlockingQueue<>(32));
         try (var server = new ServerSocket(0, 32, InetAddress.getByName("127.0.0.1"))) {
             Engine engine = new Engine(root, assets);
             Path temporary = root.resolve("engine.endpoint.new");
