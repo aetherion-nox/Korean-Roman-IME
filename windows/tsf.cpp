@@ -305,6 +305,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     int selection = 0, deferredDigit = -1;
     bool menu = false, awaiting = false, pendingCommit = false, foreground = true;
     bool needsRender = false, caretAway = false, popupOnly = false, updatingInput = false;
+    bool fastCandidates = false;
     std::wstring suffix;
     RECT anchor{};
     bool hasAnchor = false;
@@ -604,6 +605,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         tabSelection.clear();
         caretAway = false;
         styles.clear();
+        fastCandidates = false;
         updatingInput = awaiting = true;
         worker.send({++generation, jamo ? 8u : 1u, input, -1, {}});
     }
@@ -650,8 +652,13 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         auto& answer = envelope->second;
         if (!answer) {
             if (envelope->first.operation == 1 || envelope->first.operation == 8) {
-                options.clear();
-                selection = 0;
+                if (!fastCandidates) {
+                    options.clear();
+                    selection = 0;
+                } else if (deferredDigit >= 0 && deferredDigit < static_cast<int>(options.size())) {
+                    selection = deferredDigit;
+                }
+                deferredDigit = -1;
                 showCandidates();
             }
             if (pendingCommit) finish(selectedText() + suffix);
@@ -666,7 +673,9 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             else showCandidates();
             return;
         }
-        if (partial && !options.empty()) {
+        const size_t fixedCount = answer->composition == envelope->first.text ? 1 : 2;
+        if (partial && answer->options.size() > fixedCount) fastCandidates = true;
+        if (partial && !fastCandidates && !options.empty()) {
             rendered = std::move(answer->composition);
             needsRender = !replace(rendered, false);
             SetTimer(window, RefreshTimer, 150, nullptr);
