@@ -1,12 +1,8 @@
-name: Publish Android release
+name: Publish shared Hanja previews
 
 on:
-  workflow_dispatch:
-    inputs:
-      verify_only:
-        description: Build and verify signing without publishing
-        type: boolean
-        default: false
+  push:
+    branches: ['release/shared-hanja-1.0.13']
 
 permissions:
   contents: read
@@ -17,7 +13,6 @@ concurrency:
 
 jobs:
   publish:
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -25,6 +20,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+          ref: 'f073a16585f1928f5683d6886e64b327939278de'
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -60,7 +56,6 @@ jobs:
           bash scripts/package-android-release.sh "$apk" out/dictionaries "$keys" dist "$version"
           printf 'tag=v%s\n' "$version" >> "$GITHUB_OUTPUT"
       - name: Publish verified APKs
-        if: ${{ !inputs.verify_only }}
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_TAG: ${{ steps.sign.outputs.tag }}
@@ -71,4 +66,37 @@ jobs:
             exit 1
           fi
           gh release create "$RELEASE_TAG" dist/*.apk --repo "$GITHUB_REPOSITORY" \
-            --target "$GITHUB_SHA" --title "Android $RELEASE_TAG" --generate-notes
+            --target 'f073a16585f1928f5683d6886e64b327939278de' --title "Android $RELEASE_TAG" --prerelease --latest=false --notes-file - <<'NOTES'
+          - 拼音和日语共用汉字词源索引，保留单字、多音字、简繁、词首和词中检索。
+          - 56,555 条内置词典的查询库从 77.0 MB 缩至 73.1 MB。
+          - 已有词典可继续使用，选择「重新建立索引」后启用新格式。
+          NOTES
+
+  windows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 24
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Publish the verified Windows installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for attempt in {1..40}; do
+            run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow platform-builds.yml \
+                --commit 'f073a16585f1928f5683d6886e64b327939278de' --event push --branch main --json databaseId --jq '.[0].databaseId')
+            if [[ "$run" =~ ^[0-9]+$ ]]; then break; fi
+            sleep 15
+          done
+          test -n "$run" && [ "$run" != null ]
+          gh run watch "$run" --repo "$GITHUB_REPOSITORY" --interval 20 --exit-status
+          gh run download "$run" --repo "$GITHUB_REPOSITORY" --name windows-x64-installer --dir dist
+          mv dist/Korean-Roman-IME-Windows-x64-Setup.exe dist/Korean-Roman-IME-Windows-v0.1.8-x64-Setup.exe
+          gh release create windows-v0.1.8 dist/*.exe --repo "$GITHUB_REPOSITORY" \
+            --target 'f073a16585f1928f5683d6886e64b327939278de' --title "Windows v0.1.8" --prerelease --latest=false --notes-file - <<'NOTES'
+          - 拼音和日语共用汉字词源索引，保留单字、多音字、简繁、词首和词中检索。
+          - 56,555 条内置词典的查询库从 77.0 MB 缩至 73.1 MB。
+          - 已有词典可继续使用，选择「重新建立索引」后启用新格式。
+          NOTES
