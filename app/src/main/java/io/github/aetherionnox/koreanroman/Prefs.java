@@ -25,6 +25,8 @@ public final class Prefs {
             data.edit().putString("scheme", Romanizer.Scheme.RR2000.name())
                     .putString("rrCodaMode", Romanizer.CodaMode.DIRECT.name())
                     .putBoolean("rrDefault202612", true).apply();
+        } else if ("STRICT".equals(data.getString("rrCodaMode", ""))) {
+            data.edit().putString("rrCodaMode", Romanizer.CodaMode.DIRECT.name()).apply();
         }
     }
 

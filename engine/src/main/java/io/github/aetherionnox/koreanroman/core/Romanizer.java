@@ -10,13 +10,14 @@ import java.util.Set;
 public final class Romanizer {
     public enum Scheme { MOE1959, RR2000 }
     public enum CodaMode {
-        DIRECT, PHONETIC, SPELLING, STRICT;
-        public boolean compatible() { return this != STRICT; }
+        DIRECT, PHONETIC, SPELLING;
+        public boolean compatible() { return true; }
         public boolean spellingFirst() { return this == SPELLING; }
         public static CodaMode fromLegacy(boolean compatible, boolean spellingFirst) {
-            return !compatible ? STRICT : spellingFirst ? SPELLING : DIRECT;
+            return compatible && spellingFirst ? SPELLING : DIRECT;
         }
         public static CodaMode parse(String value, CodaMode fallback) {
+            if ("STRICT".equals(value)) return DIRECT;
             try { return valueOf(value); } catch (IllegalArgumentException | NullPointerException invalid) { return fallback; }
         }
     }
@@ -97,11 +98,15 @@ public final class Romanizer {
     }
 
     public static String compose(String input, Scheme scheme, CodaMode mode) {
-        if (scheme != Scheme.RR2000 || mode != CodaMode.DIRECT)
-            return compose(input, scheme, mode.compatible(), mode.spellingFirst());
-        // Prefer the existing syllable boundaries whenever ordinary RR can parse them.
-        String phonetic = composeWith(input, RULES_00);
-        return phonetic.isEmpty() ? composeWith(input, RULES_00_DIRECT) : phonetic;
+        if (scheme != Scheme.RR2000) return composeWith(input, RULES_59);
+        // All three input modes accept compound aliases. Priority still determines
+        // how ambiguous ordinary spellings are interpreted.
+        if (mode == CodaMode.DIRECT) {
+            String phonetic = composeWith(input, RULES_00);
+            return phonetic.isEmpty() ? composeWith(input, RULES_00_DIRECT) : phonetic;
+        }
+        String preferred = compose(input, scheme, true, mode.spellingFirst());
+        return preferred.isEmpty() ? composeWith(input, RULES_00_DIRECT) : preferred;
     }
 
     public static String composeSpelling(String input) {
@@ -134,8 +139,7 @@ public final class Romanizer {
         return switch (mode) {
             case DIRECT -> List.of(); // Pure spelling variants belong to the candidate menu.
             case PHONETIC, SPELLING -> spellingAlternatives(input, mechanical);
-            case STRICT -> List.of();
-        };
+         };
     }
 
     /** Equivalent RR and 1959 search keys derived from parsed syllables. */
@@ -149,7 +153,6 @@ public final class Romanizer {
     }
 
     public static List<String> menuCodaAlternatives(String raw, String surface, String mechanical, CodaMode mode) {
-        if (mode == CodaMode.STRICT) return List.of();
         if (mode == CodaMode.DIRECT && surface.equals(mechanical))
             return directCodaAlternatives(raw, surface);
         return alternateCodas(surface);

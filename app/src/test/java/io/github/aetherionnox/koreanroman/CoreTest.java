@@ -96,7 +96,9 @@ public final class CoreTest {
         assertTrue(Romanizer.menuCodaAlternatives("nat", "낟", "낟", Romanizer.CodaMode.DIRECT).containsAll(
                 List.of("낫", "났", "낮", "낯", "낱", "낳")));
         assertTrue(Romanizer.menuCodaAlternatives("ap", "압", "압", Romanizer.CodaMode.DIRECT).containsAll(List.of("앞", "앖")));
-        assertTrue(Romanizer.inputAlternatives("hanguk", "한국", Romanizer.CodaMode.STRICT).isEmpty());
+        assertEquals(3, Romanizer.CodaMode.values().length);
+        assertEquals(Romanizer.CodaMode.DIRECT, Romanizer.CodaMode.parse("STRICT", Romanizer.CodaMode.PHONETIC));
+        assertEquals(Romanizer.CodaMode.DIRECT, Romanizer.CodaMode.fromLegacy(false, false));
         assertFalse(Romanizer.inputAlternatives("hanguk", "한국", Romanizer.CodaMode.PHONETIC).contains("한궊"));
         assertEquals(Romanizer.CodaMode.DIRECT, Romanizer.CodaMode.fromLegacy(true, false));
     }
@@ -119,8 +121,20 @@ public final class CoreTest {
         assertEquals("각한굯", Romanizer.compose("gak-hanguks", RR, direct));
         assertEquals("한국", Romanizer.compose("hanguk", RR, direct));
         assertEquals("한국", Romanizer.compose("hangug", RR, direct));
-        assertEquals("", Romanizer.compose("hanguks", RR, Romanizer.CodaMode.PHONETIC));
-        assertEquals("", Romanizer.compose("hanguks", RR, Romanizer.CodaMode.SPELLING));
+        for (var mode : Romanizer.CodaMode.values()) {
+            assertEquals("한굯", Romanizer.compose("hanguks", RR, mode));
+            assertEquals("한굯", Romanizer.compose("hangugs", RR, mode));
+            assertEquals("닭", Romanizer.compose("dalk", RR, mode));
+            assertEquals("값", Romanizer.compose("gaps", RR, mode));
+            assertEquals("핥", Romanizer.compose("hald", RR, mode));
+            assertEquals("밖", Romanizer.compose("bagg", RR, mode));
+            assertEquals("각사", Romanizer.compose("gaksa", RR, mode));
+            assertEquals("가까", Romanizer.compose("gakka", RR, mode));
+        }
+        assertEquals("한국", Romanizer.compose("hanguk", RR, Romanizer.CodaMode.PHONETIC));
+        assertEquals("한궄", Romanizer.compose("hanguk", RR, Romanizer.CodaMode.SPELLING));
+        assertEquals("밟", Romanizer.compose("balp", RR, direct));
+        assertEquals("밢", Romanizer.compose("balp", RR, Romanizer.CodaMode.SPELLING));
         assertEquals("", Romanizer.compose("hanguks", MOE, direct));
         assertTrue(Romanizer.equivalentCodaSearchKeys("hanguks").contains("hangugs"));
         String lp = Romanizer.compose("galp", RR, direct);

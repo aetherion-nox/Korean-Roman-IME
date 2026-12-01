@@ -30,6 +30,8 @@ final class Engine {
             settings.putBoolean("moe", false);
             settings.put("rrCodaMode", Romanizer.CodaMode.DIRECT.name());
             settings.putBoolean("rrDefault202612", true);
+        } else if ("STRICT".equals(settings.get("rrCodaMode", ""))) {
+            settings.put("rrCodaMode", Romanizer.CodaMode.DIRECT.name());
         }
     }
 
