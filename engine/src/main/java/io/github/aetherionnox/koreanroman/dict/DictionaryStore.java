@@ -22,6 +22,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
@@ -270,8 +271,21 @@ public final class DictionaryStore implements AutoCloseable {
     public List<Hit> findFastHanja(String raw, boolean pinyin) {
         SingleHanja table = singleHanja;
         if (!pinyin || table == null || raw.isEmpty()) return Collections.emptyList();
-        return hits(DictionaryIndex.singleHanjaMatches(table, Pinyin.key(raw)));
+        return hits(DictionaryIndex.singleHanjaMatches(table, Pinyin.key(raw), Collections.emptyMap()));
     }
+
+    /** Exact Japanese reading lookup uses the small read-only reading table, not the main database. */
+    public List<Hit> findFastHanja(String raw, boolean pinyin, boolean useJapanese,
+                                   FuzzyConfig options, CancellationSignal signal) {
+        SingleHanja table = singleHanja;
+        if (table == null || raw.isEmpty()) return Collections.emptyList();
+        JapaneseReadings jp = japanese;
+        Map<String, Integer> readings = useJapanese && jp != null
+                ? jp.find(raw, false, true, options, signal) : Collections.emptyMap();
+        return hits(DictionaryIndex.singleHanjaMatches(table, pinyin ? Pinyin.key(raw) : "", readings));
+    }
+
+    public boolean hasFastHanja() { return singleHanja != null; }
 
     public List<Hit> find(String raw, Romanizer.Scheme scheme, boolean korean, boolean pinyin, boolean loan,
                           boolean useJapanese, boolean exactOnly, long revision, FuzzyConfig options,
@@ -279,7 +293,7 @@ public final class DictionaryStore implements AutoCloseable {
         synchronized (access) {
             DictionaryIndex personal = personalIndex();
             if (status.revision + customRevision != revision) return Collections.emptyList();
-            if (index == null && personal == null) return findFastHanja(raw, pinyin);
+            if (index == null && personal == null) return findFastHanja(raw, pinyin, useJapanese, options, signal);
             return hits(DictionaryIndex.searchAll(raw, scheme, korean, pinyin, loan, exactOnly, options,
                     useJapanese ? japanese : null, singleHanja, signal, index, personal));
         }
