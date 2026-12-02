@@ -26,12 +26,18 @@ final class RubyView extends View {
     private final Paint badgeText;
     private final Paint badgeFill;
     private int badges;
+    private final boolean compact;
 
     RubyView(Context context, List<Candidate.RubyGroup> text) {
+        this(context, text, false);
+    }
+
+    RubyView(Context context, List<Candidate.RubyGroup> text, boolean compact) {
         super(context);
-        base = paint(context, 22, 0xFF162237);
-        reading = paint(context, 11, 0xFF345887);
-        roman = paint(context, 10, 0xFF4B617C);
+        this.compact = compact;
+        base = paint(context, compact ? 20 : 22, 0xFF162237);
+        reading = paint(context, compact ? 10 : 11, 0xFF345887);
+        roman = paint(context, compact ? 9 : 10, 0xFF4B617C);
         columnGap = Ui.dp(context, 3);
         boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                 == Configuration.UI_MODE_NIGHT_YES;
@@ -71,17 +77,21 @@ final class RubyView extends View {
     }
 
     static int rowHeight(Context context) {
-        Paint.FontMetrics base = paint(context, 22, 0).getFontMetrics();
-        Paint.FontMetrics small = paint(context, 11, 0).getFontMetrics();
-        Paint.FontMetrics lower = paint(context, 10, 0).getFontMetrics();
-        return Math.max(Ui.dp(context, 68), (int) Math.ceil(base.bottom - base.top
-                + small.bottom - small.top + lower.bottom - lower.top + Ui.dp(context, 13)));
+        return rowHeight(context, false);
+    }
+
+    static int rowHeight(Context context, boolean compact) {
+        Paint.FontMetrics base = paint(context, compact ? 20 : 22, 0).getFontMetrics();
+        Paint.FontMetrics small = paint(context, compact ? 10 : 11, 0).getFontMetrics();
+        Paint.FontMetrics lower = paint(context, compact ? 9 : 10, 0).getFontMetrics();
+        return Math.max(Ui.dp(context, compact ? 54 : 68), (int) Math.ceil(base.bottom - base.top
+                + small.bottom - small.top + lower.bottom - lower.top + Ui.dp(context, compact ? 7 : 13)));
     }
 
     @Override protected void onMeasure(int widthSpec, int heightSpec) {
         float width = Ui.dp(getContext(), 24) + contentWidth;
         setMeasuredDimension(resolveSize((int) Math.ceil(width), widthSpec),
-                resolveSize(rowHeight(getContext()), heightSpec));
+                resolveSize(rowHeight(getContext(), compact), heightSpec));
     }
 
     @Override protected void onDraw(Canvas canvas) {
@@ -89,9 +99,9 @@ final class RubyView extends View {
         Paint.FontMetrics body = base.getFontMetrics();
         Paint.FontMetrics small = reading.getFontMetrics();
         Paint.FontMetrics lower = roman.getFontMetrics();
-        float lowerBaseline = getHeight() - Ui.dp(getContext(), 5) - lower.bottom;
-        float baseline = lowerBaseline + lower.top - body.bottom - Ui.dp(getContext(), 2);
-        float upperBaseline = baseline + body.top - small.bottom - Ui.dp(getContext(), 2);
+        float lowerBaseline = getHeight() - Ui.dp(getContext(), compact ? 2 : 5) - lower.bottom;
+        float baseline = lowerBaseline + lower.top - body.bottom - Ui.dp(getContext(), compact ? 1 : 2);
+        float upperBaseline = baseline + body.top - small.bottom - Ui.dp(getContext(), compact ? 1 : 2);
         float x = (getWidth() - contentWidth) / 2;
         for (Group group : groups) {
             drawCentered(canvas, group.reading, x + group.width / 2, upperBaseline, reading);

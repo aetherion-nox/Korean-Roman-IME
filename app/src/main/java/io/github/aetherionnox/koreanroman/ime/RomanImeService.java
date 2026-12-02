@@ -406,6 +406,7 @@ public final class RomanImeService extends InputMethodService {
 
     private void display() {
         if (keyboard == null) return;
+        keyboard.setRawInput(raw.toString());
         List<Candidate> list = new ArrayList<>();
         Map<Candidate, Integer> badges = new IdentityHashMap<>();
         int mask = 0;

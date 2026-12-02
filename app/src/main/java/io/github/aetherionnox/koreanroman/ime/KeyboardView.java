@@ -47,6 +47,13 @@ final class KeyboardView extends LinearLayout {
     private final LinearLayout candidates;
     private final TextView expandCandidates;
     private final LinearLayout keyboard;
+    private final LinearLayout toolbar, candidateBar;
+    private final FrameLayout topBand;
+    private final LinearLayout rawHeader;
+    private final TextView rawLabel, rawScheme, toolsToggle;
+    private final int candidateHeight;
+    private boolean toolsShown;
+    private String rawInput = "";
     private final TextView scheme, language, jamo, paste;
     private final List<TextView> letterKeys = new ArrayList<>();
     private final int letterHeight, numberHeight, availableOffsetPx;
@@ -78,12 +85,14 @@ final class KeyboardView extends LinearLayout {
         letterHeight = dp(landscape ? 38 : 51);
         numberHeight = dp(landscape ? 34 : 42);
         int screenHeight = getResources().getConfiguration().screenHeightDp;
-        int keyboardHeight = numberHeight + 4 * letterHeight + RubyView.rowHeight(context) + dp(50);
+        candidateHeight = RubyView.rowHeight(context, true);
+        int rawHeight = Math.max(dp(24), (int) Math.ceil(13 * getResources().getDisplayMetrics().scaledDensity * 1.5f));
+        int keyboardHeight = numberHeight + 4 * letterHeight + candidateHeight + rawHeight + dp(12);
         availableOffsetPx = screenHeight > 0
                 ? Prefs.clampKeyboardOffsetPx(dp(screenHeight - 72) - keyboardHeight)
                 : Prefs.MAX_KEYBOARD_OFFSET_PX;
 
-        LinearLayout toolbar = row();
+        toolbar = row();
         scheme = key(toolbar, "2000", "scheme", "切换罗马字方案", 1.15f, Ui.LIGHT, 13);
         language = key(toolbar, "韩", "language", "切换韩语或英文", 0.8f, Ui.ACTIVE, 15);
         language.setOnLongClickListener(v -> { action.accept("ui-language"); return true; });
@@ -92,11 +101,33 @@ final class KeyboardView extends LinearLayout {
         paste = key(toolbar, "粘贴", "paste", "粘贴查词", 1.1f, Ui.LIGHT, 13);
         key(toolbar, "分字", "split", "查看分字候选", 0.9f, Ui.LIGHT, 12);
         key(toolbar, "◉", "picker", "系统输入法切换", 0.8f, Ui.LIGHT, 17);
-        key(toolbar, "⚙", "settings", "输入法设置", 0.8f, Ui.LIGHT, 18);
+        key(toolbar, "", "settings", "输入法设置", 0.8f, Ui.LIGHT, 18);
         TextView grip = key(toolbar, "↕", "move-keyboard", "上下拖动键盘", 0.8f, Ui.MUTED, 17);
         grip.setOnClickListener(v -> Toast.makeText(context, t("按住 ↕ 上下拖动键盘"), Toast.LENGTH_SHORT).show());
         grip.setOnTouchListener(new PositionDrag(savePosition));
-        addView(toolbar, new LayoutParams(LayoutParams.MATCH_PARENT, dp(38)));
+        topBand = new FrameLayout(context);
+        LinearLayout content = new LinearLayout(context);
+        content.setOrientation(VERTICAL);
+        rawHeader = row();
+        rawLabel = Ui.label(context, "", 13);
+        rawLabel.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
+        rawLabel.setPadding(dp(5), 0, 0, 0);
+        rawLabel.setSingleLine(true);
+        rawLabel.setEllipsize(android.text.TextUtils.TruncateAt.START);
+        rawHeader.addView(rawLabel, new LayoutParams(0, LayoutParams.MATCH_PARENT, 1));
+        rawScheme = Ui.label(context, "2000", 11);
+        rawHeader.addView(rawScheme, new LayoutParams(dp(42), LayoutParams.MATCH_PARENT));
+        toolsToggle = Ui.label(context, "⋯", 20);
+        toolsToggle.setBackground(Ui.tile(context, Ui.LIGHT, 5));
+        toolsToggle.setFocusable(true);
+        toolsToggle.setOnClickListener(v -> {
+            if (rawInput.isEmpty()) return;
+            if (!toolsShown) closePanel();
+            toolsShown = !toolsShown;
+            updateTopBand();
+        });
+        rawHeader.addView(toolsToggle, new LayoutParams(dp(42), LayoutParams.MATCH_PARENT));
+        content.addView(rawHeader, new LayoutParams(LayoutParams.MATCH_PARENT, rawHeight));
 
         strip = new HorizontalScrollView(context);
         strip.setHorizontalScrollBarEnabled(false);
@@ -104,7 +135,7 @@ final class KeyboardView extends LinearLayout {
         strip.setBackground(Ui.tile(context, Ui.WHITE, 8));
         candidates = candidateRow();
         strip.addView(candidates, new FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT));
-        LinearLayout candidateBar = row();
+        candidateBar = row();
         candidateBar.addView(strip, new LayoutParams(0, LayoutParams.MATCH_PARENT, 1));
         expandCandidates = Ui.label(context, "⌄", 24);
         expandCandidates.setBackground(Ui.tile(context, Ui.LIGHT, 7));
@@ -114,9 +145,13 @@ final class KeyboardView extends LinearLayout {
         expandParams.leftMargin = dp(2);
         candidateBar.addView(expandCandidates, expandParams);
         updateExpandButton();
-        LayoutParams band = new LayoutParams(LayoutParams.MATCH_PARENT, RubyView.rowHeight(context));
-        band.setMargins(dp(2), dp(2), dp(2), dp(3));
-        addView(candidateBar, band);
+        LayoutParams band = new LayoutParams(LayoutParams.MATCH_PARENT, candidateHeight);
+        band.setMargins(dp(2), 0, dp(2), dp(2));
+        content.addView(candidateBar, band);
+        topBand.addView(content, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
+        topBand.addView(toolbar, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(38), Gravity.CENTER_VERTICAL));
+        addView(topBand, new LayoutParams(LayoutParams.MATCH_PARENT, rawHeight + candidateHeight + dp(2)));
+        updateTopBand();
 
         keys = new FrameLayout(context);
         keyboard = new LinearLayout(context);
@@ -269,6 +304,8 @@ final class KeyboardView extends LinearLayout {
         if (code.equals("backspace")) {
             backspaceKey = new BackspaceKey(getContext(), label, size, () -> action.accept(code));
             key = backspaceKey;
+        } else if (code.equals("settings")) {
+            key = new SettingsKey(getContext());
         } else {
             key = alternate.isEmpty() ? Ui.label(getContext(), label, size)
                     : new KeyWithHint(getContext(), label, size, alternate);
@@ -310,6 +347,36 @@ final class KeyboardView extends LinearLayout {
         p.setMargins(gap, dp(2), gap, dp(2));
         parent.addView(key, p);
         return key;
+    }
+
+    @android.annotation.SuppressLint("ViewConstructor")
+    private static final class SettingsKey extends TextView {
+        private final Paint stroke = new Paint(Paint.ANTI_ALIAS_FLAG);
+        SettingsKey(Context context) {
+            super(context);
+            stroke.setColor(0xFF152540);
+            stroke.setStrokeWidth(Ui.dp(context, 1.6f));
+            stroke.setStrokeCap(Paint.Cap.ROUND);
+        }
+        @Override protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+            float unit = Math.min(Ui.dp(getContext(), 20), Math.min(getWidth(), getHeight()) - Ui.dp(getContext(), 6)) / 24f;
+            if (unit <= 0) return;
+            canvas.save();
+            canvas.translate(getWidth() / 2f, getHeight() / 2f);
+            canvas.scale(unit, unit);
+            stroke.setStrokeWidth(1.8f);
+            for (int i = 0; i < 3; i++) {
+                float y = -7 + i * 7;
+                float x = i == 1 ? 3 : -3;
+                canvas.drawLine(-10, y, x - 2.5f, y, stroke);
+                canvas.drawLine(x + 2.5f, y, 10, y, stroke);
+                stroke.setStyle(Paint.Style.STROKE);
+                canvas.drawCircle(x, y, 2.5f, stroke);
+                stroke.setStyle(Paint.Style.FILL);
+            }
+            canvas.restore();
+        }
     }
 
     void stopBackspaceRepeat() {
@@ -439,11 +506,39 @@ final class KeyboardView extends LinearLayout {
     void setMode(boolean rr, boolean english, boolean standalone, boolean locked) {
         romanScheme = rr ? Romanizer.Scheme.RR2000 : Romanizer.Scheme.MOE1959;
         scheme.setText(rr ? "2000" : "1959");
+        rawScheme.setText(rr ? "2000" : "1959");
         language.setText(english ? "ABC" : t("韩"));
         language.setBackground(Ui.tile(getContext(), english ? Ui.MUTED : Ui.ACTIVE, 7));
         jamo.setBackground(Ui.tile(getContext(), standalone && !english ? Ui.ACTIVE : Ui.LIGHT, 7));
         paste.setEnabled(!locked);
         language.setEnabled(!locked);
+    }
+
+    void setRawInput(String value) {
+        if (!rawInput.equals(value)) {
+            rawInput = value;
+            rawLabel.setText(value);
+            toolsShown = false;
+            updateTopBand();
+        }
+    }
+
+    private void updateTopBand() {
+        boolean composing = !rawInput.isEmpty();
+        boolean showTools = !composing || toolsShown;
+        rawHeader.setVisibility(composing ? VISIBLE : INVISIBLE);
+        candidateBar.setVisibility(showTools ? INVISIBLE : VISIBLE);
+        toolbar.setVisibility(showTools ? VISIBLE : GONE);
+        FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) toolbar.getLayoutParams();
+        int gravity = composing ? Gravity.BOTTOM : Gravity.CENTER_VERTICAL;
+        int bottom = composing ? Math.max(0, (candidateHeight - dp(38)) / 2 + dp(2)) : 0;
+        if (p.gravity != gravity || p.bottomMargin != bottom) {
+            p.gravity = gravity;
+            p.bottomMargin = bottom;
+            toolbar.setLayoutParams(p);
+        }
+        toolsToggle.setText(toolsShown ? "⌄" : "⋯");
+        toolsToggle.setContentDescription(toolsShown ? "Show candidates" : "Show keyboard tools");
     }
 
     void setCandidates(List<Candidate> items, Consumer<Candidate> click, Consumer<Candidate> longPress) {
@@ -467,7 +562,7 @@ final class KeyboardView extends LinearLayout {
         holdCandidate = longPress;
         if (!appended) candidates.removeAllViews();
         for (int i = existing; i < items.size(); i++) {
-            RubyView view = candidateTile(items.get(i), i == 0);
+            RubyView view = candidateTile(items.get(i), i == 0, true);
             candidates.addView(view, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT));
         }
         if (!appended) strip.scrollTo(0, 0);
@@ -534,7 +629,11 @@ final class KeyboardView extends LinearLayout {
     }
 
     private RubyView candidateTile(Candidate item, boolean first) {
-        RubyView tile = ruby(item, item.word());
+        return candidateTile(item, first, false);
+    }
+
+    private RubyView candidateTile(Candidate item, boolean first, boolean compact) {
+        RubyView tile = ruby(item, item.word(), compact);
         tile.setSourceBadges(candidateBadges.applyAsInt(item));
         tile.setBackground(Ui.tile(getContext(), first ? 0xFFF0F6FF : Ui.WHITE, 6));
         tile.setFocusable(true);
@@ -573,8 +672,12 @@ final class KeyboardView extends LinearLayout {
     }
 
     RubyView ruby(Candidate candidate, String surface) {
+        return ruby(candidate, surface, false);
+    }
+
+    private RubyView ruby(Candidate candidate, String surface, boolean compact) {
         String romanization = Romanizer.displaySpelling(surface, romanScheme);
-        RubyView view = new RubyView(getContext(), candidate.ruby(surface, romanScheme));
+        RubyView view = new RubyView(getContext(), candidate.ruby(surface, romanScheme), compact);
         String accessible = surface;
         if (surface.equals(candidate.word()) && !candidate.origin().isEmpty())
             accessible += " · " + candidate.origin();
@@ -597,6 +700,8 @@ final class KeyboardView extends LinearLayout {
         panel = null;
         keyboard.setVisibility(VISIBLE);
         candidatesExpanded = false;
+        toolsShown = false;
+        updateTopBand();
         updateExpandButton();
         return true;
     }
