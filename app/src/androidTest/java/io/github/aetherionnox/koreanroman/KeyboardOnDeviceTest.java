@@ -75,15 +75,13 @@ public final class KeyboardOnDeviceTest {
         androidx.test.uiautomator.Configurator.getInstance().setWaitForIdleTimeout(300);
         require(By.desc("回车"));
         int keyY = require(By.desc("h")).getVisibleCenter().y;
+        require(By.text("한/A"));
+        require(By.text("자모"));
         keys("hanguk");
-        require(By.text("hanguk"));
         assertFalse(device.hasObject(By.desc("切换罗马字方案")));
+        assertFalse(device.hasObject(By.text("hanguk")));
         assertEquals(keyY, require(By.desc("h")).getVisibleCenter().y);
-        tap(By.desc("Show keyboard tools"));
-        require(By.desc("切换罗马字方案"));
-        tap(By.desc("Show candidates"));
         require(By.descStartsWith("한국 · "));
-        assertEquals(keyY, require(By.desc("h")).getVisibleCenter().y);
         tap(By.desc("回车"));
         expect("한국");
         require(By.desc("切换罗马字方案"));
@@ -146,6 +144,7 @@ public final class KeyboardOnDeviceTest {
         clear();
         tap(By.desc("切换独立字母模式"));
         tap(By.desc("切换韩语或英文"));
+        require(By.text("A/한"));
         android.graphics.Point a = require(By.clazz(android.widget.TextView.class).desc("a")).getVisibleCenter();
         tap(By.desc("大写"));
         assertTrue(device.click(a.x, a.y));
@@ -329,8 +328,7 @@ public final class KeyboardOnDeviceTest {
         androidx.test.uiautomator.Configurator.getInstance().setWaitForIdleTimeout(300);
         keys("guo");
         require(By.descStartsWith("국 · 國"));
-        tap(By.desc("Show keyboard tools"));
-        tap(By.desc("查看分字候选"));
+        require(By.desc("切换韩语或英文")).longClick();
         require(By.text("分字 · 구오"));
         assertFalse(device.hasObject(By.text("국")));
         assertFalse(device.hasObject(By.text("과")));
@@ -339,8 +337,7 @@ public final class KeyboardOnDeviceTest {
 
         clear();
         keys("hanu");
-        tap(By.desc("Show keyboard tools"));
-        tap(By.desc("查看分字候选"));
+        require(By.desc("切换韩语或英文")).longClick();
         require(By.text("分字 · 하누"));
         require(By.text("하누"));
         tap(By.clazz(android.widget.TextView.class).text("한우"));

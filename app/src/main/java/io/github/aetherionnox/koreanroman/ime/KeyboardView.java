@@ -49,12 +49,11 @@ final class KeyboardView extends LinearLayout {
     private final LinearLayout keyboard;
     private final LinearLayout toolbar, candidateBar;
     private final FrameLayout topBand;
-    private final LinearLayout rawHeader;
-    private final TextView rawLabel, rawScheme, toolsToggle;
     private final int candidateHeight;
-    private boolean toolsShown;
+    private boolean englishMode, standaloneMode, modeLocked;
+    private TextView languageKey;
     private String rawInput = "";
-    private final TextView scheme, language, jamo, paste;
+    private final TextView scheme, paste;
     private final List<TextView> letterKeys = new ArrayList<>();
     private final int letterHeight, numberHeight, availableOffsetPx;
     private TextView capsKey;
@@ -86,49 +85,21 @@ final class KeyboardView extends LinearLayout {
         numberHeight = dp(landscape ? 34 : 42);
         int screenHeight = getResources().getConfiguration().screenHeightDp;
         candidateHeight = RubyView.rowHeight(context, true);
-        int rawHeight = Math.max(dp(24), (int) Math.ceil(13 * getResources().getDisplayMetrics().scaledDensity * 1.5f));
-        int keyboardHeight = numberHeight + 4 * letterHeight + candidateHeight + rawHeight + dp(12);
+        int keyboardHeight = numberHeight + 4 * letterHeight + candidateHeight + dp(12);
         availableOffsetPx = screenHeight > 0
                 ? Prefs.clampKeyboardOffsetPx(dp(screenHeight - 72) - keyboardHeight)
                 : Prefs.MAX_KEYBOARD_OFFSET_PX;
 
         toolbar = row();
         scheme = key(toolbar, "2000", "scheme", "切换罗马字方案", 1.15f, Ui.LIGHT, 13);
-        language = key(toolbar, "韩", "language", "切换韩语或英文", 0.8f, Ui.ACTIVE, 15);
-        language.setOnLongClickListener(v -> { action.accept("ui-language"); return true; });
         key(toolbar, "UI", "ui-language", UiLanguage.LANGUAGE_NAMES, 0.8f, Ui.LIGHT, 12);
-        jamo = key(toolbar, "字母", "jamo", "切换独立字母模式", 1.1f, Ui.LIGHT, 13);
         paste = key(toolbar, "粘贴", "paste", "粘贴查词", 1.1f, Ui.LIGHT, 13);
-        key(toolbar, "分字", "split", "查看分字候选", 0.9f, Ui.LIGHT, 12);
         key(toolbar, "◉", "picker", "系统输入法切换", 0.8f, Ui.LIGHT, 17);
         key(toolbar, "", "settings", "输入法设置", 0.8f, Ui.LIGHT, 18);
         TextView grip = key(toolbar, "↕", "move-keyboard", "上下拖动键盘", 0.8f, Ui.MUTED, 17);
         grip.setOnClickListener(v -> Toast.makeText(context, t("按住 ↕ 上下拖动键盘"), Toast.LENGTH_SHORT).show());
         grip.setOnTouchListener(new PositionDrag(savePosition));
         topBand = new FrameLayout(context);
-        LinearLayout content = new LinearLayout(context);
-        content.setOrientation(VERTICAL);
-        rawHeader = row();
-        rawLabel = Ui.label(context, "", 13);
-        rawLabel.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
-        rawLabel.setPadding(dp(5), 0, 0, 0);
-        rawLabel.setSingleLine(true);
-        rawLabel.setEllipsize(android.text.TextUtils.TruncateAt.START);
-        rawHeader.addView(rawLabel, new LayoutParams(0, LayoutParams.MATCH_PARENT, 1));
-        rawScheme = Ui.label(context, "2000", 11);
-        rawHeader.addView(rawScheme, new LayoutParams(dp(42), LayoutParams.MATCH_PARENT));
-        toolsToggle = Ui.label(context, "⋯", 20);
-        toolsToggle.setBackground(Ui.tile(context, Ui.LIGHT, 5));
-        toolsToggle.setFocusable(true);
-        toolsToggle.setOnClickListener(v -> {
-            if (rawInput.isEmpty()) return;
-            if (!toolsShown) closePanel();
-            toolsShown = !toolsShown;
-            updateTopBand();
-        });
-        rawHeader.addView(toolsToggle, new LayoutParams(dp(42), LayoutParams.MATCH_PARENT));
-        content.addView(rawHeader, new LayoutParams(LayoutParams.MATCH_PARENT, rawHeight));
-
         strip = new HorizontalScrollView(context);
         strip.setHorizontalScrollBarEnabled(false);
         strip.setFillViewport(true);
@@ -141,16 +112,16 @@ final class KeyboardView extends LinearLayout {
         expandCandidates.setBackground(Ui.tile(context, Ui.LIGHT, 7));
         expandCandidates.setFocusable(true);
         expandCandidates.setOnClickListener(v -> action.accept("candidate-panel"));
+        expandCandidates.setOnLongClickListener(v -> { action.accept("split"); return true; });
         LayoutParams expandParams = new LayoutParams(dp(38), LayoutParams.MATCH_PARENT);
         expandParams.leftMargin = dp(2);
         candidateBar.addView(expandCandidates, expandParams);
         updateExpandButton();
-        LayoutParams band = new LayoutParams(LayoutParams.MATCH_PARENT, candidateHeight);
+        FrameLayout.LayoutParams band = new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, candidateHeight);
         band.setMargins(dp(2), 0, dp(2), dp(2));
-        content.addView(candidateBar, band);
-        topBand.addView(content, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
-        topBand.addView(toolbar, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, dp(38), Gravity.CENTER_VERTICAL));
-        addView(topBand, new LayoutParams(LayoutParams.MATCH_PARENT, rawHeight + candidateHeight + dp(2)));
+        topBand.addView(candidateBar, band);
+        topBand.addView(toolbar, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, candidateHeight, Gravity.CENTER_VERTICAL));
+        addView(topBand, new LayoutParams(LayoutParams.MATCH_PARENT, candidateHeight + dp(2)));
         updateTopBand();
 
         keys = new FrameLayout(context);
@@ -182,7 +153,7 @@ final class KeyboardView extends LinearLayout {
             letterRow("qwertyuiop", COMMON_SYMBOLS[0], false, false);
             letterRow("asdfghjkl", COMMON_SYMBOLS[1], false, true);
             letterRow("zxcvbnm", COMMON_SYMBOLS[2], true, false);
-            if (caps != Caps.LOWER) setCaps(caps);
+            setCaps(caps);
         } else {
             String[] symbols = more ? MORE_SYMBOLS : COMMON_SYMBOLS;
             symbolRow(symbols[0], false, false);
@@ -201,9 +172,16 @@ final class KeyboardView extends LinearLayout {
                     more ? "常用符号" : "更多符号", 1.05f, Ui.MUTED, 13);
         }
         key(footer, ",", "text:,", "逗号", 0.85f, Ui.WHITE, 19);
-        key(footer, "空格", "space", "空格", 3.7f, Ui.WHITE, 14)
+        key(footer, "空格", "space", "空格", 2.6f, Ui.WHITE, 14)
                 .setOnLongClickListener(v -> { action.accept("picker"); return true; });
         key(footer, ".", "text:.", "句号", 0.85f, Ui.WHITE, 19);
+        languageKey = key(footer, "한/A", "language", "切换韩语或英文", 1.15f, Ui.ACTIVE, 14);
+        languageKey.setOnLongClickListener(v -> {
+            if (!rawInput.isEmpty() && !englishMode && !standaloneMode) action.accept("split");
+            else action.accept("ui-language");
+            return true;
+        });
+        updateLanguageKey();
         key(footer, "↵", "enter", "回车", 1.35f, Ui.ACTIVE, 22);
         keyboard.addView(footer, new LayoutParams(LayoutParams.MATCH_PARENT, letterHeight));
     }
@@ -260,7 +238,13 @@ final class KeyboardView extends LinearLayout {
     private void letterRow(String letters, String alternates, boolean withShift, boolean padded) {
         LinearLayout row = row();
         if (padded) row.setPadding(dp(11), 0, dp(11), 0);
-        if (withShift) capsKey = key(row, "⇧", "shift", "大写", 1.2f, Ui.MUTED, 18);
+        if (withShift) {
+            capsKey = key(row, "⇧", "shift", "大写", 1.2f, Ui.MUTED, 18);
+            capsKey.setOnLongClickListener(v -> {
+                if (!englishMode) { cycleCaps(); return true; }
+                return false;
+            });
+        }
         for (int i = 0; i < letters.length(); i++) {
             String letter = letters.substring(i, i + 1);
             TextView key = key(row, letter, "letter:" + letter, letter, 1, Ui.WHITE, 21,
@@ -317,17 +301,8 @@ final class KeyboardView extends LinearLayout {
             if (code.equals("symbols") || code.equals("more-symbols") || code.equals("letters")) {
                 buildKeyboard(code);
             } else if (code.equals("shift")) {
-                switch (caps) {
-                    case LOWER -> setCaps(Caps.ONCE);
-                    case ONCE -> {
-                        setCaps(Caps.LOCKED);
-                        action.accept("caps-lock-on");
-                    }
-                    case LOCKED -> {
-                        setCaps(Caps.LOWER);
-                        action.accept("caps-lock-off");
-                    }
-                }
+                if (englishMode) cycleCaps();
+                else action.accept("jamo");
             } else if (code.startsWith("letter:")) {
                 String letter = code.substring(7);
                 action.accept("text:" + (caps == Caps.LOWER ? letter : letter.toUpperCase(Locale.ROOT)));
@@ -477,17 +452,27 @@ final class KeyboardView extends LinearLayout {
         setCaps(enabled ? Caps.LOCKED : Caps.LOWER);
     }
 
+    private void cycleCaps() {
+        switch (caps) {
+            case LOWER -> setCaps(Caps.ONCE);
+            case ONCE -> { setCaps(Caps.LOCKED); action.accept("caps-lock-on"); }
+            case LOCKED -> { setCaps(Caps.LOWER); action.accept("caps-lock-off"); }
+        }
+    }
+
     private void setCaps(Caps state) {
         caps = state;
         if (capsKey != null) {
-            capsKey.setSelected(state != Caps.LOWER);
-            capsKey.setText(state == Caps.LOCKED ? "⇪" : "⇧");
-            capsKey.setContentDescription(switch (state) {
+            boolean active = englishMode ? state != Caps.LOWER : standaloneMode || state != Caps.LOWER;
+            capsKey.setSelected(active);
+            capsKey.setText(englishMode ? (state == Caps.LOCKED ? "⇪" : "⇧") : "자모");
+            capsKey.setTextSize(englishMode ? 18 : 14);
+            capsKey.setContentDescription(englishMode ? switch (state) {
                 case LOWER -> "大写";
                 case ONCE -> "单次大写";
                 case LOCKED -> "持续大写";
-            });
-            capsKey.setBackground(Ui.tile(getContext(), state == Caps.LOWER ? Ui.MUTED : Ui.ACTIVE, 7));
+            } : t("切换独立字母模式"));
+            capsKey.setBackground(Ui.tile(getContext(), active ? Ui.ACTIVE : Ui.MUTED, 7));
         }
         for (TextView key : letterKeys) {
             String letter = (String) key.getTag();
@@ -506,39 +491,32 @@ final class KeyboardView extends LinearLayout {
     void setMode(boolean rr, boolean english, boolean standalone, boolean locked) {
         romanScheme = rr ? Romanizer.Scheme.RR2000 : Romanizer.Scheme.MOE1959;
         scheme.setText(rr ? "2000" : "1959");
-        rawScheme.setText(rr ? "2000" : "1959");
-        language.setText(english ? "ABC" : t("韩"));
-        language.setBackground(Ui.tile(getContext(), english ? Ui.MUTED : Ui.ACTIVE, 7));
-        jamo.setBackground(Ui.tile(getContext(), standalone && !english ? Ui.ACTIVE : Ui.LIGHT, 7));
+        englishMode = english;
+        standaloneMode = standalone && !english;
+        modeLocked = locked;
         paste.setEnabled(!locked);
-        language.setEnabled(!locked);
+        updateLanguageKey();
+        setCaps(caps);
+    }
+
+    private void updateLanguageKey() {
+        if (languageKey == null) return;
+        languageKey.setText(englishMode ? "A/한" : "한/A");
+        languageKey.setBackground(Ui.tile(getContext(), englishMode ? Ui.MUTED : Ui.ACTIVE, 7));
+        languageKey.setEnabled(!modeLocked);
     }
 
     void setRawInput(String value) {
         if (!rawInput.equals(value)) {
             rawInput = value;
-            rawLabel.setText(value);
-            toolsShown = false;
             updateTopBand();
         }
     }
 
     private void updateTopBand() {
         boolean composing = !rawInput.isEmpty();
-        boolean showTools = !composing || toolsShown;
-        rawHeader.setVisibility(composing ? VISIBLE : INVISIBLE);
-        candidateBar.setVisibility(showTools ? INVISIBLE : VISIBLE);
-        toolbar.setVisibility(showTools ? VISIBLE : GONE);
-        FrameLayout.LayoutParams p = (FrameLayout.LayoutParams) toolbar.getLayoutParams();
-        int gravity = composing ? Gravity.BOTTOM : Gravity.CENTER_VERTICAL;
-        int bottom = composing ? Math.max(0, (candidateHeight - dp(38)) / 2 + dp(2)) : 0;
-        if (p.gravity != gravity || p.bottomMargin != bottom) {
-            p.gravity = gravity;
-            p.bottomMargin = bottom;
-            toolbar.setLayoutParams(p);
-        }
-        toolsToggle.setText(toolsShown ? "⌄" : "⋯");
-        toolsToggle.setContentDescription(toolsShown ? "Show candidates" : "Show keyboard tools");
+        candidateBar.setVisibility(composing ? VISIBLE : INVISIBLE);
+        toolbar.setVisibility(composing ? GONE : VISIBLE);
     }
 
     void setCandidates(List<Candidate> items, Consumer<Candidate> click, Consumer<Candidate> longPress) {
@@ -700,7 +678,6 @@ final class KeyboardView extends LinearLayout {
         panel = null;
         keyboard.setVisibility(VISIBLE);
         candidatesExpanded = false;
-        toolsShown = false;
         updateTopBand();
         updateExpandButton();
         return true;
