@@ -1158,7 +1158,8 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
                 if (GetGUIThreadInfo(GetCurrentThreadId(), &gui) && gui.hwndCaret) {
                     POINT point{gui.rcCaret.left, gui.rcCaret.bottom};
                     ClientToScreen(gui.hwndCaret, &point);
-                    anchorTo({point.x, point.y - 1, point.x, point.y});
+                    anchor = {point.x, point.y - 1, point.x, point.y};
+                    hasAnchor = true;
                 }
             }
             input = next;
