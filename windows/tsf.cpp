@@ -15,6 +15,7 @@
 #include <shellapi.h>
 
 #include "broker.h"
+#include "panel-navigation.h"
 
 #include <algorithm>
 #include <atomic>
@@ -22,6 +23,7 @@
 #include <functional>
 #include <mutex>
 #include <new>
+#include <string_view>
 #include <thread>
 #include <utility>
 
@@ -325,6 +327,9 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     HFONT candidateFont = nullptr;
     int paintedFontSize = 0;
     RECT popupBounds{};
+    HDC paintBuffer = nullptr;
+    HBITMAP paintBitmap = nullptr;
+    int paintWidth = 0, paintHeight = 0;
 
     template<class Action>
     HRESULT edit(ITfContext* target, DWORD flags, Action&& action) {
@@ -684,13 +689,14 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
                      input, selection, options[selection].label});
     }
 
-    static std::wstring formLabel(const Option& option) {
-        return option.label.substr(0, option.label.rfind(L" · "));
+    static std::wstring_view formLabel(const Option& option) {
+        const std::wstring_view label(option.label);
+        return label.substr(0, label.rfind(L" · "));
     }
 
     void selectStyle(int index) {
         if (index == styleIndex) return;
-        auto previousForm = options.empty() ? std::wstring{} : formLabel(options[selection]);
+        const auto previousForm = options.empty() ? std::wstring_view{} : formLabel(options[selection]);
         if (styleIndex >= 0) {
             tabSelection[styleIndex] = selection;
             options.swap(tabOptions[styleIndex]);
@@ -833,9 +839,25 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
 
     int pageSize = PageSize;
     bool styleTabs() const { return menu && styles.size() > 1; }
-    int firstRow() const { return selection / pageSize * pageSize; }
+    int firstRow() const { return panel::firstRow(selection, pageSize); }
+    int visibleRows() const { return panel::visibleRows(static_cast<int>(options.size()), selection, pageSize); }
 
-    void showCandidates() {
+    // The menu data was returned as one grid. Switching styles normally
+    // requires only a repaint, not another monitor/layout calculation.
+    void switchMenuStyle(int next) {
+        if (next == styleIndex) return;
+        const int oldRows = visibleRows();
+        selectStyle(next);
+        if (foreground && hasAnchor && !caretAway && !input.empty() &&
+            !options.empty() && IsWindowVisible(window) && oldRows == visibleRows()) {
+            InvalidateRect(window, nullptr, FALSE);
+            UpdateWindow(window);
+        } else {
+            showCandidates(true);
+        }
+    }
+
+    void showCandidates(bool immediate = false) {
         refreshPreferences();
         if (!foreground || !hasAnchor || caretAway || options.empty() || input.empty()) {
             if (IsWindowVisible(window)) ShowWindow(window, SW_HIDE);
@@ -849,7 +871,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         GetMonitorInfoW(MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST), &info);
         int width = std::min<int>(MulDiv(styleTabs() ? 550 : 375, scale, 96), info.rcWork.right - info.rcWork.left);
         pageSize = std::clamp(static_cast<int>(info.rcWork.bottom - info.rcWork.top - panelHeader) / rowHeight, 1, PageSize);
-        int visible = std::min(pageSize, static_cast<int>(options.size()) - firstRow());
+        int visible = visibleRows();
         int height = rowHeight * visible + panelHeader;
         if (width <= 0 || height <= 0) return;
         int x = std::clamp(static_cast<int>(anchor.left), static_cast<int>(info.rcWork.left),
@@ -862,11 +884,12 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             popupBounds = bounds;
         }
         InvalidateRect(window, nullptr, FALSE);
+        if (immediate) UpdateWindow(window);
     }
 
     void redrawSelection(int previous) {
-        if (previous / pageSize != selection / pageSize || !IsWindowVisible(window)) {
-            showCandidates();
+        if (panel::firstRow(previous, pageSize) != firstRow() || !IsWindowVisible(window)) {
+            showCandidates(menu);
             return;
         }
         RECT area{};
@@ -877,6 +900,30 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
                 panelHeader + (index - first + 1) * rowHeight};
             InvalidateRect(window, &row, FALSE);
         }
+        // WM_PAINT is low priority and can be delayed by a stream of input
+        // messages. Paint the two dirty rows now, only in the open menu.
+        if (menu) UpdateWindow(window);
+    }
+
+    void releasePaintBuffer() {
+        if (paintBitmap) DeleteObject(paintBitmap);
+        if (paintBuffer) DeleteDC(paintBuffer);
+        paintBitmap = nullptr;
+        paintBuffer = nullptr;
+        paintWidth = paintHeight = 0;
+    }
+
+    bool ensurePaintBuffer(HDC destination, int width, int height) {
+        if (width <= 0 || height <= 0) return false;
+        if (paintBuffer && paintBitmap && paintWidth == width && paintHeight == height)
+            return true;
+        releasePaintBuffer();
+        paintBuffer = CreateCompatibleDC(destination);
+        paintBitmap = paintBuffer ? CreateCompatibleBitmap(destination, width, height) : nullptr;
+        if (!paintBitmap) { releasePaintBuffer(); return false; }
+        paintWidth = width;
+        paintHeight = height;
+        return true;
     }
 
     void paint() {
@@ -884,11 +931,14 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         HDC destination = BeginPaint(window, &paint);
         RECT area{};
         GetClientRect(window, &area);
-        HDC buffer = CreateCompatibleDC(destination);
-        HBITMAP frame = buffer ? CreateCompatibleBitmap(destination, area.right, area.bottom) : nullptr;
-        HGDIOBJ previousFrame = frame ? SelectObject(buffer, frame) : nullptr;
-        HDC canvas = previousFrame ? buffer : destination;
-        FillRect(canvas, &area, GetSysColorBrush(COLOR_WINDOW));
+        if (IsRectEmpty(&paint.rcPaint)) { EndPaint(window, &paint); return; }
+        const bool buffered = ensurePaintBuffer(destination, area.right, area.bottom);
+        HGDIOBJ previousFrame = buffered ? SelectObject(paintBuffer, paintBitmap) : nullptr;
+        const bool useBuffer = previousFrame && previousFrame != HGDI_ERROR;
+        HDC canvas = useBuffer ? paintBuffer : destination;
+        // Only the dirty part needs to be cleared/drawn. Keep the compatible
+        // bitmap for the lifetime of this size, avoiding GDI allocation churn.
+        FillRect(canvas, &paint.rcPaint, GetSysColorBrush(COLOR_WINDOW));
         HGDIOBJ oldFont = SelectObject(canvas, GetStockObject(DEFAULT_GUI_FONT));
         SetBkMode(canvas, TRANSPARENT);
         UINT dpi = GetDpiForWindow(window);
@@ -953,14 +1003,12 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             if (normal) SelectObject(canvas, normal);
         }
         SelectObject(canvas, oldFont);
-        if (previousFrame) {
+        if (useBuffer) {
             const RECT& dirty = paint.rcPaint;
             BitBlt(destination, dirty.left, dirty.top, dirty.right - dirty.left, dirty.bottom - dirty.top,
-                   buffer, dirty.left, dirty.top, SRCCOPY);
-            SelectObject(buffer, previousFrame);
+                   paintBuffer, dirty.left, dirty.top, SRCCOPY);
+            SelectObject(paintBuffer, previousFrame);
         }
-        if (frame) DeleteObject(frame);
-        if (buffer) DeleteDC(buffer);
         EndPaint(window, &paint);
     }
 
@@ -970,8 +1018,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             RECT area{};
             if (!right && styleTabs() && y >= panelHeader / 2 && GetClientRect(window, &area)
                 && x >= 0 && x < area.right) {
-                selectStyle(x * static_cast<int>(styles.size()) / area.right);
-                showCandidates();
+                switchMenuStyle(x * static_cast<int>(styles.size()) / area.right);
             }
             return;
         }
@@ -1120,15 +1167,14 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         if (key == VK_LEFT || key == VK_RIGHT) {
             if (styleTabs()) {
                 int next = std::clamp(styleIndex + (key == VK_RIGHT ? 1 : -1), 0, static_cast<int>(styles.size()) - 1);
-                if (next != styleIndex) { selectStyle(next); showCandidates(); }
+                switchMenuStyle(next);
             }
             return true;
         }
         if (key == VK_UP || key == VK_DOWN) {
             if (!updatingInput && !options.empty() && !openingMenu && !deferredMenu) {
                 int count = static_cast<int>(options.size());
-                int next = menu ? std::clamp(selection + (key == VK_DOWN ? 1 : -1), 0, count - 1)
-                                : (selection + (key == VK_DOWN ? 1 : count - 1)) % count;
+                int next = panel::moveSelection(selection, count, key == VK_DOWN ? 1 : -1, menu);
                 if (next != selection) redrawSelection(std::exchange(selection, next));
             }
             return true;
@@ -1195,6 +1241,7 @@ public:
         removeTrayIcon();
         if (window) DestroyWindow(window);
         if (candidateFont) DeleteObject(candidateFont);
+        releasePaintBuffer();
         --objects;
     }
 
@@ -1261,6 +1308,7 @@ public:
         languageBar = {};
         sharedMode = {};
         if (window) { DestroyWindow(window); window = nullptr; }
+        releasePaintBuffer();
         Com<ITfKeystrokeMgr> keys;
         if (SUCCEEDED(manager.as(keys))) keys->UnadviseKeyEventSink(client);
         Com<ITfSource> events;
