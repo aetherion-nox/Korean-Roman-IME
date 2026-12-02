@@ -254,6 +254,7 @@ public final class RomanImeService extends InputMethodService {
     }
 
     private void boundary(String text) {
+        if (!text.equals("'")) { type(text); return; }
         if (!english && !protectedField && raw.length() > 0 && raw.length() < MAX_PENDING
                 && Character.isLetterOrDigit(raw.codePointBefore(raw.length()))) {
             raw.append(text);
@@ -559,7 +560,7 @@ public final class RomanImeService extends InputMethodService {
                 return true;
             default:
                 int cp = event.getUnicodeChar();
-                if (cp == '-' || cp == '\'') { action("boundary:" + (char) cp); return true; }
+                if (cp == '\'') { action("boundary:" + (char) cp); return true; }
                 if (cp >= 32 && cp <= Character.MAX_CODE_POINT) {
                     action("text:" + new String(Character.toChars(cp)));
                     return true;

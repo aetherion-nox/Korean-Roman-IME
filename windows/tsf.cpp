@@ -1198,7 +1198,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             if (!finish(rendered + suffix)) return false;
         }
         bool letter = key >= 'A' && key <= 'Z';
-        bool boundary = !input.empty() && (text == L"-" || text == L"'");
+        bool boundary = !input.empty() && text == L"'";
         if (key == VK_BACK || letter || boundary) {
             if (!context) context = Com<ITfContext>(target);
             auto next = input;

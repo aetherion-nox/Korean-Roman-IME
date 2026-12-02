@@ -337,7 +337,7 @@ public final class KeyboardOnDeviceTest {
 
         clear();
         keys("hanu");
-        require(By.desc("切换韩语或英文")).longClick();
+        require(By.desc("插入分隔符")).longClick();
         require(By.text("分字 · 하누"));
         require(By.text("하누"));
         tap(By.clazz(android.widget.TextView.class).text("한우"));

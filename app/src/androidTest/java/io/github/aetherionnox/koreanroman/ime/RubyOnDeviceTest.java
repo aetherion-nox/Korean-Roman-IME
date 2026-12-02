@@ -400,6 +400,32 @@ public final class RubyOnDeviceTest {
         });
     }
 
+    @Test public void koreanShiftBecomesSeparatorOnlyWhileComposing() {
+        android.app.Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
+        instrumentation.runOnMainSync(() -> {
+            List<String> actions = new ArrayList<>();
+            KeyboardView keyboard = new KeyboardView(instrumentation.getTargetContext(), actions::add, offset -> {});
+            keyboard.setMode(true, false, false, false);
+            key(keyboard, "切换独立字母模式").performClick();
+            keyboard.setRawInput("han");
+            key(keyboard, "插入分隔符").performClick();
+            key(keyboard, "插入分隔符").performLongClick();
+            keyboard.setRawInput("");
+            keyboard.setMode(true, false, true, false);
+            key(keyboard, "切换独立字母模式").performClick();
+            keyboard.setRawInput("r");
+            key(keyboard, "插入分隔符").performClick();
+            keyboard.setRawInput("");
+            key(keyboard, "a").performLongClick();
+            key(keyboard, "逗号").performLongClick();
+            key(keyboard, "句号").performClick();
+            keyboard.setMode(true, true, false, false);
+            key(keyboard, "大写").performClick();
+            assertEquals(Arrays.asList("jamo", "boundary:'", "split", "jamo", "boundary:'",
+                    "text:-", "text:。", "text:."), actions);
+        });
+    }
+
     @Test public void numberRowCanBeToggledWithoutChangingLetterOrSymbolPageHeight() {
         android.app.Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
         instrumentation.runOnMainSync(() -> {
@@ -440,7 +466,7 @@ public final class RubyOnDeviceTest {
             keyboard.setNumberRowEnabled(false);
             assertEquals(compact, keys.getLayoutParams().height);
             assertEquals(4, letters.getChildCount());
-            assertEquals(Arrays.asList("text:1", "text:0", "text:1", "text:、", "text:『", "text:?", "text:？", "text:，", "text:。", "text:₩", "text:1", "text:1"), actions);
+            assertEquals(Arrays.asList("text:1", "text:0", "text:1", "text:、", "text:『", "text:?", "text:？", "text:。", "text:，", "text:₩", "text:1", "text:1"), actions);
         });
     }
 

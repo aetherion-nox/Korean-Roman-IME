@@ -183,17 +183,14 @@ final class KeyboardView extends LinearLayout {
         LinearLayout footer = row();
         key(footer, letters ? "?123" : "ABC", letters ? "symbols" : "letters",
                 letters ? "切换数字和标点" : "返回字母键盘", 1.25f, Ui.MUTED, 13);
-        if (letters) {
-            key(footer, "-", "boundary:-", "连字符或音节边界", 0.85f, Ui.WHITE, 18)
-                    .setOnLongClickListener(v -> { action.accept("text:-"); return true; });
-        } else {
+        if (!letters) {
             key(footer, more ? "?123" : "#+=", more ? "symbols" : "more-symbols",
                     more ? "常用符号" : "更多符号", 1.05f, Ui.MUTED, 13);
         }
-        key(footer, ",", "text:,", "逗号", 0.85f, Ui.WHITE, 19, "，");
-        key(footer, "空格", "space", "空格", 2.6f, Ui.WHITE, 14)
+        key(footer, ",", "text:,", "逗号", 0.85f, Ui.WHITE, 19, "。");
+        key(footer, "空格", "space", "空格", letters ? 3.45f : 2.6f, Ui.WHITE, 14)
                 .setOnLongClickListener(v -> { action.accept("picker"); return true; });
-        key(footer, ".", "text:.", "句号", 0.85f, Ui.WHITE, 19, "。");
+        key(footer, ".", "text:.", "句号", 0.85f, Ui.WHITE, 19, "，");
         languageKey = key(footer, "한/A", "language", "切换韩语或英文", 1.15f, Ui.ACTIVE, 14);
         languageKey.setOnLongClickListener(v -> {
             if (!rawInput.isEmpty() && !englishMode && !standaloneMode) action.accept("split");
@@ -273,6 +270,11 @@ final class KeyboardView extends LinearLayout {
         if (withShift) {
             capsKey = key(row, "⇧", "shift", "大写", 1.2f, Ui.MUTED, 18);
             capsKey.setOnLongClickListener(v -> {
+                if (separating()) {
+                    if (!standaloneMode) action.accept("split");
+                    else action.accept("boundary:'");
+                    return true;
+                }
                 if (!englishMode) { cycleCaps(); return true; }
                 return false;
             });
@@ -343,6 +345,7 @@ final class KeyboardView extends LinearLayout {
                 buildKeyboard(code);
             } else if (code.equals("shift")) {
                 if (englishMode) cycleCaps();
+                else if (separating()) action.accept("boundary:'");
                 else action.accept("jamo");
             } else if (code.startsWith("letter:")) {
                 String letter = code.substring(7);
@@ -520,18 +523,21 @@ final class KeyboardView extends LinearLayout {
         refreshCaps();
     }
 
+    private boolean separating() { return !englishMode && !rawInput.isEmpty(); }
+
     private void refreshCaps() {
         Caps state = activeCaps();
         if (capsKey != null) {
-            boolean active = englishMode ? state != Caps.LOWER : standaloneMode;
+            boolean split = separating();
+            boolean active = englishMode ? state != Caps.LOWER : !split && standaloneMode;
             capsKey.setSelected(active);
-            capsKey.setText(englishMode ? (state == Caps.LOCKED ? "⇪" : "⇧") : "자모");
-            capsKey.setTextSize(englishMode ? 18 : 14);
+            capsKey.setText(split ? t("’分字") : englishMode ? (state == Caps.LOCKED ? "⇪" : "⇧") : "자모");
+            capsKey.setTextSize(englishMode ? 18 : 13);
             capsKey.setContentDescription(englishMode ? switch (state) {
                 case LOWER -> "大写";
                 case ONCE -> "单次大写";
                 case LOCKED -> "持续大写";
-            } : t("切换独立字母模式"));
+            } : t(split ? "插入分隔符" : "切换独立字母模式"));
             capsKey.setBackground(Ui.tile(getContext(), active ? Ui.ACTIVE : Ui.MUTED, 7));
         }
         for (TextView key : letterKeys) {
@@ -576,8 +582,10 @@ final class KeyboardView extends LinearLayout {
 
     void setRawInput(String value) {
         if (!rawInput.equals(value)) {
+            boolean wasSeparating = separating();
             rawInput = value;
             updateTopBand();
+            if (wasSeparating != separating()) refreshCaps();
         }
     }
 

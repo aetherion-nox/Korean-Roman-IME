@@ -46,11 +46,11 @@ public final class Romanizer {
     private static final Rules RULES_59 = new Rules(
             inOrder(INITIAL_59, ONSET_ORDER_59, null),
             inOrder(VOWEL_59, VOWEL_ORDER_59, null),
-            inOrder(CODA_59, CODA_ORDER_59, null), jamo(INITIAL_59, VOWEL_59, false));
+            inOrder(CODA_59, CODA_ORDER_59, null), jamo(INITIAL_59, VOWEL_59));
     private static final Rules RULES_00 = new Rules(
             inOrder(INITIAL_00, ONSET_ORDER_00, null),
             inOrder(VOWEL_00, VOWEL_ORDER_00, null),
-            inOrder(CODA_00, CODA_ORDER_00, CODA_00_VALUES), jamo(INITIAL_00, VOWEL_00, true));
+            inOrder(CODA_00, CODA_ORDER_00, CODA_00_VALUES), jamo(INITIAL_00, VOWEL_00));
 
     private static final Rules RULES_00_SPELLING = new Rules(
             spellingOnsets(), RULES_00.vowel,
@@ -305,7 +305,7 @@ public final class Romanizer {
         StringBuilder result = new StringBuilder();
         for (int i = 0; i < text.length();) {
             char ch = text.charAt(i);
-            if (ch == '-' || ch == '\'' || ch == '’') {
+            if (ch == '\'' || ch == '’') {
                 i++;
                 continue;
             }
@@ -484,15 +484,30 @@ public final class Romanizer {
         return result;
     }
 
-    private static List<Token> jamo(String[] initials, String[] vowels, boolean revised) {
+    private static List<Token> jamo(String[] initials, String[] vowels) {
         List<Token> result = new ArrayList<>();
         for (int i = 0; i < initials.length; i++) {
             if (!initials[i].equals("_")) result.add(new Token(initials[i], Hangul.INITIALS.charAt(i)));
         }
         for (int i = 0; i < vowels.length; i++) result.add(new Token(vowels[i], Hangul.VOWELS.charAt(i)));
         for (int i = 1; i < CODA_59.length; i++) {
-            if (revised && CODA_59[i].equals("gg")) continue;
             result.add(new Token(CODA_59[i], Hangul.FINALS.charAt(i)));
+        }
+        // Standalone jamo are position-independent. Explicit aliases are limited
+        // to modern legal clusters and tense consonants, never arbitrary joins.
+        String[][] aliases = {
+                {"ㄳ", "ks"}, {"ㄺ", "rg", "lk", "rk"}, {"ㄻ", "rm"},
+                {"ㄼ", "rb"}, {"ㄽ", "rs"}, {"ㄾ", "rt", "ld", "rd"},
+                {"ㄿ", "rp"}, {"ㅀ", "rh"}, {"ㅄ", "ps"},
+                {"ㄲ", "gg", "kk"}, {"ㄸ", "dd", "tt"}, {"ㅃ", "bb", "pp"}
+        };
+        for (String[] group : aliases) {
+            for (int i = 1; i < group.length; i++) {
+                String spelling = group[i];
+                int letter = group[0].charAt(0);
+                result.removeIf(token -> token.spelling.equals(spelling));
+                result.add(new Token(spelling, letter));
+            }
         }
         return result;
     }

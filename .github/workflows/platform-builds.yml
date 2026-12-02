@@ -76,7 +76,7 @@ jobs:
           name: windows-x64-installer
           path: out/Korean-Roman-IME-Windows-x64-Setup.exe
   publish-windows:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Publish Windows v0.1.18'
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Publish Android v1.0.27 and Windows v0.1.19'
     needs: [windows]
     runs-on: ubuntu-latest
     permissions:
@@ -91,6 +91,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag=windows-v0.1.18
-          mv dist/Korean-Roman-IME-Windows-x64-Setup.exe dist/Korean-Roman-IME-Windows-v0.1.18-x64-Setup.exe
-          gh release create "$tag" dist/*.exe --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Windows v0.1.18" --notes 'Improve conjugation panel arrow-key responsiveness: reuse the GDI back buffer, repaint selection immediately, and avoid unnecessary style-switch layout work. Preserve candidate ordering, navigation boundaries, and dictionary data.' --prerelease
+          tag=windows-v0.1.19
+          mv dist/Korean-Roman-IME-Windows-x64-Setup.exe dist/Korean-Roman-IME-Windows-v0.1.19-x64-Setup.exe
+          gh release create "$tag" dist/*.exe --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Windows v0.1.19" --notes 'Unify standalone jamo cluster and tense aliases across both romanization schemes. Use apostrophe for explicit boundaries and treat hyphen as ordinary punctuation.' --prerelease

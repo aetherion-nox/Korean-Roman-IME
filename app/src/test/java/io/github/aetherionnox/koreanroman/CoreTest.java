@@ -222,12 +222,35 @@ public final class CoreTest {
         assertEquals("땅", Romanizer.compose("ddang", MOE));
         assertEquals("까따빠싸짜", Romanizer.compose("kka-tta-ppa-ssa-jja", RR));
         assertEquals("ㄲㄸㅃㅆㅉㅗㅔㅇㄺㅘㅢ",
-                Romanizer.standalone("gg-dd-bb-ss-jj-o-e-ng-lg-wa-eui", MOE));
-        assertEquals("ㄲㄸㅃㅆㅉㅗㅔㅢ", Romanizer.standalone("kk-tt-pp-ss-jj-o-e-ui", RR));
-        assertEquals("ㄱㄱㄷㄷㅂㅂ", Romanizer.standalone("gg-dd-bb", RR));
-        assertEquals("ㅋㅋㅌㅌㅍㅍ", Romanizer.standalone("kk-tt-pp", MOE));
+                Romanizer.standalone("gg'dd'bb'ss'jj'o'e'ng'lg'wa'eui", MOE));
+        assertEquals("ㄲㄸㅃㅆㅉㅗㅔㅢ", Romanizer.standalone("kk'tt'pp'ss'jj'o'e'ui", RR));
+        assertEquals("ㄲㄸㅃ", Romanizer.standalone("gg'dd'bb", RR));
+        assertEquals("ㄲㄸㅃ", Romanizer.standalone("kk'tt'pp", MOE));
         assertTrue(Romanizer.alternateBoundaries("하누").contains("한우"));
         assertTrue(Romanizer.alternateBoundaries("한우").contains("하누"));
+    }
+
+    @Test public void standaloneClustersUseOnlyLegalModernJamoAndExplicitBoundaries() {
+        String[][] cases = {
+                {"ㄳ", "gs", "ks"}, {"ㄵ", "nj"}, {"ㄶ", "nh"},
+                {"ㄺ", "lg", "rg", "lk", "rk"}, {"ㄻ", "lm", "rm"},
+                {"ㄼ", "lb", "rb"}, {"ㄽ", "ls", "rs"},
+                {"ㄾ", "lt", "rt", "ld", "rd"}, {"ㄿ", "lp", "rp"},
+                {"ㅀ", "lh", "rh"}, {"ㅄ", "bs", "ps"},
+                {"ㄲ", "gg", "kk"}, {"ㄸ", "dd", "tt"}, {"ㅃ", "bb", "pp"},
+                {"ㄹㅅ", "r's", "l's"}, {"ㅋㅅ", "k's"}, {"ㄹㅋ", "l'k"},
+                {"ㄹㅍ", "r'p"}, {"ㅋㅋ", "k'k"}, {"ㄹㄴ", "rn"},
+                {"ㄹ-ㅅ", "l-s"}, {"ㅍ-ㅅ", "p-s"}
+        };
+        for (Romanizer.Scheme scheme : Romanizer.Scheme.values()) {
+            for (String[] row : cases) {
+                for (int i = 1; i < row.length; i++) {
+                    assertEquals(scheme + " " + row[i], row[0], Romanizer.standalone(row[i], scheme));
+                }
+            }
+        }
+        assertEquals("한우", Romanizer.compose("han'u", RR));
+        assertEquals("하누", Romanizer.compose("ha'nu", RR));
     }
 
     @Test public void pureHanjaAlignmentKeepsSpacedRunsAndRejectsMismatches() {
