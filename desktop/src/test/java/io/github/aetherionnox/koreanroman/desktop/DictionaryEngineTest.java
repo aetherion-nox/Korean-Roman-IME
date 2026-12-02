@@ -112,6 +112,37 @@ public class DictionaryEngineTest {
         }
     }
 
+    @Test public void directCodaDictionarySearchSharesExactPrefixAndInfixWithoutFuzzy() throws Exception {
+        Path repo = Path.of(System.getProperty("ime.root"));
+        var dictionary = new Engine(storage.newFolder().toPath(), repo.resolve("app/src/main/assets")).dictionary;
+        try {
+            waitForDictionary(dictionary);
+            assertTrue(dictionary.saveCustom(0, "한국", "韓國", "exact", true).saved());
+            assertTrue(dictionary.saveCustom(0, "한국어", "韓國語", "prefix", true).saved());
+            assertTrue(dictionary.saveCustom(0, "신한국어", "新韓國語", "infix", true).saved());
+            assertTrue(dictionary.saveCustom(0, "압악", "壓惡", "exact", true).saved());
+            assertTrue(dictionary.saveCustom(0, "압악기", "壓惡器", "prefix", true).saved());
+            assertTrue(dictionary.saveCustom(0, "신압악기", "新壓惡器", "infix", true).saved());
+            long revision = dictionary.state().revision();
+            for (String raw : new String[]{"hanguk", "hangug", "ap-ak", "ab-ak", "ap-ag", "ab-ag"}) {
+                String[] origins = raw.startsWith("han")
+                        ? new String[]{"韓國", "韓國語", "新韓國語"}
+                        : new String[]{"壓惡", "壓惡器", "新壓惡器"};
+                var hits = dictionary.find(raw, Romanizer.Scheme.RR2000, true, false, false,
+                        false, false, revision, FuzzyConfig.OFF, null, true);
+                for (String origin : origins)
+                    assertTrue(raw + ": " + origin, hits.stream().anyMatch(hit -> hit.candidate().origin().equals(origin)));
+                var exact = dictionary.find(raw, Romanizer.Scheme.RR2000, true, false, false,
+                        false, true, revision, FuzzyConfig.OFF, null, true);
+                assertTrue(raw, exact.stream().anyMatch(hit -> hit.exact() && hit.candidate().origin().equals(origins[0])));
+                assertFalse(raw, exact.stream().anyMatch(hit -> hit.candidate().origin().equals(origins[1])
+                        || hit.candidate().origin().equals(origins[2])));
+            }
+        } finally {
+            dictionary.close();
+        }
+    }
+
     @Test public void compressedSqliteSourceSurvivesRestartAndRebuild() throws Exception {
         Path repo = Path.of(System.getProperty("ime.root"));
         Path home = storage.newFolder().toPath();

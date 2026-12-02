@@ -633,16 +633,31 @@ final class DictionaryIndex implements AutoCloseable {
         String roman = Pinyin.latinKey(raw);
         boolean hangul = raw.codePoints().anyMatch(Hangul::isSyllable);
         if (korean && hangul) addInput(inputs, Source.HANGUL, Pinyin.koreanKey(raw));
+        // The mechanical RR index already stores every word with its final
+        // consonant classes normalized. Use it for full/prefix/infix searches;
+        // no new index and no enumeration of spelling combinations is needed.
+        String canonical = korean && !hangul && directCodas && scheme == Romanizer.Scheme.RR2000
+                && raw.chars().allMatch(c -> c < 128 || c == '’')
+                ? Romanizer.canonicalCodaSearchKey(raw) : "";
+        List<Key> equivalentInputs = new ArrayList<>();
         if (korean && !hangul) {
             String markedRoman = raw.chars().allMatch(c -> c < 128) ? roman : FuzzyRules.koreanKey(raw);
-            addInput(inputs, Source.RR2000, markedRoman);
-            addInput(inputs, Source.MOE1959, markedRoman);
+            if (canonical.isEmpty()) {
+                addInput(inputs, Source.RR2000, markedRoman);
+                addInput(inputs, Source.MOE1959, markedRoman);
+            } else {
+                addInput(inputs, Source.RR2000, canonical);
+                // Retain exact explicitly typed legacy/contextual spellings, but
+                // do not let different raw keys drive different broad searches.
+                if (!canonical.equals(markedRoman))
+                    addInput(equivalentInputs, Source.RR2000, markedRoman);
+                addInput(equivalentInputs, Source.MOE1959, markedRoman);
+            }
         }
-        List<Key> equivalentInputs = new ArrayList<>();
         if (korean && !hangul && scheme == Romanizer.Scheme.RR2000
                 && (directCodas || Romanizer.compose(raw, scheme).isEmpty())) {
             for (String key : Romanizer.equivalentCodaSearchKeys(raw)) {
-                if (key.equals(roman)) continue;
+                if (key.equals(roman) || key.equals(canonical)) continue;
                 addInput(equivalentInputs, Source.RR2000, key);
                 addInput(equivalentInputs, Source.MOE1959, key);
             }
@@ -666,8 +681,7 @@ final class DictionaryIndex implements AutoCloseable {
                 : japanese.find(raw, false, exactOnly, options, signal);
         // Seed exact standalone Hanja before expensive main-index scans.
         addStandalone(ranked, singleHanja, pinyinKey, readings);
-        String composed = korean ? (hangul ? raw : directCodas
-                ? Romanizer.compose(raw, scheme, Romanizer.CodaMode.DIRECT)
+        String composed = korean ? (hangul ? raw
                 : Romanizer.compose(raw, scheme, Romanizer.CodaMode.DIRECT)) : "";
         // Only probe the existing Hangul index for a spelling not already covered by
         // either romanization index. No additional persisted aliases or prefix scans.
@@ -679,6 +693,7 @@ final class DictionaryIndex implements AutoCloseable {
                     && !Romanizer.spellings(spelling, Romanizer.Scheme.MOE1959).contains(roman))
                 addInput(spellingInputs, Source.HANGUL, Pinyin.koreanKey(spelling));
         }
+        equivalentInputs = new ArrayList<>(new LinkedHashSet<>(equivalentInputs));
         for (DictionaryIndex index : indexes) {
             if (index == null) continue;
             if (!inputs.isEmpty()) index.query(ranked, inputs, exactOnly, signal);
@@ -692,6 +707,8 @@ final class DictionaryIndex implements AutoCloseable {
             if (korean && index.hasInflections && !composed.equals("다")) {
                 String key = hangul ? Pinyin.koreanKey(raw) : FuzzyRules.koreanKey(raw);
                 if (!key.isEmpty()) index.queryInflections(ranked, key, signal);
+                if (!canonical.isEmpty() && !canonical.equals(key))
+                    index.queryInflections(ranked, canonical, signal);
             }
         }
         addStandalone(ranked, singleHanja, pinyinKey, readings);

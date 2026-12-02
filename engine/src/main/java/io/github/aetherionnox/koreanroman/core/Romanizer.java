@@ -60,6 +60,19 @@ public final class Romanizer {
     private static final Rules RULES_00_DIRECT = new Rules(
             spellingOnsets(), RULES_00.vowel, directCodas(), RULES_00.jamo);
 
+    private static final Rules RULES_00_SPELLING_ALIASES = new Rules(
+            spellingOnsets(), RULES_00.vowel, spellingAliasCodas(), RULES_00.jamo);
+
+    private static List<Token> spellingAliasCodas() {
+        List<Token> tokens = new ArrayList<>(RULES_00_SPELLING.coda);
+        // Preserve the existing explicit lp = ㄿ spelling; other extra aliases
+        // only extend the spelling alphabet, never change an existing mapping.
+        tokens.addAll(List.of(new Token("ks", 3), new Token("lk", 9),
+                new Token("ld", 13), new Token("ps", 18), new Token("gg", 2)));
+        tokens.sort((a, b) -> Integer.compare(b.spelling.length(), a.spelling.length()));
+        return tokens;
+    }
+
     private static List<Token> directCodas() {
         var tokens = new java.util.LinkedHashMap<String, Token>();
         for (Token token : RULES_00.coda) tokens.put(token.spelling, token);
@@ -113,6 +126,11 @@ public final class Romanizer {
         return composeWith(input, RULES_00_SPELLING);
     }
 
+    private static String compatibleSpelling(String input) {
+        String spelling = composeSpelling(input);
+        return spelling.isEmpty() ? composeWith(input, RULES_00_SPELLING_ALIASES) : spelling;
+    }
+
     /** A second mechanical reading, without enumerating combinations of ambiguous syllables. */
     public static List<String> spellingAlternatives(String input, String mechanical) {
         if (mechanical.isEmpty()) return List.of();
@@ -128,7 +146,7 @@ public final class Romanizer {
     public static List<String> directCodaAlternatives(String input, String mechanical) {
         if (mechanical.isEmpty()) return List.of();
         Set<String> result = new LinkedHashSet<>(spellingAlternatives(input, mechanical));
-        result.addAll(mixedReadings(mechanical, composeSpelling(input), 63));
+        result.addAll(mixedReadings(mechanical, compatibleSpelling(input), 63));
         String phonetic = composeWith(input, RULES_00);
         if (!phonetic.isEmpty()) result.addAll(alternateCodas(phonetic));
         else result.addAll(alternateCodas(mechanical));
@@ -179,9 +197,19 @@ public final class Romanizer {
         return switch (mode) {
             // At most eight pure readings (including mechanical), before raw and dictionary.
             // All other homophonic codas stay in the menu.
-            case DIRECT -> mixedReadings(mechanical, composeSpelling(input), 7);
+            case DIRECT -> mixedReadings(mechanical, compatibleSpelling(input), 7);
             case SPELLING -> spellingAlternatives(input, mechanical);
          };
+    }
+
+    /**
+     * Query the existing mechanical RR index, not the spelling candidate list.
+     * Normalize only parsed codas: g/k, b/p, d/t share a key in coda position,
+     * while onset letters and the chosen syllable boundaries remain intact.
+     */
+    public static String canonicalCodaSearchKey(String input) {
+        String surface = compose(input, Scheme.RR2000, CodaMode.DIRECT);
+        return surface.isEmpty() ? "" : spell(surface, INITIAL_00, VOWEL_00, CODA_00_FORWARD, false);
     }
 
     /** Equivalent RR and 1959 search keys derived from parsed syllables. */
