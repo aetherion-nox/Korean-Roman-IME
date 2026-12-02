@@ -10,6 +10,7 @@ import io.github.aetherionnox.koreanroman.core.Romanizer;
 
 public final class Prefs {
     public static final String KEYBOARD_OFFSET = "keyboard_offset_px";
+    public static final String NUMBER_ROW = "keyboard_number_row";
     public static final int DEFAULT_KEYBOARD_OFFSET_PX = 160;
     private static final String LEGACY_KEYBOARD_OFFSET = "keyboard_offset_dp";
     public static final int MAX_KEYBOARD_OFFSET_PX = 240;

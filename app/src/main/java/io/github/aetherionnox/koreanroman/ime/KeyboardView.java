@@ -55,7 +55,10 @@ final class KeyboardView extends LinearLayout {
     private String rawInput = "";
     private final TextView scheme, paste;
     private final List<TextView> letterKeys = new ArrayList<>();
-    private final int letterHeight, numberHeight, availableOffsetPx;
+    private final int letterHeight, numberHeight;
+    private int availableOffsetPx;
+    private boolean numberRowEnabled;
+    private String currentPage = "letters";
     private TextView capsKey;
     private enum Caps { LOWER, ONCE, LOCKED }
     private Caps englishCaps = Caps.LOWER;
@@ -84,12 +87,9 @@ final class KeyboardView extends LinearLayout {
         boolean landscape = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
         letterHeight = dp(landscape ? 38 : 51);
         numberHeight = dp(landscape ? 34 : 42);
-        int screenHeight = getResources().getConfiguration().screenHeightDp;
         candidateHeight = RubyView.rowHeight(context, true);
-        int keyboardHeight = numberHeight + 4 * letterHeight + candidateHeight + dp(12);
-        availableOffsetPx = screenHeight > 0
-                ? Prefs.clampKeyboardOffsetPx(dp(screenHeight - 72) - keyboardHeight)
-                : Prefs.MAX_KEYBOARD_OFFSET_PX;
+        numberRowEnabled = new Prefs(context).flag(Prefs.NUMBER_ROW, false);
+        updateAvailableOffset();
 
         toolbar = row();
         scheme = key(toolbar, "2000", "scheme", "切换罗马字方案", 1.15f, Ui.LIGHT, 13);
@@ -130,36 +130,60 @@ final class KeyboardView extends LinearLayout {
         keyboard.setOrientation(VERTICAL);
         buildKeyboard("letters");
         keys.addView(keyboard, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT));
-        addView(keys, new LayoutParams(LayoutParams.MATCH_PARENT, numberHeight + 4 * letterHeight));
+        addView(keys, new LayoutParams(LayoutParams.MATCH_PARENT, keysHeight()));
+    }
+
+    private int keysHeight() { return 4 * letterHeight + (numberRowEnabled ? numberHeight : 0); }
+
+    private void updateAvailableOffset() {
+        int screenHeight = getResources().getConfiguration().screenHeightDp;
+        int keyboardHeight = keysHeight() + candidateHeight + dp(12);
+        availableOffsetPx = screenHeight > 0
+                ? Prefs.clampKeyboardOffsetPx(dp(screenHeight - 72) - keyboardHeight)
+                : Prefs.MAX_KEYBOARD_OFFSET_PX;
+    }
+
+    void setNumberRowEnabled(boolean enabled) {
+        if (numberRowEnabled == enabled) return;
+        stopBackspaceRepeat();
+        closePanel();
+        numberRowEnabled = enabled;
+        updateAvailableOffset();
+        ViewGroup.LayoutParams layout = keys.getLayoutParams();
+        layout.height = keysHeight();
+        keys.setLayoutParams(layout);
+        buildKeyboard(currentPage);
+        setBottomOffsetPx(new Prefs(getContext()).keyboardOffsetPx());
     }
 
     private void buildKeyboard(String page) {
+        currentPage = page;
         keyboard.removeAllViews();
         letterKeys.clear();
         capsKey = null;
         boolean letters = page.equals("letters");
         boolean more = page.equals("more-symbols");
 
-        LinearLayout numbers = row();
-        String digits = "1234567890";
-        String shiftedDigits = "!@#$%^&*()";
-        for (int i = 0; i < digits.length(); i++) {
-            String digit = digits.substring(i, i + 1);
-            key(numbers, digit, "text:" + digit, digit, 1, Ui.WHITE, 18,
-                    letters ? shiftedDigits.substring(i, i + 1) : "");
-        }
-        keyboard.addView(numbers, new LayoutParams(LayoutParams.MATCH_PARENT, numberHeight));
+        if (numberRowEnabled) digitRow(numberHeight);
 
         if (letters) {
-            letterRow("qwertyuiop", COMMON_SYMBOLS[0], false, false);
-            letterRow("asdfghjkl", COMMON_SYMBOLS[1], false, true);
-            letterRow("zxcvbnm", COMMON_SYMBOLS[2], true, false);
+            letterRow("qwertyuiop", "1234567890", false, false);
+            letterRow("asdfghjkl", "-/:;()~\"'", false, true);
+            letterRow("zxcvbnm", "@.#\\?!…", true, false);
             refreshCaps();
-        } else {
+        } else if (numberRowEnabled) {
             String[] symbols = more ? MORE_SYMBOLS : COMMON_SYMBOLS;
             symbolRow(symbols[0], false, false);
             symbolRow(symbols[1], true, false);
             symbolRow(symbols[2], false, true);
+        } else if (!more) {
+            digitRow(letterHeight);
+            symbolRow("@#$%&*()-+", false, false);
+            symbolRow("!?;:'\"/？=", false, true);
+        } else {
+            symbolRow(MORE_SYMBOLS[0], false, false);
+            symbolRow(MORE_SYMBOLS[1], "_<>，。", true, false);
+            symbolRow(MORE_SYMBOLS[2] + "[]", false, true);
         }
 
         LinearLayout footer = row();
@@ -236,6 +260,17 @@ final class KeyboardView extends LinearLayout {
         }
     }
 
+    private void digitRow(int height) {
+        LinearLayout numbers = row();
+        String digits = "1234567890";
+        String shifted = "!@#$%^&*()";
+        for (int i = 0; i < digits.length(); i++) {
+            String digit = digits.substring(i, i + 1);
+            key(numbers, digit, "text:" + digit, digit, 1, Ui.WHITE, 18, shifted.substring(i, i + 1));
+        }
+        keyboard.addView(numbers, new LayoutParams(LayoutParams.MATCH_PARENT, height));
+    }
+
     private void letterRow(String letters, String alternates, boolean withShift, boolean padded) {
         LinearLayout row = row();
         if (padded) row.setPadding(dp(11), 0, dp(11), 0);
@@ -258,11 +293,16 @@ final class KeyboardView extends LinearLayout {
     }
 
     private void symbolRow(String symbols, boolean padded, boolean withBackspace) {
+        symbolRow(symbols, "", padded, withBackspace);
+    }
+
+    private void symbolRow(String symbols, String alternates, boolean padded, boolean withBackspace) {
         LinearLayout row = row();
         if (padded) row.setPadding(dp(11), 0, dp(11), 0);
         for (int i = 0; i < symbols.length(); i++) {
             String symbol = symbols.substring(i, i + 1);
-            TextView key = key(row, symbol, "text:" + symbol, symbol, 1, Ui.WHITE, 21);
+            TextView key = key(row, symbol, "text:" + symbol, symbol, 1, Ui.WHITE, 21,
+                    i < alternates.length() ? alternates.substring(i, i + 1) : "");
             if (symbol.equals("'")) {
                 key.setOnLongClickListener(v -> { action.accept("boundary:'"); return true; });
             }

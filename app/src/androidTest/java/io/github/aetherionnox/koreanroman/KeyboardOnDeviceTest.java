@@ -153,7 +153,7 @@ public final class KeyboardOnDeviceTest {
         tap(By.desc("单次大写"));
         tap(By.desc("C"));
         tap(By.desc("D"));
-        tap(By.desc("1"));
+        require(By.desc("Q")).longClick();
         tap(By.desc("逗号"));
         tap(By.desc("退格"));
         tap(By.desc("空格"));

@@ -254,7 +254,7 @@ public final class RubyOnDeviceTest {
             caps.performClick();
             assertTrue(!caps.isSelected());
             key(keyboard, "d").performClick();
-            assertEquals(Arrays.asList("text:A", "text:b", "caps-lock-on", "text:B", "text:@", "text:C",
+            assertEquals(Arrays.asList("text:A", "text:b", "caps-lock-on", "text:B", "text:1", "text:C",
                     "caps-lock-off", "text:d"), actions);
         });
     }
@@ -382,9 +382,11 @@ public final class RubyOnDeviceTest {
         instrumentation.runOnMainSync(() -> {
             List<String> actions = new ArrayList<>();
             KeyboardView keyboard = new KeyboardView(instrumentation.getTargetContext(), actions::add, offset -> {});
+            keyboard.setNumberRowEnabled(false);
             assertTrue(key(keyboard, "q").performLongClick());
-            assertTrue(key(keyboard, "1").performLongClick());
+            assertTrue(key(keyboard, "z").performLongClick());
             key(keyboard, "切换数字和标点").performClick();
+            assertTrue(key(keyboard, "1").performLongClick());
             key(keyboard, "'").performClick();
             assertTrue(key(keyboard, "'").performLongClick());
             key(keyboard, "更多符号").performClick();
@@ -393,8 +395,41 @@ public final class RubyOnDeviceTest {
             key(keyboard, "？").performClick();
             key(keyboard, "返回字母键盘").performClick();
             key(keyboard, "q").performClick();
-            assertEquals(Arrays.asList("text:@", "text:!", "text:'", "boundary:'",
+            assertEquals(Arrays.asList("text:1", "text:@", "text:!", "text:'", "boundary:'",
                     "text:「", "text:？", "text:q"), actions);
+        });
+    }
+
+    @Test public void numberRowCanBeToggledWithoutChangingLetterOrSymbolPageHeight() {
+        android.app.Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
+        instrumentation.runOnMainSync(() -> {
+            Context context = instrumentation.getTargetContext();
+            List<String> actions = new ArrayList<>();
+            KeyboardView keyboard = new KeyboardView(context, actions::add, offset -> {});
+            keyboard.setNumberRowEnabled(false);
+            FrameLayout keys = (FrameLayout) keyboard.getChildAt(1);
+            LinearLayout letters = (LinearLayout) keys.getChildAt(0);
+            int compact = keys.getLayoutParams().height;
+            assertEquals(4, letters.getChildCount());
+            key(keyboard, "q").performLongClick();
+            key(keyboard, "p").performLongClick();
+            key(keyboard, "切换数字和标点").performClick();
+            assertEquals(compact, keys.getLayoutParams().height);
+            assertEquals(4, letters.getChildCount());
+            key(keyboard, "1").performClick();
+            key(keyboard, "更多符号").performClick();
+            assertEquals(4, letters.getChildCount());
+            key(keyboard, "·").performLongClick();
+            key(keyboard, "返回字母键盘").performClick();
+            keyboard.setNumberRowEnabled(true);
+            assertEquals(5, letters.getChildCount());
+            assertTrue(keys.getLayoutParams().height > compact);
+            key(keyboard, "1").performClick();
+            key(keyboard, "q").performLongClick();
+            keyboard.setNumberRowEnabled(false);
+            assertEquals(compact, keys.getLayoutParams().height);
+            assertEquals(4, letters.getChildCount());
+            assertEquals(Arrays.asList("text:1", "text:0", "text:1", "text:_", "text:1", "text:1"), actions);
         });
     }
 

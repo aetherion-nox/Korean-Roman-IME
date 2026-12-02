@@ -80,6 +80,8 @@ public final class RomanImeService extends InputMethodService {
                 if (UiLanguage.KEY.equals(key) && keyboard != null) {
                     keyboard.stopBackspaceRepeat();
                     setInputView(onCreateInputView());
+                } else if (Prefs.NUMBER_ROW.equals(key) && keyboard != null) {
+                    keyboard.setNumberRowEnabled(prefs.flag(Prefs.NUMBER_ROW, false));
                 } else if (Prefs.KEYBOARD_OFFSET.equals(key) && keyboard != null) {
                     keyboard.setBottomOffsetPx(prefs.keyboardOffsetPx());
                 } else if (key != null && key.startsWith("badge.") && keyboard != null) {

@@ -137,6 +137,7 @@ public final class SettingsActivity extends Activity {
 
         keyboardPosition();
         section("键盘");
+        toggle("显示独立数字行", Prefs.NUMBER_ROW, false);
         schemeSelection = choice("罗马字方案", new String[]{"1959 文教部式", "2000 文化观光部式"},
                 prefs.scheme().ordinal(), i -> prefs.set("scheme", Romanizer.Scheme.values()[i]));
         choice("输入方式", new String[]{"词典辅助", "严格转写"}, prefs.flag("strict", false) ? 1 : 0,

@@ -85,7 +85,7 @@ public final class KeyboardPositionOnDeviceTest {
             findKey(device, "更多符号").click();
             findKey(device, "《").click();
             findKey(device, "返回字母键盘").click();
-            instrumentation.runOnMainSync(() -> assertEquals("한국@？《", editor.getText().toString()));
+            instrumentation.runOnMainSync(() -> assertEquals("한국1？《", editor.getText().toString()));
         } finally {
             prefs.set("strict", false);
         }
