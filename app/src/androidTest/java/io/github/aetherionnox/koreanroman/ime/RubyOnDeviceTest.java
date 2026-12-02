@@ -392,7 +392,7 @@ public final class RubyOnDeviceTest {
             key(keyboard, "更多符号").performClick();
             key(keyboard, "「").performClick();
             key(keyboard, "常用符号").performClick();
-            key(keyboard, "？").performClick();
+            key(keyboard, "?").performLongClick();
             key(keyboard, "返回字母键盘").performClick();
             key(keyboard, "q").performClick();
             assertEquals(Arrays.asList("text:1", "text:@", "text:!", "text:'", "boundary:'",
@@ -420,16 +420,27 @@ public final class RubyOnDeviceTest {
             key(keyboard, "更多符号").performClick();
             assertEquals(4, letters.getChildCount());
             key(keyboard, "·").performLongClick();
+            key(keyboard, "「").performLongClick();
             key(keyboard, "返回字母键盘").performClick();
             keyboard.setNumberRowEnabled(true);
             assertEquals(5, letters.getChildCount());
+            key(keyboard, "切换数字和标点").performClick();
+            assertEquals(4, letters.getChildCount());
+            key(keyboard, "?").performClick();
+            key(keyboard, "?").performLongClick();
+            key(keyboard, "逗号").performLongClick();
+            key(keyboard, "句号").performLongClick();
+            key(keyboard, "更多符号").performClick();
+            assertEquals(4, letters.getChildCount());
+            key(keyboard, "₩").performClick();
+            key(keyboard, "返回字母键盘").performClick();
             assertTrue(keys.getLayoutParams().height > compact);
             key(keyboard, "1").performClick();
             key(keyboard, "q").performLongClick();
             keyboard.setNumberRowEnabled(false);
             assertEquals(compact, keys.getLayoutParams().height);
             assertEquals(4, letters.getChildCount());
-            assertEquals(Arrays.asList("text:1", "text:0", "text:1", "text:_", "text:1", "text:1"), actions);
+            assertEquals(Arrays.asList("text:1", "text:0", "text:1", "text:、", "text:『", "text:?", "text:？", "text:，", "text:。", "text:₩", "text:1", "text:1"), actions);
         });
     }
 

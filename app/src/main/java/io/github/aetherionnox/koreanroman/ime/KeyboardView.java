@@ -65,8 +65,8 @@ final class KeyboardView extends LinearLayout {
     private Caps koreanCaps = Caps.LOWER;
     private int bottomOffsetPx;
 
-    private static final String[] COMMON_SYMBOLS = {"@#$%&*()-+", "!?;:'\"/[]", "_=<>，。？"};
-    private static final String[] MORE_SYMBOLS = {"~`^|\\{}€£¥", "·…—×÷±≠≤≥", "「」『』《》、"};
+    private static final String[] COMMON_SYMBOLS = {"@#$%&*()-+", "!?;:'\"/_="};
+    private static final String[] MORE_SYMBOLS = {"[]{}<>\\|~", "€£¥₩×÷±≠≤≥", "·…—`^「」《》"};
     private Romanizer.Scheme romanScheme = Romanizer.Scheme.RR2000;
     private View panel;
     private ToIntFunction<Candidate> candidateBadges = item -> 0;
@@ -164,26 +164,20 @@ final class KeyboardView extends LinearLayout {
         boolean letters = page.equals("letters");
         boolean more = page.equals("more-symbols");
 
-        if (numberRowEnabled) digitRow(numberHeight);
-
         if (letters) {
+            if (numberRowEnabled) digitRow(numberHeight);
             letterRow("qwertyuiop", "1234567890", false, false);
             letterRow("asdfghjkl", "-/:;()~\"'", false, true);
             letterRow("zxcvbnm", "@.#\\?!…", true, false);
             refreshCaps();
-        } else if (numberRowEnabled) {
-            String[] symbols = more ? MORE_SYMBOLS : COMMON_SYMBOLS;
-            symbolRow(symbols[0], false, false);
-            symbolRow(symbols[1], true, false);
-            symbolRow(symbols[2], false, true);
         } else if (!more) {
-            digitRow(letterHeight);
-            symbolRow("@#$%&*()-+", false, false);
-            symbolRow("!?;:'\"/？=", false, true);
+            digitRow(0);
+            symbolRow(COMMON_SYMBOLS[0], false);
+            symbolRow(COMMON_SYMBOLS[1], true);
         } else {
-            symbolRow(MORE_SYMBOLS[0], false, false);
-            symbolRow(MORE_SYMBOLS[1], "_<>，。", true, false);
-            symbolRow(MORE_SYMBOLS[2] + "[]", false, true);
+            symbolRow(MORE_SYMBOLS[0], false);
+            symbolRow(MORE_SYMBOLS[1], false);
+            symbolRow(MORE_SYMBOLS[2], true);
         }
 
         LinearLayout footer = row();
@@ -196,10 +190,10 @@ final class KeyboardView extends LinearLayout {
             key(footer, more ? "?123" : "#+=", more ? "symbols" : "more-symbols",
                     more ? "常用符号" : "更多符号", 1.05f, Ui.MUTED, 13);
         }
-        key(footer, ",", "text:,", "逗号", 0.85f, Ui.WHITE, 19);
+        key(footer, ",", "text:,", "逗号", 0.85f, Ui.WHITE, 19, "，");
         key(footer, "空格", "space", "空格", 2.6f, Ui.WHITE, 14)
                 .setOnLongClickListener(v -> { action.accept("picker"); return true; });
-        key(footer, ".", "text:.", "句号", 0.85f, Ui.WHITE, 19);
+        key(footer, ".", "text:.", "句号", 0.85f, Ui.WHITE, 19, "。");
         languageKey = key(footer, "한/A", "language", "切换韩语或英文", 1.15f, Ui.ACTIVE, 14);
         languageKey.setOnLongClickListener(v -> {
             if (!rawInput.isEmpty() && !englishMode && !standaloneMode) action.accept("split");
@@ -268,7 +262,9 @@ final class KeyboardView extends LinearLayout {
             String digit = digits.substring(i, i + 1);
             key(numbers, digit, "text:" + digit, digit, 1, Ui.WHITE, 18, shifted.substring(i, i + 1));
         }
-        keyboard.addView(numbers, new LayoutParams(LayoutParams.MATCH_PARENT, height));
+        keyboard.addView(numbers, height == 0
+                ? new LayoutParams(LayoutParams.MATCH_PARENT, 0, 1)
+                : new LayoutParams(LayoutParams.MATCH_PARENT, height));
     }
 
     private void letterRow(String letters, String alternates, boolean withShift, boolean padded) {
@@ -292,23 +288,27 @@ final class KeyboardView extends LinearLayout {
         keyboard.addView(row, new LayoutParams(LayoutParams.MATCH_PARENT, letterHeight));
     }
 
-    private void symbolRow(String symbols, boolean padded, boolean withBackspace) {
-        symbolRow(symbols, "", padded, withBackspace);
-    }
-
-    private void symbolRow(String symbols, String alternates, boolean padded, boolean withBackspace) {
+    private void symbolRow(String symbols, boolean withBackspace) {
         LinearLayout row = row();
-        if (padded) row.setPadding(dp(11), 0, dp(11), 0);
         for (int i = 0; i < symbols.length(); i++) {
             String symbol = symbols.substring(i, i + 1);
-            TextView key = key(row, symbol, "text:" + symbol, symbol, 1, Ui.WHITE, 21,
-                    i < alternates.length() ? alternates.substring(i, i + 1) : "");
+            String alternate = switch (symbol) {
+                case "?" -> "？";
+                case "!" -> "！";
+                case ":" -> "：";
+                case ";" -> "；";
+                case "·" -> "、";
+                case "「" -> "『";
+                case "」" -> "』";
+                default -> "";
+            };
+            TextView key = key(row, symbol, "text:" + symbol, symbol, 1, Ui.WHITE, 21, alternate);
             if (symbol.equals("'")) {
                 key.setOnLongClickListener(v -> { action.accept("boundary:'"); return true; });
             }
         }
         if (withBackspace) key(row, "⌫", "backspace", "退格", 1.2f, Ui.MUTED, 19);
-        keyboard.addView(row, new LayoutParams(LayoutParams.MATCH_PARENT, letterHeight));
+        keyboard.addView(row, new LayoutParams(LayoutParams.MATCH_PARENT, 0, 1));
     }
 
     private LinearLayout row() {

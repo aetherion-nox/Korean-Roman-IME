@@ -81,7 +81,7 @@ public final class KeyboardPositionOnDeviceTest {
             for (char letter : "hanguk".toCharArray()) findKey(device, Character.toString(letter)).click();
             findKey(device, "q").longClick();
             findKey(device, "切换数字和标点").click();
-            findKey(device, "？").click();
+            findKey(device, "?").longClick();
             findKey(device, "更多符号").click();
             findKey(device, "《").click();
             findKey(device, "返回字母键盘").click();
