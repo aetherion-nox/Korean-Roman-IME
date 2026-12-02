@@ -133,9 +133,13 @@ final class Settings {
         var forms = new JTextField(Shortcuts.label(saved.forms()));
         var candidate = new JTextField(Shortcuts.label(saved.candidate()));
         var settings = new JTextField(Shortcuts.label(saved.settings()));
-        panel.add(new JLabel(t("活用／词尾")));
+        panel.add(new JLabel(t("活用／词尾、候选与词源")));
+        var space = new JTextField("Space");
+        space.setEditable(false);
+        panel.add(space);
+        panel.add(new JLabel(t("活用／词尾（备用快捷键）")));
         panel.add(forms);
-        panel.add(new JLabel(t("候选和词源选项")));
+        panel.add(new JLabel(t("候选和词源选项（备用快捷键）")));
         panel.add(candidate);
         panel.add(new JLabel(t("打开设置")));
         panel.add(settings);

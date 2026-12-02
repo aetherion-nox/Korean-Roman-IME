@@ -20,11 +20,36 @@ public final class Main {
 
     private static Settings settingsWindow;
 
+    private static void openSettings(Engine engine) {
+        Settings window = settingsWindow == null ? new Settings(engine) : settingsWindow;
+        window.show();
+        settingsWindow = window;
+    }
+
+    // A separate app tray entry survives focus changes and shells which reserve
+    // right-click on their built-in TSF mode indicator.
+    private static void installSettingsTray(Engine engine) {
+        if (!java.awt.SystemTray.isSupported()) return;
+        try {
+            var iconFile = engine.assets.resolve("ime.png");
+            if (!Files.isRegularFile(iconFile)) return;
+            var menu = new java.awt.PopupMenu();
+            var settings = new java.awt.MenuItem(UiText.selected(engine.settings).text("打开设置"));
+            settings.addActionListener(event -> SwingUtilities.invokeLater(() -> openSettings(engine)));
+            menu.add(settings);
+            var tray = new java.awt.TrayIcon(new javax.swing.ImageIcon(iconFile.toString()).getImage(),
+                    "Korean Roman IME", menu);
+            tray.setImageAutoSize(true);
+            tray.addActionListener(event -> SwingUtilities.invokeLater(() -> openSettings(engine)));
+            java.awt.SystemTray.getSystemTray().add(tray);
+        } catch (java.awt.AWTException | RuntimeException failure) {
+            System.err.println("Settings tray unavailable: " + failure);
+        }
+    }
+
     private static boolean showSettings(Engine engine) {
         var show = new FutureTask<>(() -> {
-            Settings window = settingsWindow == null ? new Settings(engine) : settingsWindow;
-            window.show();
-            settingsWindow = window;
+            openSettings(engine);
             return true;
         });
         SwingUtilities.invokeLater(show);
@@ -68,9 +93,10 @@ public final class Main {
         try (var server = new ServerSocket(0, 32, InetAddress.getByName("127.0.0.1"))) {
             Engine engine = new Engine(root, assets);
             Path temporary = root.resolve("engine.endpoint.new");
-            Files.writeString(temporary, server.getLocalPort() + " " + token + " 0.1.4 3\n", StandardCharsets.US_ASCII);
+            Files.writeString(temporary, server.getLocalPort() + " " + token + " 0.1.4 4\n", StandardCharsets.US_ASCII);
             Files.move(temporary, root.resolve("engine.endpoint"), StandardCopyOption.REPLACE_EXISTING,
                     StandardCopyOption.ATOMIC_MOVE);
+            SwingUtilities.invokeLater(() -> installSettingsTray(engine));
             while (!server.isClosed()) {
                 Socket client = server.accept();
                 try { executor.execute(() -> handle(client, token, engine, root)); }

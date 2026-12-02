@@ -119,6 +119,29 @@ public final class CoreTest {
         assertEquals(Romanizer.CodaMode.DIRECT, Romanizer.CodaMode.fromLegacy(true, false));
     }
 
+    @Test public void rrMixedSyllableReadingsAreBoundedAndDeduplicated() {
+        var mode = Romanizer.CodaMode.DIRECT;
+        for (String raw : List.of("ap-ak", "ap'ak")) {
+            String base = Romanizer.compose(raw, RR, mode);
+            assertEquals("압악", base);
+            var rows = io.github.aetherionnox.koreanroman.dict.Candidates.rows(raw, base, List.of(),
+                    Romanizer.inputAlternatives(raw, base, mode), true);
+            assertEquals(List.of("압악", "앞앜", "앞악", "압앜", raw),
+                    rows.stream().map(row -> row.candidate().word()).toList());
+        }
+        String raw = "ap-ak-at";
+        String base = Romanizer.compose(raw, RR, mode);
+        assertEquals(7, Romanizer.inputAlternatives(raw, base, mode).size());
+        assertTrue(Romanizer.inputAlternatives(raw, base, mode).contains("앞악앝"));
+        String longRaw = String.join("-", java.util.Collections.nCopies(40, "ak"));
+        String longBase = Romanizer.compose(longRaw, RR, mode);
+        assertEquals(7, Romanizer.inputAlternatives(longRaw, longBase, mode).size());
+        assertTrue(Romanizer.menuCodaAlternatives(longRaw, longBase, longBase, mode).size() <= 63 + 40 * 4);
+        assertEquals("압앜", Romanizer.composeSpelling("ab-ak"));
+        assertEquals("앞악", Romanizer.composeSpelling("ap-ag"));
+        assertTrue(Romanizer.menuCodaAlternatives("ap-ak", "앞앜", "압악", mode).contains("압앜"));
+    }
+
     @Test public void rrDirectModeAcceptsCompoundCodaAliases() {
         var direct = Romanizer.CodaMode.DIRECT;
         assertEquals("한굯", Romanizer.compose("hanguks", RR, direct));

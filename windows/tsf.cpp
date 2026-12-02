@@ -428,11 +428,25 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         writeMode();
     }
 
+    void showSettingsMenu() {
+        HMENU menu = CreatePopupMenu();
+        if (!menu) { StartSettings(module); return; }
+        AppendMenuW(menu, MF_STRING, 1, L"Korean Roman IME Settings");
+        POINT point{};
+        GetCursorPos(&point);
+        SetForegroundWindow(window);
+        UINT action = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY,
+                                     point.x, point.y, 0, window, nullptr);
+        DestroyMenu(menu);
+        PostMessageW(window, WM_NULL, 0, 0);
+        if (action == 1) StartSettings(module);
+    }
+
     void installModeItem() {
         Com<ITfCompartmentMgr> compartments;
         if (SUCCEEDED(manager->GetGlobalCompartment(compartments.put())))
             compartments->GetCompartment(SharedModeId, sharedMode.put());
-        *modeItem.put() = new ModeItem([this] { syncMode(); toggleEnglish(); }, [] { StartSettings(module); });
+        *modeItem.put() = new ModeItem([this] { syncMode(); toggleEnglish(); }, [this] { showSettingsMenu(); });
         if (SUCCEEDED(manager.as(languageBar)))
             modeRegistered = SUCCEEDED(languageBar->AddItem(modeItem.get()));
         taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
@@ -991,7 +1005,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
                 else if (wparam == RefreshTimer) service->tick();
                 return 0;
             case TrayMessage:
-                if (LOWORD(lparam) == WM_RBUTTONUP || LOWORD(lparam) == WM_CONTEXTMENU) StartSettings(module);
+                if (LOWORD(lparam) == WM_RBUTTONUP || LOWORD(lparam) == WM_CONTEXTMENU) service->showSettingsMenu();
                 else if (LOWORD(lparam) == WM_LBUTTONUP) service->toggleEnglish();
                 return 0;
             case ResponseMessage: service->onReply(); return 0;

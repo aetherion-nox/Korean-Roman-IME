@@ -127,8 +127,8 @@ std::optional<Reply> Exchange(const std::filesystem::path& user, const Request& 
     unsigned features = 0;
     endpoint >> version >> features;
     endpoint.close();
-    if (request.operation != 5 && (version != "0.1.4" || features < 3)) return std::nullopt;
-    if (legacy && version == "0.1.4" && features >= 3) return std::nullopt;
+    if (request.operation != 5 && (version != "0.1.4" || features < 4)) return std::nullopt;
+    if (legacy && version == "0.1.4" && features >= 4) return std::nullopt;
     Socket socket;
     if (socket.handle == INVALID_SOCKET) return std::nullopt;
     const DWORD timeout = request.operation == 7 ? 9000 : 1400;

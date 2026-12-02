@@ -128,6 +128,7 @@ public final class Romanizer {
     public static List<String> directCodaAlternatives(String input, String mechanical) {
         if (mechanical.isEmpty()) return List.of();
         Set<String> result = new LinkedHashSet<>(spellingAlternatives(input, mechanical));
+        result.addAll(mixedReadings(mechanical, composeSpelling(input), 63));
         String phonetic = composeWith(input, RULES_00);
         if (!phonetic.isEmpty()) result.addAll(alternateCodas(phonetic));
         else result.addAll(alternateCodas(mechanical));
@@ -135,14 +136,50 @@ public final class Romanizer {
         return new ArrayList<>(result);
     }
 
+    // Enumerate only the two explicit readings at each aligned syllable.
+    // Keep the whole phonetic/spelling readings first, then progressively mixed readings.
+    private static List<String> mixedReadings(String mechanical, String spelling, int limit) {
+        if (mechanical.isEmpty() || spelling.isEmpty() || mechanical.equals(spelling)) return List.of();
+        Set<String> result = new LinkedHashSet<>();
+        result.add(spelling);
+        if (mechanical.length() != spelling.length()) return new ArrayList<>(result);
+        List<Integer> positions = new ArrayList<>();
+        for (int i = 0; i < mechanical.length(); i++) {
+            char a = mechanical.charAt(i), b = spelling.charAt(i);
+            if (!Hangul.isSyllable(a) || !Hangul.isSyllable(b)
+                    || Hangul.initial(a) != Hangul.initial(b) || Hangul.vowel(a) != Hangul.vowel(b))
+                return new ArrayList<>(result);
+            if (a != b) positions.add(i);
+        }
+        // Enumerate by number of changed syllables, stopping at the limit.
+        // No exponential intermediate list, no integer bit-mask overflow.
+        char[] working = mechanical.toCharArray();
+        for (int count = 1; count < positions.size() && result.size() < limit; count++)
+            collectMixed(working, spelling, positions, 0, count, limit, result);
+        return new ArrayList<>(result);
+    }
+
+    private static void collectMixed(char[] working, String spelling, List<Integer> positions,
+                                     int start, int remaining, int limit, Set<String> result) {
+        if (result.size() >= limit) return;
+        if (remaining == 0) {
+            result.add(new String(working));
+            return;
+        }
+        for (int i = start; i <= positions.size() - remaining && result.size() < limit; i++) {
+            int pos = positions.get(i);
+            char previous = working[pos];
+            working[pos] = spelling.charAt(pos);
+            collectMixed(working, spelling, positions, i + 1, remaining - 1, limit, result);
+            working[pos] = previous;
+        }
+    }
+
     public static List<String> inputAlternatives(String input, String mechanical, CodaMode mode) {
         return switch (mode) {
-            // Only the explicit spelling reading is pinned; other coda variants stay in the menu.
-            case DIRECT -> {
-                String spelling = composeSpelling(input);
-                yield mechanical.isEmpty() || spelling.isEmpty() || spelling.equals(mechanical)
-                        ? List.of() : List.of(spelling);
-            }
+            // At most eight pure readings (including mechanical), before raw and dictionary.
+            // All other homophonic codas stay in the menu.
+            case DIRECT -> mixedReadings(mechanical, composeSpelling(input), 7);
             case SPELLING -> spellingAlternatives(input, mechanical);
          };
     }
@@ -158,8 +195,14 @@ public final class Romanizer {
     }
 
     public static List<String> menuCodaAlternatives(String raw, String surface, String mechanical, CodaMode mode) {
-        if (mode == CodaMode.DIRECT && surface.equals(mechanical))
-            return directCodaAlternatives(raw, surface);
+        if (mode == CodaMode.DIRECT) {
+            Set<String> result = new LinkedHashSet<>(directCodaAlternatives(raw, mechanical));
+            result.add(mechanical);
+            result.addAll(alternateCodas(surface));
+            result.remove(surface);
+            result.remove("");
+            return new ArrayList<>(result);
+        }
         return alternateCodas(surface);
     }
 
