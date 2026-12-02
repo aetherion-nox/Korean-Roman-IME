@@ -163,6 +163,9 @@ public:
     void update(unsigned value) {
         if (mode == value) return;
         mode = value;
+        notify();
+    }
+    void notify() {
         if (sink) sink->OnUpdate(TF_LBI_ICON | TF_LBI_TEXT | TF_LBI_TOOLTIP);
     }
     void detach() { toggle = {}; settingsAction = {}; sink = {}; }
@@ -348,8 +351,12 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         modeItem->update(english ? (GetKeyState(VK_CAPITAL) & 1 ? 3u : 2u) : jamo ? 1u : 0u);
         // Some shells do not subscribe to the TSF language bar item. Advertise
         // a notification icon only while this text service owns the foreground thread.
-        if (!foreground || modeItem->observed()
-            || GetWindowThreadProcessId(GetForegroundWindow(), nullptr) != GetCurrentThreadId()) {
+        GUITHREADINFO focus{sizeof(focus)};
+        const bool ownsFocus = GetGUIThreadInfo(0, &focus)
+            && focus.hwndFocus
+            ? GetWindowThreadProcessId(focus.hwndFocus, nullptr) == GetCurrentThreadId()
+            : GetWindowThreadProcessId(GetForegroundWindow(), nullptr) == GetCurrentThreadId();
+        if (!foreground || modeItem->observed() || !ownsFocus) {
             removeTrayIcon();
             return;
         }
@@ -578,7 +585,13 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         if (finish && popupOnly && result == TF_E_SYNCHRONOUS && !text.empty() && context && !blocked(context.get())) {
             // Queue a write only when TSF explicitly denied the synchronous lock.
             auto target = context;
-            auto session = new (std::nothrow) Edit([target, text](TfEditCookie cookie) {
+            auto owner = manager;
+            auto session = new (std::nothrow) Edit([target, owner, text](TfEditCookie cookie) {
+                Com<ITfDocumentMgr> focused;
+                Com<ITfContext> top;
+                if (!owner || FAILED(owner->GetFocus(focused.put())) || !focused
+                    || FAILED(focused->GetTop(top.put())) || top.get() != target.get() || blocked(target.get()))
+                    return E_FAIL;
                 Com<ITfInsertAtSelection> insert;
                 HRESULT hr = target.as(insert);
                 return FAILED(hr) ? hr : insert->InsertTextAtSelection(cookie, TF_IAS_NOQUERY,
@@ -1290,6 +1303,7 @@ public:
             removeTrayIcon();
         } else {
             syncMode();
+            if (modeItem) modeItem->notify();
             publishConversionMode();
             if (!input.empty()) showCandidates();
         }
