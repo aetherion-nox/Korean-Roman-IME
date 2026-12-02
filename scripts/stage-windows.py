@@ -20,6 +20,7 @@ def main():
     shutil.copytree(args.runtime, args.stage / "runtime", dirs_exist_ok=True)
     assets = args.stage / "assets"
     assets.mkdir(exist_ok=True)
+    shutil.copy2(source / "windows/ime.png", assets / "ime.png")
     shutil.copy2(args.hanja, assets / "builtin-hanja.zip")
     for name in ("japanese-exact.tsv", "japanese-folded.tsv"):
         shutil.copy2(args.readings / name, assets / name)

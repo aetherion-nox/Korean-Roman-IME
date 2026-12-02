@@ -31,7 +31,7 @@ constexpr GUID ProfileId{0x171d3698, 0x0eb7, 0x4a4e, {0xbd,0x62,0xca,0x66,0x51,0
 constexpr LANGID Korean = MAKELANGID(LANG_KOREAN, SUBLANG_KOREAN);
 constexpr wchar_t DisplayName[] = L"Korean Roman IME";
 constexpr wchar_t WindowClass[] = L"KoreanRomanIME.Candidates.cffd653c";
-constexpr UINT ResponseMessage = WM_APP + 1;
+constexpr UINT ResponseMessage = WM_APP + 1, TrayMessage = WM_APP + 2;
 constexpr UINT_PTR RefreshTimer = 1, ModeTimer = 2;
 constexpr GUID SharedModeId{0x82e8181c, 0xd36a, 0x49da, {0xaf,0x44,0x03,0xc2,0xcb,0x68,0x1d,0x9f}};
 constexpr int PageSize = 9;
@@ -149,7 +149,7 @@ struct Worker {
 class ModeItem final : public ITfLangBarItemButton, public ITfSource {
     std::atomic<ULONG> references{1};
     Com<ITfLangBarItemSink> sink;
-    std::function<void()> toggle;
+    std::function<void()> toggle, settingsAction;
     unsigned mode = 0;
     static constexpr const wchar_t* Glyphs[] = {L"한", L"자모", L"a", L"A"};
     static constexpr const wchar_t* Names[] = {
@@ -157,14 +157,15 @@ class ModeItem final : public ITfLangBarItemButton, public ITfSource {
     };
 
 public:
-    explicit ModeItem(std::function<void()> action) : toggle(std::move(action)) { ++objects; }
+    explicit ModeItem(std::function<void()> action, std::function<void()> settings = {})
+        : toggle(std::move(action)), settingsAction(std::move(settings)) { ++objects; }
     ~ModeItem() { --objects; }
     void update(unsigned value) {
         if (mode == value) return;
         mode = value;
         if (sink) sink->OnUpdate(TF_LBI_ICON | TF_LBI_TEXT | TF_LBI_TOOLTIP);
     }
-    void detach() { toggle = {}; sink = {}; }
+    void detach() { toggle = {}; settingsAction = {}; sink = {}; }
     bool observed() const { return static_cast<bool>(sink); }
     const wchar_t* tooltip() const { return Names[mode]; }
     unsigned currentMode() const { return mode; }
@@ -203,13 +204,21 @@ public:
     HRESULT STDMETHODCALLTYPE GetTooltipString(BSTR* text) override { return copyText(text, Names[mode]); }
     HRESULT STDMETHODCALLTYPE GetText(BSTR* text) override { return copyText(text, Glyphs[mode]); }
     HRESULT STDMETHODCALLTYPE OnClick(TfLBIClick click, POINT, const RECT*) override {
-        if (click == TF_LBI_CLK_LEFT && toggle) {
-            try { toggle(); } catch (...) { return E_FAIL; }
-        }
+        try {
+            if (click == TF_LBI_CLK_LEFT && toggle) toggle();
+            if (click == TF_LBI_CLK_RIGHT && settingsAction) settingsAction();
+        } catch (...) { return E_FAIL; }
         return S_OK;
     }
-    HRESULT STDMETHODCALLTYPE InitMenu(ITfMenu*) override { return E_NOTIMPL; }
-    HRESULT STDMETHODCALLTYPE OnMenuSelect(UINT) override { return E_NOTIMPL; }
+    HRESULT STDMETHODCALLTYPE InitMenu(ITfMenu* menu) override {
+        if (!menu) return E_POINTER;
+        constexpr wchar_t label[] = L"Korean Roman IME Settings";
+        return menu->AddMenuItem(1, 0, nullptr, nullptr, label, static_cast<ULONG>(std::size(label) - 1), nullptr);
+    }
+    HRESULT STDMETHODCALLTYPE OnMenuSelect(UINT id) override {
+        if (id == 1 && settingsAction) { try { settingsAction(); } catch (...) { return E_FAIL; } }
+        return S_OK;
+    }
     HRESULT STDMETHODCALLTYPE GetIcon(HICON* icon) override {
         if (!icon) return E_POINTER;
         *icon = nullptr;
@@ -348,7 +357,8 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         NOTIFYICONDATAW data{sizeof(data)};
         data.hWnd = window;
         data.uID = 1;
-        data.uFlags = NIF_ICON | NIF_TIP;
+        data.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE;
+        data.uCallbackMessage = TrayMessage;
         lstrcpynW(data.szTip, modeItem->tooltip(), static_cast<int>(std::size(data.szTip)));
         if (FAILED(modeItem->GetIcon(&data.hIcon))) return;
         if (!trayVisible || !Shell_NotifyIconW(NIM_MODIFY, &data))
@@ -368,6 +378,16 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         value.vt = VT_I4;
         value.lVal = english ? TF_CONVERSIONMODE_ALPHANUMERIC : TF_CONVERSIONMODE_NATIVE;
         conversion->SetValue(client, &value);
+        // Keep the text service open even in our internal English pass-through mode.
+        Com<ITfCompartment> open;
+        if (SUCCEEDED(compartments->GetCompartment(GUID_COMPARTMENT_KEYBOARD_OPENCLOSE, open.put()))) {
+            VARIANT current{};
+            if (FAILED(open->GetValue(&current)) || current.vt != VT_I4 || current.lVal == 0) {
+                value.lVal = TRUE;
+                open->SetValue(client, &value);
+            }
+            VariantClear(&current);
+        }
     }
 
     void writeMode() {
@@ -405,7 +425,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         Com<ITfCompartmentMgr> compartments;
         if (SUCCEEDED(manager->GetGlobalCompartment(compartments.put())))
             compartments->GetCompartment(SharedModeId, sharedMode.put());
-        *modeItem.put() = new ModeItem([this] { syncMode(); toggleEnglish(); });
+        *modeItem.put() = new ModeItem([this] { syncMode(); toggleEnglish(); }, [] { StartSettings(module); });
         if (SUCCEEDED(manager.as(languageBar)))
             modeRegistered = SUCCEEDED(languageBar->AddItem(modeItem.get()));
         taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
@@ -554,7 +574,23 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         auto result = edit(context.get(), TF_ES_READWRITE, [&](TfEditCookie cookie) {
             return updateText(cookie, text, finish);
         });
-        return SUCCEEDED(result);
+        if (SUCCEEDED(result)) return true;
+        if (finish && popupOnly && result == TF_E_SYNCHRONOUS && !text.empty() && context && !blocked(context.get())) {
+            // Queue a write only when TSF explicitly denied the synchronous lock.
+            auto target = context;
+            auto session = new (std::nothrow) Edit([target, text](TfEditCookie cookie) {
+                Com<ITfInsertAtSelection> insert;
+                HRESULT hr = target.as(insert);
+                return FAILED(hr) ? hr : insert->InsertTextAtSelection(cookie, TF_IAS_NOQUERY,
+                    text.data(), static_cast<LONG>(text.size()), nullptr);
+            });
+            if (!session) return false;
+            HRESULT accepted = E_FAIL;
+            HRESULT requested = target->RequestEditSession(client, session, TF_ES_ASYNC | TF_ES_READWRITE, &accepted);
+            session->Release();
+            return SUCCEEDED(requested) && SUCCEEDED(accepted);
+        }
+        return false;
     }
 
     void reset() {
@@ -941,6 +977,10 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
                 if (wparam == ModeTimer) service->syncMode();
                 else if (wparam == RefreshTimer) service->tick();
                 return 0;
+            case TrayMessage:
+                if (LOWORD(lparam) == WM_RBUTTONUP || LOWORD(lparam) == WM_CONTEXTMENU) StartSettings(module);
+                else if (LOWORD(lparam) == WM_LBUTTONUP) service->toggleEnglish();
+                return 0;
             case ResponseMessage: service->onReply(); return 0;
             default: return DefWindowProcW(hwnd, message, wparam, lparam);
             }
@@ -1001,6 +1041,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             && (menu || openingMenu || deferredMenu)
             && (key == VK_LEFT || key == VK_RIGHT || key == VK_UP || key == VK_DOWN)) return true;
         if (blocked(target) || (caretAway && target == context.get())) return false;
+        if (shortcut(key) == 7) return true;
         if (english) return false;
         if (shortcut(key)) return true;
         if (key == VK_CAPITAL && !commandModified() && GetKeyState(VK_SHIFT) >= 0) return true;
@@ -1096,8 +1137,16 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             // Establish the text store's composition once. Keep the last rendered
             // Korean text on subsequent keystrokes until the broker responds.
             if (!composition && !popupOnly && !replace(next, false)) {
-                reset();
-                return false;
+                // Some custom text stores reject synchronous preedit or QUERYONLY.
+                // Retain the keystroke in the candidate window; commit through TSF.
+                if (!target || blocked(target)) { reset(); return false; }
+                popupOnly = true;
+                GUITHREADINFO gui{sizeof(gui)};
+                if (GetGUIThreadInfo(GetCurrentThreadId(), &gui) && gui.hwndCaret) {
+                    POINT point{gui.rcCaret.left, gui.rcCaret.bottom};
+                    ClientToScreen(gui.hwndCaret, &point);
+                    anchorTo({point.x, point.y - 1, point.x, point.y});
+                }
             }
             input = next;
             rendered = next;
@@ -1250,6 +1299,7 @@ public:
         try {
             if (next != previous && context && (popupOnly || !finish(rendered))) reset();
             syncMode();
+            publishConversionMode();
         } catch (...) { reset(); }
         return S_OK;
     }
@@ -1337,7 +1387,8 @@ HRESULT RegisterProfiles(bool add) {
             status = profiles->Register(ServiceId);
             if (SUCCEEDED(status)) status = profiles->AddLanguageProfile(
                 ServiceId, Korean, ProfileId, DisplayName, static_cast<ULONG>(std::size(DisplayName) - 1),
-                nullptr, 0, 0);
+                (ModuleDirectory(module) / L"KoreanRomanTIP.dll").c_str(),
+                static_cast<ULONG>((ModuleDirectory(module) / L"KoreanRomanTIP.dll").native().size()), 0);
             if (SUCCEEDED(status)) status = categories->RegisterCategory(ServiceId, GUID_TFCAT_TIP_KEYBOARD, ServiceId);
             if (SUCCEEDED(status)) status = categories->RegisterCategory(ServiceId, GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT, ServiceId);
             if (SUCCEEDED(status)) status = categories->RegisterCategory(

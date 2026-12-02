@@ -127,8 +127,8 @@ std::optional<Reply> Exchange(const std::filesystem::path& user, const Request& 
     unsigned features = 0;
     endpoint >> version >> features;
     endpoint.close();
-    if (request.operation != 5 && (version != "0.1.4" || features < 2)) return std::nullopt;
-    if (legacy && version == "0.1.4" && features >= 2) return std::nullopt;
+    if (request.operation != 5 && (version != "0.1.4" || features < 3)) return std::nullopt;
+    if (legacy && version == "0.1.4" && features >= 3) return std::nullopt;
     Socket socket;
     if (socket.handle == INVALID_SOCKET) return std::nullopt;
     const DWORD timeout = request.operation == 7 ? 9000 : 1400;
@@ -214,7 +214,9 @@ std::optional<Reply> AskBroker(HMODULE module, const Request& request, std::stop
     shutdown.operation = 5;
     if (Exchange(user, shutdown, true)) {
         // The old engine acknowledges before releasing its per-user lock.
-        std::this_thread::sleep_for(150ms);
+        for (int i = 0; i < 40 && std::filesystem::exists(user / L"engine.endpoint") && !stop.stop_requested(); ++i)
+            std::this_thread::sleep_for(50ms);
+        std::this_thread::sleep_for(200ms);
     }
     if (!StartEngine(installation, user)) return std::nullopt;
     for (int i = 0; i < 60 && !stop.stop_requested(); ++i) {

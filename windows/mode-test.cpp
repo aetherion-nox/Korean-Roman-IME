@@ -1,7 +1,10 @@
 #include "tsf.cpp"
 
 int wmain() {
-    ModeItem item([] {});
+    bool opened = false, toggled = false;
+    ModeItem item([&] { toggled = true; }, [&] { opened = true; });
+    if (FAILED(item.OnClick(TF_LBI_CLK_RIGHT, {}, nullptr)) || !opened) return 5;
+    if (FAILED(item.OnClick(TF_LBI_CLK_LEFT, {}, nullptr)) || !toggled) return 6;
     TF_LANGBARITEMINFO info{};
     if (FAILED(item.GetInfo(&info)) || info.guidItem != GUID_LBI_INPUTMODE) return 1;
     constexpr const wchar_t* expected[] = {L"한", L"자모", L"a", L"A"};

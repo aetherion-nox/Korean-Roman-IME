@@ -15,7 +15,7 @@ final class Engine {
     private record Search(String raw, Romanizer.Scheme scheme, long revision, boolean fuzzy,
                           boolean roman, boolean pinyin, boolean loan, boolean japanese, int count, String phase, boolean directCodas) {}
     final DictionaryStore dictionary;
-    final Path home;
+    final Path home, assets;
     final Preferences settings = Preferences.userNodeForPackage(Engine.class);
     private final Map<Search, List<DictionaryStore.Hit>> cache = new LinkedHashMap<>(128, .75f, true) {
         @Override protected boolean removeEldestEntry(Map.Entry<Search, List<DictionaryStore.Hit>> entry) {
@@ -25,6 +25,7 @@ final class Engine {
 
     Engine(Path home, Path assets) {
         this.home = home;
+        this.assets = assets;
         dictionary = DictionaryStore.get(new Application(home, assets));
         if (!settings.getBoolean("rrDefault202612", false)) {
             settings.putBoolean("moe", false);

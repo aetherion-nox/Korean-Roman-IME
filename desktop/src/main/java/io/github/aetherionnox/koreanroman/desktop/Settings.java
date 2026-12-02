@@ -30,7 +30,8 @@ final class Settings {
     private JButton rebuildIndex;
     private final JLabel page = new JLabel();
     private int offset;
-    private boolean busy;
+    private boolean busy, rebuilding, storageReading;
+    private DictionaryStore.Storage lastStorage;
 
     Settings(Engine engine) { this.engine = engine; dictionary = engine.dictionary; }
 
@@ -40,6 +41,8 @@ final class Settings {
             return;
         }
         frame = new JFrame();
+        Path icon = engine.assets.resolve("ime.png");
+        if (Files.isRegularFile(icon)) frame.setIconImage(new ImageIcon(icon.toString()).getImage());
         frame.setDefaultCloseOperation(WindowConstants.HIDE_ON_CLOSE);
         rebuildUi(0);
         frame.setSize(760, 520);
@@ -52,6 +55,7 @@ final class Settings {
     }
 
     private void rebuildUi(int tab) {
+        rebuilding = true;
         language = UiText.selected(engine.settings);
         JComponent.setDefaultLocale(language.locale);
         frame.setLocale(language.locale);
@@ -60,9 +64,12 @@ final class Settings {
         languages.setSelectedItem(language);
         languages.addActionListener(event -> {
             UiText selected = (UiText) languages.getSelectedItem();
-            if (selected == null || selected == language) return;
-            engine.settings.put(UiText.KEY, selected.name());
-            rebuildUi(tabs.getSelectedIndex());
+            if (rebuilding || selected == null || selected == language) return;
+            int current = tabs.getSelectedIndex();
+            SwingUtilities.invokeLater(() -> {
+                engine.settings.put(UiText.KEY, selected.name());
+                rebuildUi(current);
+            });
         });
         var locale = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.TRAILING));
         locale.add(new JLabel(t("界面语言 / Language")));
@@ -82,6 +89,7 @@ final class Settings {
         if (tab == 3) refresh();
         frame.revalidate();
         frame.repaint();
+        rebuilding = false;
     }
 
     private String t(String key, Object... args) { return language.text(key, args); }
@@ -96,7 +104,11 @@ final class Settings {
 
     private JPanel input() {
         var panel = new JPanel(new GridLayout(0, 2, 6, 6));
-        toggle(panel, "1959 式", "moe", false);
+        panel.add(new JLabel(t("罗马字方案")));
+        var schemes = new JComboBox<>(new String[]{t("2000 文化观光部式"), t("1959 文教部式")});
+        schemes.setSelectedIndex(engine.settings.getBoolean("moe", false) ? 1 : 0);
+        schemes.addActionListener(event -> engine.settings.putBoolean("moe", schemes.getSelectedIndex() == 1));
+        panel.add(schemes);
         panel.add(new JLabel(t("2000 式收音模式")));
         String[] codaLabels = {"发音与拼写", "拼写优先"};
         var codaModes = new JComboBox<>(java.util.Arrays.stream(codaLabels).map(this::t).toArray(String[]::new));
@@ -147,8 +159,11 @@ final class Settings {
         });
         var section = new JPanel(new BorderLayout(0, 12));
         section.setBorder(BorderFactory.createEmptyBorder(18, 24, 18, 24));
-        section.add(panel, BorderLayout.CENTER);
+        var scroll = new JScrollPane(panel);
+        scroll.setBorder(null);
+        section.add(scroll, BorderLayout.CENTER);
         section.add(new JLabel("<html>" + t("例如 Ctrl + Shift + Space、Ctrl + Tab、Alt + CapsLock。填写后点保存。")
+                + "<br>" + t("Space：候选操作／活用；Enter：提交；Shift 单按：韩英切换；CapsLock：韩语字母／英文大小写")
                 + "<br>" + t("每种语体同时列出普通形和主语敬语形。") + "</html>"),
                 BorderLayout.SOUTH);
         return section;
@@ -186,7 +201,7 @@ final class Settings {
     }
 
     private void toggle(JPanel panel, String title, String key, boolean fallback) {
-        var item = new JCheckBox(title, engine.settings.getBoolean(key, fallback));
+        var item = new JCheckBox(t(title), engine.settings.getBoolean(key, fallback));
         item.addActionListener(event -> engine.settings.putBoolean(key, item.isSelected()));
         panel.add(item);
     }
@@ -233,11 +248,18 @@ final class Settings {
                 : t("%s · %,d 条 · %s", t(state.name()), state.count(),
                         t(state.basicOnly() ? "基础检索和部分模糊匹配可用" : "索引就绪")));
         stage.setText(state.error().isEmpty() ? t(state.phase()) : t("词库处理失败：%s", t(state.error())));
-        var storage = dictionary.storage();
-        String[] sizes = storage.formatted();
-        dictionaryStorage.setVisible(!storage.empty());
-        dictionaryStorage.setText(t("词典占用：原始词典 %s · 查询库 %s · WAL %s · 其他词典目录 %s",
-                sizes[0], sizes[1], sizes[2], sizes[3]));
+        if (lastStorage != null) renderStorage(lastStorage);
+        if (!storageReading) {
+            storageReading = true;
+            new SwingWorker<DictionaryStore.Storage, Void>() {
+                @Override protected DictionaryStore.Storage doInBackground() { return dictionary.storage(); }
+                @Override protected void done() {
+                    storageReading = false;
+                    try { lastStorage = get(); renderStorage(lastStorage); }
+                    catch (Exception ignored) { }
+                }
+            }.execute();
+        }
         progress.setVisible(working);
         progress.setIndeterminate(working && state.percent() < 0);
         progress.setStringPainted(state.percent() >= 0);
@@ -245,6 +267,13 @@ final class Settings {
         importDictionary.setEnabled(!working);
         restoreDictionary.setEnabled(!working && dictionary.hasBuiltin());
         rebuildIndex.setEnabled(!working && (state.count() > 0 || !state.error().isEmpty()));
+    }
+
+    private void renderStorage(DictionaryStore.Storage storage) {
+        String[] sizes = storage.formatted();
+        dictionaryStorage.setVisible(!storage.empty());
+        dictionaryStorage.setText(t("词典占用：原始词典 %s · 查询库 %s · WAL %s · 其他词典目录 %s",
+                sizes[0], sizes[1], sizes[2], sizes[3]));
     }
 
     private void submitted(boolean accepted) {
