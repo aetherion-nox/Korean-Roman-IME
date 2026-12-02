@@ -206,11 +206,12 @@ public final class RomanImeService extends InputMethodService {
             case "language" -> {
                 if (!protectedField) finishThen(() -> { english = !english; mode(); });
             }
-            case "jamo" -> finishThen(() -> {
-                prefs.set("jamo", !prefs.flag("jamo", false));
-                if (!protectedField) english = false;
-                mode();
-            });
+            case "jamo" -> {
+                if (!english && !protectedField) finishThen(() -> {
+                    prefs.set("jamo", !prefs.flag("jamo", false));
+                    mode();
+                });
+            }
             case "picker" -> finishThen(() -> ((InputMethodManager) getSystemService(INPUT_METHOD_SERVICE))
                     .showInputMethodPicker());
             case "settings" -> finishThen(() -> startActivity(new Intent(this, SettingsActivity.class)

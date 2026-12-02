@@ -27,6 +27,7 @@ final class RubyView extends View {
     private final Paint badgeFill;
     private int badges;
     private final boolean compact;
+    private final float[] compactBase, compactReading, compactRoman;
 
     RubyView(Context context, List<Candidate.RubyGroup> text) {
         this(context, text, false);
@@ -38,6 +39,9 @@ final class RubyView extends View {
         base = paint(context, compact ? 20 : 22, 0xFF162237);
         reading = paint(context, compact ? 10 : 11, 0xFF345887);
         roman = paint(context, compact ? 9 : 10, 0xFF4B617C);
+        compactBase = compact ? compactExtents(base) : null;
+        compactReading = compact ? compactExtents(reading) : null;
+        compactRoman = compact ? compactExtents(roman) : null;
         columnGap = Ui.dp(context, 3);
         boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                 == Configuration.UI_MODE_NIGHT_YES;
@@ -80,12 +84,30 @@ final class RubyView extends View {
         return rowHeight(context, false);
     }
 
+    // Use normal line metrics plus measured fallback glyphs, rather than the font's
+    // extreme global top/bottom bounds, in the compact strip only.
+    private static float[] compactExtents(Paint p) {
+        Paint.FontMetrics fm = p.getFontMetrics();
+        android.graphics.Rect bounds = new android.graphics.Rect();
+        String sample = "한글힣ㄱㅏ漢字國龜あアAgjpQyÉÅŏŭç0123";
+        p.getTextBounds(sample, 0, sample.length(), bounds);
+        return new float[] {Math.min(fm.ascent, bounds.top), Math.max(fm.descent, bounds.bottom)};
+    }
+
     static int rowHeight(Context context, boolean compact) {
-        Paint.FontMetrics base = paint(context, compact ? 20 : 22, 0).getFontMetrics();
-        Paint.FontMetrics small = paint(context, compact ? 10 : 11, 0).getFontMetrics();
-        Paint.FontMetrics lower = paint(context, compact ? 9 : 10, 0).getFontMetrics();
-        return Math.max(Ui.dp(context, compact ? 54 : 68), (int) Math.ceil(base.bottom - base.top
-                + small.bottom - small.top + lower.bottom - lower.top + Ui.dp(context, compact ? 7 : 13)));
+        if (compact) {
+            float total = Ui.dp(context, 4);
+            for (int size : new int[]{20, 10, 9}) {
+                float[] extents = compactExtents(paint(context, size, 0));
+                total += extents[1] - extents[0];
+            }
+            return Math.max(Ui.dp(context, 44), (int) Math.ceil(total));
+        }
+        Paint.FontMetrics base = paint(context, 22, 0).getFontMetrics();
+        Paint.FontMetrics small = paint(context, 11, 0).getFontMetrics();
+        Paint.FontMetrics lower = paint(context, 10, 0).getFontMetrics();
+        return Math.max(Ui.dp(context, 68), (int) Math.ceil(base.bottom - base.top
+                + small.bottom - small.top + lower.bottom - lower.top + Ui.dp(context, 13)));
     }
 
     @Override protected void onMeasure(int widthSpec, int heightSpec) {
@@ -99,9 +121,20 @@ final class RubyView extends View {
         Paint.FontMetrics body = base.getFontMetrics();
         Paint.FontMetrics small = reading.getFontMetrics();
         Paint.FontMetrics lower = roman.getFontMetrics();
-        float lowerBaseline = getHeight() - Ui.dp(getContext(), compact ? 2 : 5) - lower.bottom;
-        float baseline = lowerBaseline + lower.top - body.bottom - Ui.dp(getContext(), compact ? 1 : 2);
-        float upperBaseline = baseline + body.top - small.bottom - Ui.dp(getContext(), compact ? 1 : 2);
+        float lowerBaseline, baseline, upperBaseline;
+        if (compact) {
+            float gap = Ui.dp(getContext(), 1);
+            float block = compactBase[1] - compactBase[0] + compactReading[1] - compactReading[0]
+                    + compactRoman[1] - compactRoman[0] + 2 * gap;
+            float bottom = Math.max(gap, (getHeight() - block) / 2f);
+            lowerBaseline = getHeight() - bottom - compactRoman[1];
+            baseline = lowerBaseline + compactRoman[0] - compactBase[1] - gap;
+            upperBaseline = baseline + compactBase[0] - compactReading[1] - gap;
+        } else {
+            lowerBaseline = getHeight() - Ui.dp(getContext(), 5) - lower.bottom;
+            baseline = lowerBaseline + lower.top - body.bottom - Ui.dp(getContext(), 2);
+            upperBaseline = baseline + body.top - small.bottom - Ui.dp(getContext(), 2);
+        }
         float x = (getWidth() - contentWidth) / 2;
         for (Group group : groups) {
             drawCentered(canvas, group.reading, x + group.width / 2, upperBaseline, reading);

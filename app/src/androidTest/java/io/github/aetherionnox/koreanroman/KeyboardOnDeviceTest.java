@@ -144,7 +144,7 @@ public final class KeyboardOnDeviceTest {
         clear();
         tap(By.desc("切换独立字母模式"));
         tap(By.desc("切换韩语或英文"));
-        require(By.text("A/한"));
+        require(By.text("한/A"));
         android.graphics.Point a = require(By.clazz(android.widget.TextView.class).desc("a")).getVisibleCenter();
         tap(By.desc("大写"));
         assertTrue(device.click(a.x, a.y));

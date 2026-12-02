@@ -58,7 +58,8 @@ final class KeyboardView extends LinearLayout {
     private final int letterHeight, numberHeight, availableOffsetPx;
     private TextView capsKey;
     private enum Caps { LOWER, ONCE, LOCKED }
-    private Caps caps = Caps.LOWER;
+    private Caps englishCaps = Caps.LOWER;
+    private Caps koreanCaps = Caps.LOWER;
     private int bottomOffsetPx;
 
     private static final String[] COMMON_SYMBOLS = {"@#$%&*()-+", "!?;:'\"/[]", "_=<>，。？"};
@@ -118,10 +119,10 @@ final class KeyboardView extends LinearLayout {
         candidateBar.addView(expandCandidates, expandParams);
         updateExpandButton();
         FrameLayout.LayoutParams band = new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, candidateHeight);
-        band.setMargins(dp(2), 0, dp(2), dp(2));
+        band.setMargins(dp(2), 0, dp(2), 0);
         topBand.addView(candidateBar, band);
         topBand.addView(toolbar, new FrameLayout.LayoutParams(LayoutParams.MATCH_PARENT, candidateHeight, Gravity.CENTER_VERTICAL));
-        addView(topBand, new LayoutParams(LayoutParams.MATCH_PARENT, candidateHeight + dp(2)));
+        addView(topBand, new LayoutParams(LayoutParams.MATCH_PARENT, candidateHeight));
         updateTopBand();
 
         keys = new FrameLayout(context);
@@ -153,7 +154,7 @@ final class KeyboardView extends LinearLayout {
             letterRow("qwertyuiop", COMMON_SYMBOLS[0], false, false);
             letterRow("asdfghjkl", COMMON_SYMBOLS[1], false, true);
             letterRow("zxcvbnm", COMMON_SYMBOLS[2], true, false);
-            setCaps(caps);
+            refreshCaps();
         } else {
             String[] symbols = more ? MORE_SYMBOLS : COMMON_SYMBOLS;
             symbolRow(symbols[0], false, false);
@@ -305,8 +306,14 @@ final class KeyboardView extends LinearLayout {
                 else action.accept("jamo");
             } else if (code.startsWith("letter:")) {
                 String letter = code.substring(7);
-                action.accept("text:" + (caps == Caps.LOWER ? letter : letter.toUpperCase(Locale.ROOT)));
-                if (caps == Caps.ONCE) setCaps(Caps.LOWER);
+                boolean wasEnglish = englishMode;
+                Caps state = activeCaps();
+                action.accept("text:" + (state == Caps.LOWER ? letter : letter.toUpperCase(Locale.ROOT)));
+                if (state == Caps.ONCE) {
+                    if (wasEnglish) englishCaps = Caps.LOWER;
+                    else koreanCaps = Caps.LOWER;
+                    refreshCaps();
+                }
             } else {
                 action.accept(code);
             }
@@ -449,21 +456,34 @@ final class KeyboardView extends LinearLayout {
     }
 
     void setCapsLock(boolean enabled) {
-        setCaps(enabled ? Caps.LOCKED : Caps.LOWER);
+        englishCaps = enabled ? Caps.LOCKED : Caps.LOWER;
+        refreshCaps();
+    }
+
+    private Caps activeCaps() {
+        return englishMode ? englishCaps : koreanCaps;
     }
 
     private void cycleCaps() {
-        switch (caps) {
-            case LOWER -> setCaps(Caps.ONCE);
-            case ONCE -> { setCaps(Caps.LOCKED); action.accept("caps-lock-on"); }
-            case LOCKED -> { setCaps(Caps.LOWER); action.accept("caps-lock-off"); }
+        Caps next = switch (activeCaps()) {
+            case LOWER -> Caps.ONCE;
+            case ONCE -> Caps.LOCKED;
+            case LOCKED -> Caps.LOWER;
+        };
+        if (englishMode) {
+            englishCaps = next;
+            if (next == Caps.LOCKED) action.accept("caps-lock-on");
+            else if (next == Caps.LOWER) action.accept("caps-lock-off");
+        } else {
+            koreanCaps = next;
         }
+        refreshCaps();
     }
 
-    private void setCaps(Caps state) {
-        caps = state;
+    private void refreshCaps() {
+        Caps state = activeCaps();
         if (capsKey != null) {
-            boolean active = englishMode ? state != Caps.LOWER : standaloneMode || state != Caps.LOWER;
+            boolean active = englishMode ? state != Caps.LOWER : standaloneMode;
             capsKey.setSelected(active);
             capsKey.setText(englishMode ? (state == Caps.LOCKED ? "⇪" : "⇧") : "자모");
             capsKey.setTextSize(englishMode ? 18 : 14);
@@ -496,12 +516,20 @@ final class KeyboardView extends LinearLayout {
         modeLocked = locked;
         paste.setEnabled(!locked);
         updateLanguageKey();
-        setCaps(caps);
+        refreshCaps();
     }
 
     private void updateLanguageKey() {
         if (languageKey == null) return;
-        languageKey.setText(englishMode ? "A/한" : "한/A");
+        android.text.SpannableString label = new android.text.SpannableString("한/A");
+        int active = englishMode ? 2 : 0;
+        int inactive = englishMode ? 0 : 2;
+        label.setSpan(new android.text.style.StyleSpan(android.graphics.Typeface.BOLD), active, active + 1,
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        label.setSpan(new android.text.style.ForegroundColorSpan(0xFF70839C), inactive, inactive + 1,
+                android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        languageKey.setText(label);
+        languageKey.setSelected(englishMode);
         languageKey.setBackground(Ui.tile(getContext(), englishMode ? Ui.MUTED : Ui.ACTIVE, 7));
         languageKey.setEnabled(!modeLocked);
     }
@@ -629,7 +657,7 @@ final class KeyboardView extends LinearLayout {
         row.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         row.setDividerDrawable(candidateDivider());
         row.setShowDividers(SHOW_DIVIDER_MIDDLE | SHOW_DIVIDER_END);
-        row.setDividerPadding(dp(9));
+        row.setDividerPadding(dp(6));
         return row;
     }
 

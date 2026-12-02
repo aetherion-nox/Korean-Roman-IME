@@ -42,7 +42,7 @@ public final class RubyOnDeviceTest {
         instrumentation.runOnMainSync(() -> {
             Context context = instrumentation.getTargetContext();
             KeyboardView keyboard = new KeyboardView(context, action -> {}, offset -> {});
-            LinearLayout bar = (LinearLayout) keyboard.getChildAt(1);
+            LinearLayout bar = (LinearLayout) ((FrameLayout) keyboard.getChildAt(0)).getChildAt(0);
             HorizontalScrollView strip = (HorizontalScrollView) bar.getChildAt(0);
             LinearLayout row = (LinearLayout) strip.getChildAt(0);
             Candidate economy = candidate("경제", "經濟");
@@ -121,7 +121,7 @@ public final class RubyOnDeviceTest {
             keyboard.measure(View.MeasureSpec.makeMeasureSpec(width, View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.UNSPECIFIED);
             keyboard.layout(0, 0, width, keyboard.getMeasuredHeight());
-            LinearLayout bar = (LinearLayout) keyboard.getChildAt(1);
+            LinearLayout bar = (LinearLayout) ((FrameLayout) keyboard.getChildAt(0)).getChildAt(0);
             View expand = bar.getChildAt(1);
             assertEquals("展开候选", expand.getContentDescription());
             assertTrue(expand.performClick());
@@ -129,7 +129,7 @@ public final class RubyOnDeviceTest {
             keyboard.toggleCandidatePanel();
             assertEquals("收起候选", expand.getContentDescription());
 
-            FrameLayout keys = (FrameLayout) keyboard.getChildAt(2);
+            FrameLayout keys = (FrameLayout) keyboard.getChildAt(1);
             LinearLayout panel = (LinearLayout) keys.getChildAt(1);
             LinearLayout stack = (LinearLayout) ((ScrollView) panel.getChildAt(1)).getChildAt(0);
             assertTrue(stack.getChildCount() > 1);
@@ -233,6 +233,7 @@ public final class RubyOnDeviceTest {
         instrumentation.runOnMainSync(() -> {
             List<String> actions = new ArrayList<>();
             KeyboardView keyboard = new KeyboardView(instrumentation.getTargetContext(), actions::add, offset -> {});
+            keyboard.setMode(true, true, false, false);
             View caps = key(keyboard, "大写");
             caps.performClick();
             assertTrue(caps.isSelected());
@@ -256,6 +257,55 @@ public final class RubyOnDeviceTest {
             assertEquals(Arrays.asList("text:A", "text:b", "caps-lock-on", "text:B", "text:@", "text:C",
                     "caps-lock-off", "text:d"), actions);
         });
+    }
+
+    @Test public void languageAndCapsStatesRemainIndependent() {
+        android.app.Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
+        instrumentation.runOnMainSync(() -> {
+            List<String> actions = new ArrayList<>();
+            KeyboardView keyboard = new KeyboardView(instrumentation.getTargetContext(), actions::add, offset -> {});
+            keyboard.setMode(true, true, false, false);
+            View shift = key(keyboard, "大写");
+            shift.performClick();
+            shift.performClick();
+            key(keyboard, "A").performClick();
+            keyboard.setMode(true, false, false, false);
+            View jamo = key(keyboard, "切换独立字母模式");
+            assertTrue(!jamo.isSelected());
+            key(keyboard, "a").performClick();
+            jamo.performClick();
+            keyboard.setMode(true, false, true, false);
+            assertTrue(jamo.isSelected());
+            assertTrue(jamo.performLongClick());
+            key(keyboard, "B").performClick();
+            keyboard.setMode(true, true, true, false);
+            assertEquals("持续大写", shift.getContentDescription());
+            key(keyboard, "C").performClick();
+            assertEquals("한/A", ((TextView) key(keyboard, "切换韩语或英文")).getText().toString());
+            keyboard.setMode(true, false, true, false);
+            assertTrue(jamo.isSelected());
+            key(keyboard, "d").performClick();
+            assertEquals(Arrays.asList("caps-lock-on", "text:A", "text:a", "jamo", "text:B", "text:C", "text:d"), actions);
+        });
+    }
+
+    @Test public void compactCandidateKeepsAllThreeLinesVisible() {
+        Context context = InstrumentationRegistry.getInstrumentation().getTargetContext();
+        Candidate mixed = candidate("개인택시다", "個人taxi다");
+        RubyView tile = new RubyView(context, mixed.ruby(mixed.word(), Romanizer.Scheme.RR2000), true);
+        tile.measure(View.MeasureSpec.UNSPECIFIED, View.MeasureSpec.UNSPECIFIED);
+        int width = tile.getMeasuredWidth(), height = tile.getMeasuredHeight();
+        assertTrue(height < RubyView.rowHeight(context));
+        tile.layout(0, 0, width, height);
+        Bitmap bitmap = Bitmap.createBitmap(width, height, Bitmap.Config.ARGB_8888);
+        tile.draw(new Canvas(bitmap));
+        int[] reading = bounds(bitmap, 0xFF345887);
+        int[] base = bounds(bitmap, 0xFF162237);
+        int[] lower = bounds(bitmap, 0xFF4B617C);
+        assertTrue(reading[0] >= 0 && reading[1] < base[0]);
+        assertTrue(base[0] >= 0 && base[1] < lower[0]);
+        assertTrue(lower[0] >= 0 && lower[1] < height);
+        bitmap.recycle();
     }
 
     @Test public void hanjaReadingAndRomanizationShareEachCharactersColumn() {
