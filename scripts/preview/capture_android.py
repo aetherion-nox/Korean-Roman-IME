@@ -14,7 +14,7 @@ def shell(*args, check=True):
     return adb('shell', *args, check=check).decode().strip()
 
 def hierarchy():
-    shell('uiautomator', 'dump', '/sdcard/window.xml', check=False)
+    shell('uiautomator', 'dump', '--windows', '/sdcard/window.xml', check=False)
     return list(ET.fromstring(shell('cat','/sdcard/window.xml')).iter('node'))
 
 def desc(n):
@@ -29,6 +29,7 @@ def center(n):
 
 def find(test, label, seconds=35):
     deadline=time.monotonic()+seconds
+    nodes=[]
     while time.monotonic()<deadline:
         try:
             nodes=hierarchy()

@@ -24,16 +24,19 @@ jobs:
           curl -fLsS --retry 3 'https://github.com/aetherion-nox/Korean-Roman-IME/releases/download/v1.0.27/Korean-Roman-IME-v1.0.27-with-dictionary.apk' -o "$RUNNER_TEMP/roman-ime-1.0.27.apk"
           apksigner="$ANDROID_HOME/build-tools/35.0.0/apksigner"
           "$apksigner" verify "$RUNNER_TEMP/roman-ime-1.0.27.apk"
-          sha256sum "$RUNNER_TEMP/roman-ime-1.0.27.apk"
-          sdkmanager 'system-images;android-34;google_apis;x86_64' 'platform-tools' 'emulator'
-          echo no | avdmanager create avd --force --name ime-capture --package 'system-images;android-34;google_apis;x86_64'
+          echo "545859f5b59247093b3263e0aa8d89f6872619be6ab14adab25aed3916a44ed5  $RUNNER_TEMP/roman-ime-1.0.27.apk" | sha256sum -c -
+          tools="$(find "$ANDROID_HOME/cmdline-tools" -path "*/bin/sdkmanager" | sort -V | tail -n 1)"
+          test -x "$tools"
+          "$tools" 'system-images;android-34;google_apis;x86_64' 'platform-tools' 'emulator'
+          echo no | "$(dirname "$tools")/avdmanager" create avd --force --name ime-capture --package 'system-images;android-34;google_apis;x86_64'
       - name: Capture genuine input-method interaction
         shell: bash
         run: |
           set -euo pipefail
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
           "$ANDROID_HOME/emulator/emulator" -avd ime-capture -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on > "$RUNNER_TEMP/emulator.log" 2>&1 &
           emu=$!
-          trap 'kill "$emu" 2>/dev/null || true' EXIT
+          trap 'tail -50 "$RUNNER_TEMP/emulator.log" || true; kill "$emu" 2>/dev/null || true' EXIT
           timeout 360 adb wait-for-device
           for i in $(seq 1 180); do
             test "$(adb shell getprop sys.boot_completed | tr -d '\r')" != 1 || break
