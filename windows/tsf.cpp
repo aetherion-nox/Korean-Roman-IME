@@ -335,8 +335,9 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     unsigned generation = 0;
     Shortcuts shortcuts;
     std::wstring separationKeys = L"'";
-    bool tsfTrace = false;
+    bool tsfTrace = false, tracedKeyTest = false, tracedKeyDown = false, tracedBrokerFailure = false;
     std::shared_ptr<std::atomic<unsigned>> focusEpoch = std::make_shared<std::atomic<unsigned>>(0);
+    std::shared_ptr<std::atomic<unsigned>> preeditEpoch = std::make_shared<std::atomic<unsigned>>(0);
     ULONGLONG nextShortcutRead = 0;
     unsigned deferredMenu = 0;
     bool openingMenu = false;
@@ -607,21 +608,24 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         return result;
     }
 
-    static HRESULT commitDetached(ITfContext* target, ITfComposition* composition,
-                                  TfEditCookie cookie, const std::wstring& text, bool trace) {
-        if (!composition) return insertAtSelection(target, cookie, text);
+    static HRESULT editDetached(ITfContext* target, ITfComposition* composition,
+                                TfEditCookie cookie, const std::wstring& text, bool finish, bool trace) {
+        if (!composition) return finish ? insertAtSelection(target, cookie, text) : E_ABORT;
         Com<ITfRange> range;
         HRESULT result = composition->GetRange(range.put());
         if (FAILED(result) || !range) return FAILED(result) ? result : E_FAIL;
+        // Do not drag the caret back if the user moved it within the same
+        // editor while TSF was waiting for a write lock.
+        const bool followCaret = finish || caretAtCompositionEnd(target, cookie, range.get(), false);
         result = range->SetText(cookie, 0, text.data(), static_cast<LONG>(text.size()));
         if (FAILED(result)) return result;
-        if (SUCCEEDED(range->Collapse(cookie, TF_ANCHOR_END))) {
+        if (followCaret && SUCCEEDED(range->Collapse(cookie, TF_ANCHOR_END))) {
             TF_SELECTION selected{};
             selected.range = range.get();
             selected.style.ase = TF_AE_NONE;
             target->SetSelection(cookie, 1, &selected);
         }
-        traceEdit(trace, L"async EndComposition", composition->EndComposition(cookie));
+        if (finish) traceEdit(trace, L"async EndComposition", composition->EndComposition(cookie));
         // If EndComposition fails, the text has already been written.
         return S_OK;
     }
@@ -688,6 +692,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
 
     bool replace(const std::wstring& text, bool finish) {
         if (popupOnly && !finish) return true;
+        const unsigned revision = ++*preeditEpoch;
         bool ran = false;
         auto result = edit(context.get(), TF_ES_READWRITE, [&](TfEditCookie cookie) {
             ran = true;
@@ -698,36 +703,40 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         auto failure = result == TF_E_SYNCHRONOUS ? ime::CommitFailure::SynchronousLockDenied
             : result == TS_E_NOLOCK ? ime::CommitFailure::NoLock
             : result == E_FAIL ? ime::CommitFailure::Unspecified : ime::CommitFailure::Other;
-        if (!finish || !context || (!composition && text.empty())
-            || !ime::retryCommitAsync(failure, ran) || blocked(context.get(), tsfTrace))
-            return false;
+        const bool retry = finish
+            ? (composition || !text.empty()) && ime::retryCommitAsync(failure, ran)
+            : ime::retryPreeditAsync(failure, ran, static_cast<bool>(composition));
+        if (!retry || !context || blocked(context.get(), tsfTrace)) return false;
         auto target = context;
         auto active = composition;
         auto owner = manager;
-        auto session = new (std::nothrow) Edit([target, active, owner, text, trace = tsfTrace,
-                epoch = focusEpoch, expected = focusEpoch->load()](TfEditCookie cookie) {
+        auto session = new (std::nothrow) Edit([target, active, owner, text, finish, trace = tsfTrace,
+                focus = focusEpoch, expectedFocus = focusEpoch->load(),
+                preedit = preeditEpoch, revision](TfEditCookie cookie) {
             Com<ITfDocumentMgr> focused;
             Com<ITfContext> top;
-            if (epoch->load() != expected || !owner || FAILED(owner->GetFocus(focused.put())) || !focused
+            if (!ime::editStillCurrent(expectedFocus, focus->load(), revision, preedit->load(), finish)
+                || !owner || FAILED(owner->GetFocus(focused.put())) || !focused
                 || FAILED(focused->GetTop(top.put())) || !sameContext(top.get(), target.get())
                 || blocked(target.get(), trace)) {
-                traceEdit(trace, L"async commit cancelled (focus changed or editor not writable)", E_ABORT);
+                traceEdit(trace, finish ? L"async commit cancelled" : L"stale async preedit cancelled", E_ABORT);
                 return E_ABORT;
             }
-            HRESULT hr = commitDetached(target.get(), active.get(), cookie, text, trace);
-            traceEdit(trace, L"async commit", hr);
+            HRESULT hr = editDetached(target.get(), active.get(), cookie, text, finish, trace);
+            traceEdit(trace, finish ? L"async commit" : L"async preedit", hr);
             return hr;
         });
         if (!session) return false;
         HRESULT accepted = E_FAIL;
         HRESULT requested = target->RequestEditSession(client, session, TF_ES_ASYNC | TF_ES_READWRITE, &accepted);
         session->Release();
-        traceEdit(tsfTrace, L"queue commit", FAILED(requested) ? requested : accepted);
+        traceEdit(tsfTrace, finish ? L"queue commit" : L"queue preedit", FAILED(requested) ? requested : accepted);
         return SUCCEEDED(requested) && accepted == TF_S_ASYNC;
     }
 
     void reset() {
         ++generation;
+        ++*preeditEpoch;
         input.clear();
         rendered.clear();
         options.clear();
@@ -762,6 +771,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     }
 
     void refresh() {
+        ++*preeditEpoch;
         if (menu) {
             options = std::move(baseOptions);
             selection = baseSelection;
@@ -821,6 +831,10 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             openingMenu = false;
         auto& answer = envelope->second;
         if (!answer) {
+            if (tsfTrace && !tracedBrokerFailure) {
+                tracedBrokerFailure = true;
+                traceEdit(true, L"broker produced no matching reply", E_FAIL);
+            }
             if (envelope->first.operation == 1 || envelope->first.operation == 8) {
                 if (!fastCandidates) {
                     options.clear();
@@ -1394,6 +1408,7 @@ public:
             window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, WindowClass, DisplayName,
                                      WS_POPUP | WS_BORDER, 0, 0, 1, 1, nullptr, nullptr, module, this);
             if (!window) return HRESULT_FROM_WIN32(GetLastError());
+            refreshPreferences();
             manager = Com<ITfThreadMgr>(owner);
             client = id;
             Com<ITfKeystrokeMgr> keys;
@@ -1403,6 +1418,7 @@ public:
             if (SUCCEEDED(result)) result = keys->AdviseKeyEventSink(client, this, TRUE);
             if (SUCCEEDED(result)) result = events->AdviseSink(__uuidof(ITfThreadMgrEventSink),
                     static_cast<ITfThreadMgrEventSink*>(this), &threadSink);
+            traceEdit(tsfTrace, L"activate and subscribe to TSF", result);
             if (FAILED(result)) { Deactivate(); return result; }
             installModeItem();
             worker.start(window);
@@ -1413,6 +1429,7 @@ public:
 
     HRESULT STDMETHODCALLTYPE Deactivate() override {
         try { if (context) finish(rendered); } catch (...) { }
+        ++*focusEpoch;
         reset();
         worker.stop();
         removeTrayIcon();
@@ -1441,6 +1458,11 @@ public:
         try {
             if (!shiftKey(key)) shiftTap = false;
             *eaten = wants(target, key, flags);
+            if (tsfTrace && !tracedKeyTest && !modifierKey(key)) {
+                tracedKeyTest = true;
+                traceEdit(true, english ? L"first TSF key tested in internal English mode" :
+                    L"first TSF key tested in internal Korean/Jamo mode", *eaten ? S_OK : S_FALSE);
+            }
         } catch (...) { *eaten = FALSE; }
         return S_OK;
     }
@@ -1453,6 +1475,10 @@ public:
                     && !(menu && (key == VK_LEFT || key == VK_RIGHT || key == VK_UP || key == VK_DOWN))
                     && (commandModified() || key == VK_LEFT || key == VK_RIGHT
                         || key == VK_HOME || key == VK_END || key == VK_DELETE)) finish(rendered);
+            if (tsfTrace && !tracedKeyDown && !modifierKey(key)) {
+                tracedKeyDown = true;
+                traceEdit(true, L"first TSF key delivered to the service", *eaten ? S_OK : S_FALSE);
+            }
         } catch (...) { }
         return S_OK;
     }
@@ -1477,6 +1503,7 @@ public:
     }
     HRESULT STDMETHODCALLTYPE OnSetFocus(BOOL foreground) override {
         this->foreground = foreground != FALSE;
+        tracedKeyTest = tracedKeyDown = tracedBrokerFailure = false;
         if (!this->foreground) {
             ++*focusEpoch;
             shiftTap = shiftHeld = false;

@@ -6,7 +6,7 @@
 
 ## Windows 11 x64
 
-当前正式版系列：Windows v1.0.0。Windows 和 Android 独立发版。
+当前正式版系列：Windows 1.0。Windows 和 Android 独立发版。
 
 从[发布页](https://github.com/aetherion-nox/Korean-Roman-IME/releases)下载安装程序。安装后在「设置 → 时间和语言 → 语言和区域 → 韩语 → 语言选项」检查键盘列表，必要时添加韩语和 Korean Roman IME。用 **Win + Space** 切换输入法。卸载入口在 Windows 已安装的应用列表。
 
