@@ -51,3 +51,7 @@ Korean Roman IME 是 Windows 和 Android 的韓語羅馬字系統輸入法。使
   ]
 }
 ```
+
+## 授權條款
+
+本專案自有原始碼採用 [GNU GPL‑3.0（僅第 3 版）](../LICENSE)。第三方元件與詞典資料仍適用各自的授權條款。

@@ -51,3 +51,7 @@ Entries use the existing lookup and fuzzy options. Hanja readings and origin ali
   ]
 }
 ```
+
+## License
+
+The project’s own source code is licensed under the [GNU GPL, version 3 only](../LICENSE). Third-party components and dictionary data remain under their respective licenses.
