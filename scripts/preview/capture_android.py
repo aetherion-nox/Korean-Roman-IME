@@ -17,8 +17,17 @@ def shell(*args, check=True):
     return adb('shell', *args, check=check).decode().strip()
 
 def hierarchy():
-    shell('uiautomator', 'dump', '--windows', '/sdcard/window.xml', check=False)
-    return list(ET.fromstring(shell('cat','/sdcard/window.xml')).iter('node'))
+    dst='/data/local/tmp/roman-ime-preview.xml'
+    shell('rm','-f',dst,check=False)
+    last=''
+    for options in (['--windows'],[]):
+        rr=subprocess.run(['adb','shell','uiautomator','dump',*options,dst],capture_output=True,text=True,timeout=24)
+        last=rr.stdout + rr.stderr
+        try:
+            return list(ET.fromstring(shell('cat',dst)).iter('node'))
+        except (ET.ParseError,RuntimeError):
+            pass
+    raise RuntimeError('Android UI dump failed: '+last)
 
 def desc(n):
     return n.get('content-desc', '')
@@ -39,7 +48,8 @@ def find(test, label, seconds=35):
             item=next((n for n in nodes if test(n)),None)
             if item is not None:
                 return item
-        except (ET.ParseError, subprocess.CalledProcessError):
+        except (ET.ParseError, subprocess.CalledProcessError, RuntimeError, subprocess.TimeoutExpired) as e:
+            print(str(e),flush=True)
             time.sleep(.3)
     raise RuntimeError(f'Not found: {label}; suggestions: {[(txt(n),desc(n),n.get("bounds")) for n in nodes][:120]}')
 
@@ -82,9 +92,12 @@ for command, extra in [
 ]:
     shell('am','broadcast','-a','com.android.systemui.demo','--es','command',command,*extra,check=False)
 
-shell('am','start','-W','-n',pkg+'/.SettingsActivity')
-editor=find(lambda n:n.get('class')=='android.widget.EditText' and n.get('package')==pkg,'official app test editor')
+start=shell('am','start','-W','-n',pkg+'/.SettingsActivity')
+print(start,flush=True)
+assert 'Error:' not in start and 'Error type' not in start and 'Status: ok' in start
+time.sleep(2)
 screenshot('android-app-setup')
+(out/'launch-state.txt').write_text(shell('dumpsys','activity','activities',check=False))
 user=shell('am','get-current-user')
 deadline=time.monotonic()+50
 while time.monotonic()<deadline:
@@ -98,8 +111,21 @@ if not ime:
 shell('ime','enable','--user',user,ime)
 shell('ime','set','--user',user,ime)
 assert shell('settings','--user',user,'get','secure','default_input_method')==ime
-editor=find(lambda n:n.get('class')=='android.widget.EditText' and n.get('package')==pkg,'official app test editor')
-tap(editor)
+try:
+    editor=find(lambda n:n.get('class')=='android.widget.EditText' and n.get('package')==pkg,'official app test editor',seconds=15)
+    tap(editor)
+except RuntimeError:
+    from PIL import Image
+    im=Image.open(out/'android-app-setup.png').convert('RGB')
+    tint=(184,199,220)
+    strong=[y for y in range(im.height//8,im.height//2) if sum(im.getpixel((x,y)) == tint for x in range(im.width//8,im.width*7//8,3)) > im.width//6]
+    groups=[y for i,y in enumerate(strong) if i==0 or y>strong[i-1]+2]
+    pair=next(((a,b) for a,b in zip(groups,groups[1:]) if 65 < b-a < 230),None)
+    if not pair:
+        raise RuntimeError('Could not verify test-editor border in actual rendered screenshot')
+    shell('input','tap',str(im.width//2),str((pair[0]+pair[1])//2))
+    time.sleep(1)
+    screenshot('android-keyboard-open')
 button('h')
 type_keys('hanguk')
 korean=select('한국 · ')
