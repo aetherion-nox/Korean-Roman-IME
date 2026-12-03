@@ -334,6 +334,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     bool english = false, jamo = false, shiftTap = false, shiftHeld = false;
     unsigned generation = 0;
     Shortcuts shortcuts;
+    CandidatePagingKeys candidatePagingKeys;
     std::wstring separationKeys = L"'";
     bool tsfTrace = false, tracedKeyTest = false, tracedKeyDown = false, tracedBrokerFailure = false;
     std::shared_ptr<std::atomic<unsigned>> focusEpoch = std::make_shared<std::atomic<unsigned>>(0);
@@ -348,7 +349,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     std::wstring suffix;
     RECT anchor{};
     bool hasAnchor = false;
-    int rowHeight = 36, panelHeader = 0;
+    int rowHeight = 36, panelHeader = 0, panelFooter = 0;
     HFONT candidateFont = nullptr;
     int paintedFontSize = 0;
     RECT popupBounds{};
@@ -986,9 +987,13 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         MONITORINFO info{sizeof(info)};
         GetMonitorInfoW(MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST), &info);
         int width = std::min<int>(MulDiv(styleTabs() ? 550 : 375, scale, 96), info.rcWork.right - info.rcWork.left);
-        pageSize = std::clamp(static_cast<int>(info.rcWork.bottom - info.rcWork.top - panelHeader) / rowHeight, 1, PageSize);
+        const int available = static_cast<int>(info.rcWork.bottom - info.rcWork.top - panelHeader);
+        pageSize = std::clamp(available / rowHeight, 1, PageSize);
+        panelFooter = !menu && panel::pageCount(static_cast<int>(options.size()), pageSize) > 1
+            ? MulDiv(24, scale, 96) : 0;
+        if (panelFooter) pageSize = std::clamp((available - panelFooter) / rowHeight, 1, PageSize);
         int visible = visibleRows();
-        int height = rowHeight * visible + panelHeader;
+        int height = rowHeight * visible + panelHeader + panelFooter;
         if (width <= 0 || height <= 0) return;
         int x = std::clamp(static_cast<int>(anchor.left), static_cast<int>(info.rcWork.left),
                            static_cast<int>(info.rcWork.right - width));
@@ -1121,6 +1126,15 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             DrawTextW(canvas, text.c_str(), -1, &row, style);
             if (normal) SelectObject(canvas, normal);
         }
+        if (panelFooter && paint.rcPaint.bottom > area.bottom - panelFooter) {
+            RECT footer{0, area.bottom - panelFooter, area.right, area.bottom};
+            FillRect(canvas, &footer, GetSysColorBrush(COLOR_BTNFACE));
+            SetTextColor(canvas, GetSysColor(COLOR_BTNTEXT));
+            const auto number = std::to_wstring(firstRow() / pageSize + 1)
+                + L" / " + std::to_wstring(panel::pageCount(static_cast<int>(options.size()), pageSize))
+                + L"   ·   " + std::to_wstring(options.size());
+            DrawTextW(canvas, number.c_str(), -1, &footer, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
+        }
         SelectObject(canvas, oldFont);
         if (useBuffer) {
             const RECT& dirty = paint.rcPaint;
@@ -1132,7 +1146,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     }
 
     void chooseMouse(int x, int y, bool right) {
-        if (awaiting) return;
+        if (awaiting || y >= panelHeader + visibleRows() * rowHeight) return;
         if (y < panelHeader) {
             RECT area{};
             UINT dpi = GetDpiForWindow(window);
@@ -1187,6 +1201,8 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     }
 
     static std::wstring character(WPARAM key, LPARAM lparam) {
+        if (key == VK_ADD || key == VK_SUBTRACT)
+            return std::wstring(1, key == VK_ADD ? L'+' : L'-');
         if (key >= 'A' && key <= 'Z') {
             bool uppercase = GetKeyState(VK_SHIFT) < 0;
             return std::wstring(1, static_cast<wchar_t>(uppercase ? key : key + (L'a' - L'A')));
@@ -1217,6 +1233,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         if (now < nextShortcutRead) return;
         shortcuts = ReadShortcuts();
         separationKeys = ReadSeparationKeys();
+        candidatePagingKeys = ReadPagingKeys();
         tsfTrace = TsfTraceEnabled();
         nextShortcutRead = now + 750;
     }
@@ -1236,6 +1253,26 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         return 0;
     }
 
+    int pagingDirection(WPARAM key, LPARAM lparam) const {
+        const bool ready = foreground && !menu && !awaiting && !updatingInput
+            && !openingMenu && !deferredMenu && window && hasAnchor && !caretAway
+            && !input.empty() && IsWindowVisible(window);
+        if (!panel::canPage(static_cast<int>(options.size()), pageSize, !english, ready, true)) return 0;
+        unsigned binding;
+        if (key == VK_PRIOR || key == VK_NEXT) {
+            if (GetKeyState(VK_SHIFT) < 0) return 0;
+            binding = key == VK_PRIOR ? PageUpBinding : PageDownBinding;
+        } else {
+            if (key >= 'A' && key <= 'Z') return 0;
+            auto text = character(key, lparam);
+            if (text.size() != 1 || separationKeys.find(text.front()) != std::wstring::npos) return 0;
+            binding = text.front();
+        }
+        if (binding == candidatePagingKeys.previous) return -1;
+        if (binding == candidatePagingKeys.next) return 1;
+        return 0;
+    }
+
     bool wants(ITfContext* target, WPARAM key, LPARAM lparam) {
         if (shiftKey(key)) return true;
         refreshPreferences();
@@ -1248,6 +1285,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         if (shortcut(key)) return true;
         if (key == VK_CAPITAL && !commandModified() && GetKeyState(VK_SHIFT) >= 0) return true;
         if (commandModified() || modifierKey(key)) return false;
+        if (sameContext(target, context.get()) && pagingDirection(key, lparam)) return true;
         if (key >= 'A' && key <= 'Z') return !character(key, lparam).empty();
         if (input.empty()) return false;
         if (key == VK_LEFT || key == VK_RIGHT) return false;
@@ -1297,6 +1335,11 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             return finish(L"");
         }
         if (action) { openMenu(action); return true; }
+        if (const int direction = pagingDirection(key, lparam)) {
+            const int next = panel::movePage(selection, static_cast<int>(options.size()), pageSize, direction);
+            if (next != selection) redrawSelection(std::exchange(selection, next));
+            return true;
+        }
         if (key == VK_LEFT || key == VK_RIGHT) {
             if (styleTabs()) {
                 int next = std::clamp(styleIndex + (key == VK_RIGHT ? 1 : -1), 0, static_cast<int>(styles.size()) - 1);

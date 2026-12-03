@@ -3,6 +3,7 @@
 ## Windows 1.0.1
 
 - Permit a focus- and revision-checked asynchronous TSF edit for existing desktop inline composition when the host refuses a synchronous edit lock.
+- Add customizable Windows candidate page keys (minus/plus by default), keeping nine candidates per page and exposing an overall count.
 - Add opt-in event diagnostics to tell whether the host delivered keys or denied the edit, or the local broker did not reply. No keystroke content is logged.
 - Windows Search profile eligibility is not changed; the release still supports desktop TSF hosts only. Third-party host compatibility requires interactive verification.
 

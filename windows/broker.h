@@ -32,6 +32,9 @@ struct Shortcuts {
 
 Shortcuts ReadShortcuts();
 std::wstring ReadSeparationKeys();
+inline constexpr unsigned PageUpBinding = 0x10000, PageDownBinding = 0x10001;
+struct CandidatePagingKeys { unsigned previous = L'-', next = L'+'; };
+CandidatePagingKeys ReadPagingKeys();
 bool TsfTraceEnabled();
 
 struct Request {

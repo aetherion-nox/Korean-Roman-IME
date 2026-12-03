@@ -38,6 +38,24 @@ public class InputPreferencesTest {
         assertEquals("'", SeparationKeys.load(home).characters());
     }
 
+    @Test public void candidatePagingKeysDefaultToMinusPlusAndSurviveReload() throws Exception {
+        var home = directory.getRoot().toPath();
+        var defaults = CandidatePagingKeys.load(home);
+        assertEquals("-", CandidatePagingKeys.label(defaults.previous()));
+        assertEquals("+", CandidatePagingKeys.label(defaults.next()));
+        var custom = CandidatePagingKeys.parse("Page Up", "]");
+        custom.save(home);
+        assertEquals(custom, CandidatePagingKeys.load(home));
+        assertEquals("PageUp", CandidatePagingKeys.label(custom.previous()));
+        assertEquals("]", CandidatePagingKeys.label(custom.next()));
+        assertThrows(IllegalArgumentException.class, () -> CandidatePagingKeys.parse("-", "-"));
+        assertThrows(IllegalArgumentException.class, () -> CandidatePagingKeys.parse("A", "PageDown"));
+        Files.writeString(home.resolve(CandidatePagingKeys.FILE), "v1 0 0");
+        assertEquals(defaults, CandidatePagingKeys.load(home));
+        Files.writeString(home.resolve(CandidatePagingKeys.FILE), "v1 45 43");
+        assertEquals(defaults, CandidatePagingKeys.load(home));
+    }
+
     @Test public void existingMasterAndFineOptionsControlSearchSnapshot() throws Exception {
         var p = Preferences.userRoot().node("korean-ime-test/" + java.util.UUID.randomUUID());
         try {

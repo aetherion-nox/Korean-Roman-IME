@@ -308,3 +308,8 @@ Space：候选操作／活用；Enter：提交；Shift 单按：韩英切换；C
 保存分词符号	儲存分詞符號	Save boundary symbols	区切り記号を保存	분리 기호 저장
 分词符号已保存。	分詞符號已儲存。	Boundary symbols saved.	区切り記号を保存しました。	분리 기호를 저장했습니다.
 分词符号仅接受标点和符号，最多 32 个；空白表示关闭。	分詞符號僅接受標點和符號，最多 32 個；空白表示關閉。	Enter up to 32 punctuation marks or symbols. Leave empty to disable.	区切り記号は最大32個。空欄にすると無効になります。	분리 기호는 최대 32개입니다. 비워 두면 꺼집니다.
+候选上一页	候選上一頁	Previous candidate page	候補一覧の前のページ	이전 후보 페이지
+候选下一页	候選下一頁	Next candidate page	候補一覧の次のページ	다음 후보 페이지
+保存翻页键	儲存翻頁鍵	Save paging keys	ページ切替キーを保存	페이지 전환 키 저장
+候选翻页键已保存。	候選翻頁鍵已儲存。	Candidate paging keys saved.	候補一覧のページ切替キーを保存しました。	후보 페이지 전환 키를 저장했습니다.
+请输入两个不同的标点，或使用 PageUp、PageDown。	請輸入兩個不同的標點，或使用 PageUp、PageDown。	Use two distinct punctuation marks or PageUp/PageDown.	異なる記号を二つ入力するか PageUp / PageDown を指定してください。	서로 다른 기호 두 개 또는 PageUp/PageDown을 지정하세요.
