@@ -1,14 +1,18 @@
-# 韩语罗马字输入法
+# 韩语罗马字输入法 · Korean Roman IME
 
 [简体中文](README.md) · [繁體中文](docs/README.zh-Hant.md) · [English](docs/README.en.md) · [日本語](docs/README.ja.md) · [한국어](docs/README.ko.md)
 
-支持 Android 和 Windows 的韩语罗马字系统输入法。Android 版使用 QWERTY 拉丁字母键盘，Windows 版用原生 TSF 接入 Windows 输入框。Android 7.0（API 24）起可安装。默认使用 2000 文化观光部式、词典辅助模式及纯谚文提交。应用首次安装后即可进行罗马字组字。
+**Korean Roman IME** 是 Windows 和 Android 的韩语罗马字输入法。用熟悉的拉丁字母 QWERTY 键盘输入 `hanguk`，在支持的应用里直接选出、上屏 **한국**（한글／谚文）。它是系统输入法，不是网页转写工具，也不要求记住韩文两套式键盘布局。
+
+Windows 11 x64 版使用原生 **Text Services Framework（TSF）**，面向桌面应用。Android 7.0（API 24）及以上可启用系统键盘。支持 2000 年式及 1959 年式罗马字、离线词典候选、自建词典和韩语活用。默认使用 2000 年式、词典辅助和纯谚文上屏。
+
+**下载：** [Windows 安装程序](https://github.com/aetherion-nox/Korean-Roman-IME/releases?q=windows-v) · [Android APK](https://github.com/aetherion-nox/Korean-Roman-IME/releases/latest)（带词典／不带词典）
 
 ## Windows 11 x64
 
 当前正式版系列：Windows 1.0。Windows 和 Android 独立发版。
 
-从[发布页](https://github.com/aetherion-nox/Korean-Roman-IME/releases)下载安装程序。安装后在「设置 → 时间和语言 → 语言和区域 → 韩语 → 语言选项」检查键盘列表，必要时添加韩语和 Korean Roman IME。用 **Win + Space** 切换输入法。卸载入口在 Windows 已安装的应用列表。
+从 [Windows 发布页](https://github.com/aetherion-nox/Korean-Roman-IME/releases?q=windows-v)选择最新版安装程序。安装后在「设置 → 时间和语言 → 语言和区域 → 韩语 → 语言选项」检查键盘列表，必要时添加韩语和 Korean Roman IME。用 **Win + Space** 切换输入法。卸载入口在 Windows 已安装的应用列表。
 
 | 操作 | 按键 |
 | --- | --- |
@@ -37,7 +41,7 @@ Windows 安装包含 Java 运行时及内置词库，运行时无需联网。设
 
 ## 主要功能
 
-- GitHub APK 内置网页标注器 的完整 `hanja_dict.db`（56,555 条）。首次使用时在设备上解包并分批建立索引，已经入库的条目可先查。设置可替换词典、恢复内置词典或删除当前词典。覆盖安装会保留已选词典。安装包约 168 MiB，首次建库需为解包和索引留出额外空间。
+- GitHub APK 内置网页标注器的完整 `hanja_dict.db`（56,555 条）。首次使用时在设备上解包并分批建立索引，已经入库的条目可先查。设置可替换词典、恢复内置词典或删除当前词典。覆盖安装会保留已选词典。安装包约 168 MiB，首次建库需为解包和索引留出额外空间。
 - 设置页顶部的「界面语言 / Language」和键盘工具栏的 **UI** 都能切换语言。长按键盘的韩语／英文键也能打开同一菜单。菜单一直显示 **简体中文 · 繁體中文 · English · 日本語 · 한국어**。
 - 日语罗马音查的是日语汉字所对应的韩语词。例如 `hatten` → 發展（발전），`kekkon` → 結婚（결혼）。通过日语检索命中的候选可显示「日」。促音和长音规则可独立调整，例如 `kekon` 和 `tokyo`。假名专用词或当前韩语词典没有对应汉字的词不一定会出现。
 - **拼音、日语罗马音、拉丁字词源**各有独立的联想开关和模糊音开关，六个开关默认开启。匹配与索引全部离线运行。
@@ -50,7 +54,7 @@ Windows 安装包含 Java 运行时及内置词库，运行时无需联网。设
 3. 点设置页的测试框，输入 `hanguk`，按回车提交 `한국`。再按回车执行当前输入框的正常动作。也可输入日语罗马音 `hatten` 查找 發展（발전）。
 4. 到「词典」选择「导入或替换词典」。选择国立国语院的官方 JSON ZIP，或者先解压标注器发布的 `hanja_dict.zip`，再选择其中的 `hanja_dict.db`。不换词典时可以直接用内置词库。看到「普通检索可用」后即可先按完整拼写或词首查询已入库的词条。词中、词尾和完整模糊检索在后台索引完成后可用。复制源文件后，处理词条和建立模糊索引都会保存断点。应用进程被终止后，重新打开即可继续，最多重做上次未提交的一批。
 
-[国立国语院词典下载页](https://krdict.korean.go.kr/download/downloadPopup) · [标注器词典发布页](https://github.com/aetherion-nox/korean-web-annotator/releases/tag/v1.1.18)
+[国立国语院词典下载页](https://krdict.korean.go.kr/download/downloadPopup) · [标注器词典发布页](https://github.com/aetherion-nox/Korean-Annotator/releases/tag/web-v2.0.2)
 
 ### 三行候选
 
@@ -143,7 +147,7 @@ APK 位于 `app/build/outputs/apk/debug/app-debug.apk`。设备上的测试步�
 
 ## 内置数据来源
 
-- [韩国语基础词典](https://krdict.korean.go.kr/)（韩国国立国语院），经[网页标注器](https://github.com/aetherion-nox/korean-web-annotator/releases/tag/v1.1.24) 制作成 SQLite。内置原发布 ZIP，文本适用 [CC BY-SA 2.0 KR](https://creativecommons.org/licenses/by-sa/2.0/kr/)。图片和音频链接并不改变各自许可。
+- [韩国语基础词典](https://krdict.korean.go.kr/)（韩国国立国语院），经[网页标注器](https://github.com/aetherion-nox/Korean-Annotator/releases/tag/web-v2.0.2) 制作成 SQLite。内置原发布 ZIP，文本适用 [CC BY-SA 2.0 KR](https://creativecommons.org/licenses/by-sa/2.0/kr/)。图片和音频链接并不改变各自许可。
 - [JMdict](https://www.edrdg.org/jmdict/j_jmdict.html)，James William Breen 和 Electronic Dictionary Research and Development Group，依据 [CC BY-SA 4.0 与 EDRDG 署名要求](https://www.edrdg.org/edrdg/licence.html)。本应用从 [JMdict Simplified 英文快照](https://github.com/scriptin/jmdict-simplified/releases/tag/3.6.2%2B20261123231529) 提取假名与汉字对应，转换为罗马音索引。衍生索引同样采用 CC BY-SA 4.0。
 - 日本新字体与旧字体转换使用 [OpenCC](https://github.com/BYVoid/OpenCC) 的字形表，依据 [Apache-2.0](third_party/OpenCC-LICENSE.txt)。
 

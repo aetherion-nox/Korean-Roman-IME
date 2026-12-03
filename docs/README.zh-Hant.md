@@ -1,8 +1,10 @@
-# 韓語羅馬字輸入法
+# 韓語羅馬字輸入法 · Korean Roman IME
 
 [简体中文](../README.md) · [繁體中文](README.zh-Hant.md) · [English](README.en.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-支援 Android 7.0 以上，使用拉丁字母 QWERTY 鍵盤，候選與詞典檢索皆可離線使用。
+Korean Roman IME 是 Windows 和 Android 的韓語羅馬字系統輸入法。使用熟悉的拉丁字母 QWERTY 鍵盤鍵入 `hanguk`，在支援的應用程式中直接輸入 **한국**（한글／諺文）。它不是網頁轉寫工具，也不必記住韓文二式鍵盤配置。候選與詞典檢索皆可離線使用。
+
+**下載：** [Windows 11 x64 桌面安裝程式](https://github.com/aetherion-nox/Korean-Roman-IME/releases?q=windows-v)（原生 TSF） · [Android APK](https://github.com/aetherion-nox/Korean-Roman-IME/releases/latest)（Android 7.0 以上）。Windows 安裝與限制見[操作指南](../README.md#windows-11-x64)。
 
 可選帶詞典版或不帶詞典版。後者仍保留日語讀音資料，可搭配自行匯入的韓語詞典。三種聯想與各自的模糊音開關都可獨立設定，預設為開啟。
 

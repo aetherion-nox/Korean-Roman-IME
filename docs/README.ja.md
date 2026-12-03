@@ -1,8 +1,10 @@
-# 韓国語ローマ字入力
+# 韓国語ローマ字入力 · Korean Roman IME
 
 [简体中文](../README.md) · [繁體中文](README.zh-Hant.md) · [English](README.en.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-Android 7.0 以降に対応した韓国語入力システムです。英字 QWERTY で入力でき、辞書検索はオフラインで動作します。
+Korean Roman IME は Windows と Android 向けの韓国語入力システムです。英字 QWERTY キーボードで `hanguk` と打つと、対応アプリで直接 **한국**（한글／ハングル）を入力できます。ローマ字変換サイトとは異なり、OS の入力方式として使えます。韓国語の2ボル式配列を覚える必要はありません。候補表示と辞書検索はオフラインで動作します。
+
+**ダウンロード：** [Windows 11 x64 用インストーラー](https://github.com/aetherion-nox/Korean-Roman-IME/releases?q=windows-v)（ネイティブ TSF、デスクトップ向け） · [Android 7.0 以降向け APK](https://github.com/aetherion-nox/Korean-Roman-IME/releases/latest)。Windows の設定と制限は[ガイド](../README.md#windows-11-x64)を参照してください。
 
 内蔵辞書付き版と内蔵辞書なし版があります。辞書なし版でも日本語の読みデータを保持し、別途取り込んだ韓国語辞書と組み合わせられます。三つの検索方法とそれぞれのあいまい検索を個別に切り替えられ、初期値はオンです。
 
