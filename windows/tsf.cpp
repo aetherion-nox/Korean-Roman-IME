@@ -1208,11 +1208,16 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             return std::wstring(1, static_cast<wchar_t>(uppercase ? key : key + (L'a' - L'A')));
         }
         BYTE keyboard[256]{};
-        if (!GetKeyboardState(keyboard)) return {};
         wchar_t text[8]{};
-        int length = ToUnicodeEx(static_cast<UINT>(key), (lparam >> 16) & 0xff,
-                                 keyboard, text, 8, 4, GetKeyboardLayout(0));
-        return length == 1 && text[0] >= L' ' ? std::wstring(text, 1) : L"";
+        HKL layout = GetKeyboardLayout(0);
+        const int length = GetKeyboardState(keyboard)
+            ? ToUnicodeEx(static_cast<UINT>(key), (lparam >> 16) & 0xff, keyboard, text, 8, 4, layout) : 0;
+        if (length == 1 && text[0] >= L' ') return std::wstring(text, 1);
+        // Preserve dead keys/other layouts. Only recover an unshifted hyphen
+        // when Windows independently confirms this layout maps OEM_MINUS to '-'.
+        if (length == 0 && key == VK_OEM_MINUS && GetKeyState(VK_SHIFT) >= 0
+            && MapVirtualKeyExW(VK_OEM_MINUS, MAPVK_VK_TO_CHAR, layout) == L'-') return L"-";
+        return {};
     }
 
     static bool commandModified() {
@@ -1268,9 +1273,11 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             if (text.size() != 1 || separationKeys.find(text.front()) != std::wstring::npos) return 0;
             binding = text.front();
         }
-        if (binding == candidatePagingKeys.previous) return -1;
-        if (binding == candidatePagingKeys.next) return 1;
-        return 0;
+        const int direction = binding == candidatePagingKeys.previous ? -1
+            : binding == candidatePagingKeys.next ? 1 : 0;
+        if (!direction || panel::movePage(selection, static_cast<int>(options.size()), pageSize, direction) == selection)
+            return 0; // No actual page move: leave punctuation to the ordinary composition path.
+        return direction;
     }
 
     bool wants(ITfContext* target, WPARAM key, LPARAM lparam) {

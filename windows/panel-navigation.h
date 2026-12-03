@@ -24,7 +24,7 @@ constexpr int movePage(int selection, int count, int pageSize, int direction) {
     const int pages = pageCount(count, pageSize);
     if (pages <= 1) return selection;
     const int current = selection / pageSize;
-    const int target = (current + (direction > 0 ? 1 : pages - 1)) % pages;
+    const int target = std::clamp(current + (direction > 0 ? 1 : -1), 0, pages - 1);
     return std::min(count - 1, target * pageSize + selection % pageSize);
 }
 }
