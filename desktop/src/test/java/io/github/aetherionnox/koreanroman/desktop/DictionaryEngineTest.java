@@ -75,6 +75,57 @@ public class DictionaryEngineTest {
         }
     }
 
+    @Test public void desktopLookupHonorsLiveFuzzySettingsAndKeepsExactCandidates() throws Exception {
+        Path repo = Path.of(System.getProperty("ime.root"));
+        Path home = storage.newFolder().toPath();
+        Engine engine = new Engine(home, repo.resolve("app/src/main/assets"));
+        var before = new java.util.HashMap<String, String>();
+        java.util.function.BiConsumer<String, Boolean> set = (key, enabled) -> {
+            if (!before.containsKey(key)) before.put(key, engine.settings.get(key, null));
+            engine.settings.putBoolean(key, enabled);
+        };
+        try {
+            waitForDictionary(engine.dictionary);
+            assertTrue(engine.dictionary.saveCustom(0, "컴퓨터", "computer", "", true).saved());
+            assertTrue(engine.dictionary.saveCustom(0, "전화", "telephone", "", true).saved());
+            set.accept(FuzzyConfig.MASTER, true);
+            set.accept(FuzzyConfig.ENGLISH, true);
+            set.accept(FuzzyConfig.SOUND, false);
+            set.accept(FuzzyConfig.PREFIX, false);
+            set.accept(FuzzyConfig.EQUIVALENTS, false);
+            set.accept(FuzzyConfig.SPELL, true);
+            for (var rule : FuzzyConfig.Rule.values())
+                if (rule.group.equals(FuzzyConfig.SPELL)) set.accept(rule.key(), rule == FuzzyConfig.Rule.SWAP);
+            assertTrue(engine.query("comptuer", -1, false, "").options().stream().anyMatch(x -> x.output().equals("컴퓨터")));
+            set.accept(FuzzyConfig.Rule.SWAP.key(), false);
+            long until = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(2);
+            while (engine.query("comptuer", -1, false, "").options().stream().anyMatch(x -> x.output().equals("컴퓨터"))
+                    && System.nanoTime() < until) Thread.sleep(5);
+            assertFalse(engine.query("comptuer", -1, false, "").options().stream().anyMatch(x -> x.output().equals("컴퓨터")));
+            assertTrue(engine.query("computer", -1, false, "").options().stream().anyMatch(x -> x.output().equals("컴퓨터")));
+        } finally {
+            before.forEach((key, value) -> { if (value == null) engine.settings.remove(key); else engine.settings.put(key, value); });
+            engine.dictionary.close();
+        }
+    }
+
+    @Test public void customSeparatorsUseCanonicalBoundariesButPreserveTheOriginalRomanCandidate() throws Exception {
+        Path repo = Path.of(System.getProperty("ime.root"));
+        Path home = storage.newFolder().toPath();
+        SeparationKeys.parse("/;").save(home);
+        Engine engine = new Engine(home, repo.resolve("app/src/main/assets"));
+        try {
+            var result = engine.query("ga/na", -1, false, "", false, false);
+            assertEquals("가나", result.composition());
+            assertTrue(result.options().stream().anyMatch(x -> x.output().equals("ga/na")));
+            var jamo = engine.query("g/g", -1, false, "", false, false, true, false);
+            assertEquals("ㄱㄱ", jamo.composition());
+            assertTrue(jamo.options().stream().anyMatch(x -> x.output().equals("g/g")));
+        } finally {
+            engine.dictionary.close();
+        }
+    }
+
     @Test public void directCodaModeSharesRomanAliasesAndKeepsPureVariantsInMenu() throws Exception {
         Path repo = Path.of(System.getProperty("ime.root"));
         Engine engine = new Engine(storage.newFolder().toPath(), repo.resolve("app/src/main/assets"));

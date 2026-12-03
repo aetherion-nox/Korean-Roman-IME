@@ -12,7 +12,7 @@ final class Engine {
         Option(String label, String output) { this(label, output, ""); }
     }
     record Result(String composition, List<Option> options, boolean initializing, String preferredStyle) {}
-    private record Search(String raw, Romanizer.Scheme scheme, long revision, boolean fuzzy,
+    private record Search(String raw, Romanizer.Scheme scheme, long revision, FuzzyConfig fuzzy,
                           boolean roman, boolean pinyin, boolean loan, boolean japanese, int count, String phase, boolean directCodas) {}
     final DictionaryStore dictionary;
     final Path home, assets;
@@ -23,10 +23,41 @@ final class Engine {
         }
     };
 
+    private SeparationKeys separationKeys = SeparationKeys.DEFAULT;
+    private long lastSeparationRead;
+    private boolean readSeparationKeys;
+    private volatile FuzzyConfig fuzzy;
+    private final Object fuzzyLock = new Object();
+
+    private synchronized String normalizedInput(String raw) {
+        long now = System.nanoTime();
+        if (!readSeparationKeys || now - lastSeparationRead >= 250_000_000L) {
+            separationKeys = SeparationKeys.load(home);
+            lastSeparationRead = now;
+            readSeparationKeys = true;
+        }
+        return separationKeys.normalize(raw);
+    }
+
+    private FuzzyConfig fuzzyConfig() {
+        FuzzyConfig snapshot = fuzzy;
+        if (snapshot != null) return snapshot;
+        synchronized (fuzzyLock) {
+            if (fuzzy == null) fuzzy = FuzzyPreferences.read(settings);
+            return fuzzy;
+        }
+    }
+
     Engine(Path home, Path assets) {
         this.home = home;
         this.assets = assets;
         dictionary = DictionaryStore.get(new Application(home, assets));
+        settings.addPreferenceChangeListener(event -> {
+            String key = event.getKey();
+            if (key.equals(FuzzyConfig.MASTER) || key.startsWith("fuzzy.")) {
+                synchronized (fuzzyLock) { fuzzy = null; }
+            }
+        });
         if (!settings.getBoolean("rrDefault202612", false)) {
             settings.putBoolean("moe", false);
             settings.put("rrCodaMode", Romanizer.CodaMode.DIRECT.name());
@@ -64,27 +95,28 @@ final class Engine {
         boolean pinyin = settings.getBoolean("pinyin", true);
         boolean loan = settings.getBoolean("loan", true);
         boolean japanese = settings.getBoolean("japanese", true);
-        boolean fuzzy = settings.getBoolean("fuzzy", true);
+        FuzzyConfig fuzzy = fuzzyConfig();
+        String canonical = normalizedInput(raw);
         Candidate.Output mode = settings.getBoolean("mixed", false) ? Candidate.Output.MIXED : Candidate.Output.HANGUL;
         var codaMode = codaMode();
         boolean rrSpelling = scheme == Romanizer.Scheme.RR2000 && codaMode.compatible();
-        String mechanical = jamo ? Romanizer.standalone(raw, scheme) : roman
-                ? Romanizer.compose(raw, scheme, codaMode) : "";
+        String mechanical = jamo ? Romanizer.standalone(canonical, scheme) : roman
+                ? Romanizer.compose(canonical, scheme, codaMode) : "";
         String composition = mechanical.isEmpty() ? raw : mechanical;
         var state = dictionary.state();
-        var key = new Search(raw, scheme, state.revision(), fuzzy, roman, pinyin, loan, japanese, state.count(), state.phase(),
+        var key = new Search(canonical, scheme, state.revision(), fuzzy, roman, pinyin, loan, japanese, state.count(), state.phase(),
                 rrSpelling && codaMode == Romanizer.CodaMode.DIRECT);
         List<DictionaryStore.Hit> hits = jamo ? Collections.emptyList()
-                : dictionary.findFastHanja(raw, pinyin, japanese, fuzzy ? FuzzyConfig.DEFAULT : FuzzyConfig.OFF, null);
+                : dictionary.findFastHanja(canonical, pinyin, japanese, fuzzy, null);
         if (useDictionary && !jamo && !raw.isEmpty() && dictionary.hasSearchableWords()) {
             try {
                 synchronized (cache) {
                     var found = cache.computeIfAbsent(key, search -> {
-                    FuzzyConfig config = search.fuzzy ? FuzzyConfig.DEFAULT : FuzzyConfig.OFF;
-                    var normal = dictionary.find(raw, scheme, roman, pinyin, loan, japanese, false, state.revision(), config, null, search.directCodas);
-                    if (!search.fuzzy) return normal;
+                    FuzzyConfig config = search.fuzzy;
+                    var normal = dictionary.find(canonical, scheme, roman, pinyin, loan, japanese, false, state.revision(), config, null, search.directCodas);
+                    if (!config.enabled(FuzzyConfig.MASTER)) return normal;
                     try {
-                        var expanded = dictionary.findFuzzy(raw, scheme, roman, pinyin, loan, japanese,
+                        var expanded = dictionary.findFuzzy(canonical, scheme, roman, pinyin, loan, japanese,
                                 state.revision(), config, normal, null);
                         return expanded.isEmpty() ? normal : expanded;
                     } catch (RuntimeException unavailable) {
@@ -100,7 +132,7 @@ final class Engine {
             }
         }
         var rows = Candidates.rows(raw, mechanical, hits, rrSpelling && !jamo
-                ? Romanizer.inputAlternatives(raw, mechanical, codaMode) : List.of(),
+                ? Romanizer.inputAlternatives(canonical, mechanical, codaMode) : List.of(),
                 rrSpelling && !jamo && codaMode == Romanizer.CodaMode.DIRECT);
         List<Option> options = new ArrayList<>();
         for (Candidates.Row row : rows) {
@@ -127,7 +159,7 @@ final class Engine {
                     selected = 0;
             }
             options = selected >= 0
-                    ? optionsFor(rows.get(selected).candidate(), hits, raw, mechanical, scheme, mode,
+                    ? optionsFor(rows.get(selected).candidate(), hits, canonical, mechanical, scheme, mode,
                             state.revision(), jamo, formsOnly, style, allStyles)
                     : List.of();
             if (meaningfulOnly && options.size() == 1 && options.get(0).label().startsWith("谚文 · "))

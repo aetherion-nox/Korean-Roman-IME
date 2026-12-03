@@ -304,3 +304,7 @@ Space：候选操作／活用；Enter：提交；Shift 单按：韩英切换；C
 显示独立数字行	顯示獨立數字列	Show dedicated number row	数字専用の行を表示	숫자 전용 줄 표시
 ’分字	’分字	’Split	’分割	’분리
 插入分隔符	插入分隔符	Insert separator	区切りを入力	구분자 입력
+分词符号	分詞符號	Boundary symbols	区切り記号	분리 기호
+保存分词符号	儲存分詞符號	Save boundary symbols	区切り記号を保存	분리 기호 저장
+分词符号已保存。	分詞符號已儲存。	Boundary symbols saved.	区切り記号を保存しました。	분리 기호를 저장했습니다.
+分词符号仅接受标点和符号，最多 32 个；空白表示关闭。	分詞符號僅接受標點和符號，最多 32 個；空白表示關閉。	Enter up to 32 punctuation marks or symbols. Leave empty to disable.	区切り記号は最大32個。空欄にすると無効になります。	분리 기호는 최대 32개입니다. 비워 두면 꺼집니다.

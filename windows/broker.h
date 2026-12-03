@@ -31,6 +31,8 @@ struct Shortcuts {
 };
 
 Shortcuts ReadShortcuts();
+std::wstring ReadSeparationKeys();
+bool TsfTraceEnabled();
 
 struct Request {
     unsigned generation = 0;

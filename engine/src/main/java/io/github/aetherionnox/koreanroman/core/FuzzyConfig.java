@@ -85,6 +85,15 @@ public final class FuzzyConfig {
         return enabled(rule.group) && Boolean.TRUE.equals(settings.get(rule.key()));
     }
 
+    @Override public boolean equals(Object other) {
+        return this == other || other instanceof FuzzyConfig config
+                && strength == config.strength && settings.equals(config.settings);
+    }
+
+    @Override public int hashCode() {
+        return 31 * settings.hashCode() + strength.hashCode();
+    }
+
     public static final FuzzyConfig DEFAULT = snapshot(key -> true, Strength.BALANCED);
     public static final FuzzyConfig OFF = snapshot(key -> false, Strength.BALANCED);
 }

@@ -6,6 +6,7 @@
 #endif
 #include <windows.h>
 #include <msctf.h>
+#include <textstor.h>
 #include <ctffunc.h>
 #include <ctfutb.h>
 #include <ocidl.h>
@@ -16,11 +17,14 @@
 
 #include "broker.h"
 #include "panel-navigation.h"
+#include "tsf-commit-policy.h"
 
 #include <algorithm>
 #include <atomic>
 #include <condition_variable>
+#include <cwchar>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <new>
 #include <string_view>
@@ -33,7 +37,7 @@ constexpr GUID ProfileId{0x171d3698, 0x0eb7, 0x4a4e, {0xbd,0x62,0xca,0x66,0x51,0
 constexpr LANGID Korean = MAKELANGID(LANG_KOREAN, SUBLANG_KOREAN);
 constexpr wchar_t DisplayName[] = L"Korean Roman IME";
 constexpr wchar_t WindowClass[] = L"KoreanRomanIME.Candidates.cffd653c";
-constexpr UINT ResponseMessage = WM_APP + 1, TrayMessage = WM_APP + 2;
+constexpr UINT ResponseMessage = WM_APP + 1, TrayMessage = WM_APP + 2, PanelDpiMessage = WM_APP + 3;
 constexpr UINT_PTR RefreshTimer = 1, ModeTimer = 2;
 constexpr GUID SharedModeId{0x82e8181c, 0xd36a, 0x49da, {0xaf,0x44,0x03,0xc2,0xcb,0x68,0x1d,0x9f}};
 constexpr int PageSize = 9;
@@ -58,6 +62,23 @@ public:
         return pointer ? pointer->QueryInterface(__uuidof(U), reinterpret_cast<void**>(value.put())) : E_POINTER;
     }
 };
+
+bool sameContext(ITfContext* a, ITfContext* b) {
+    if (a == b) return true;
+    if (!a || !b) return false;
+    Com<IUnknown> first, second;
+    return SUCCEEDED(a->QueryInterface(IID_IUnknown, reinterpret_cast<void**>(first.put())))
+        && SUCCEEDED(b->QueryInterface(IID_IUnknown, reinterpret_cast<void**>(second.put())))
+        && first.get() == second.get();
+}
+
+void traceEdit(bool enabled, const wchar_t* event, HRESULT result) {
+    if (!enabled) return;
+    wchar_t line[160]{};
+    std::swprintf(line, 160, L"KoreanRomanIME TSF: %ls (HRESULT 0x%08lX)\n", event,
+        static_cast<unsigned long>(result));
+    OutputDebugStringW(line);
+}
 
 class Edit final : public ITfEditSession {
     std::atomic<ULONG> references{1};
@@ -313,6 +334,9 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     bool english = false, jamo = false, shiftTap = false, shiftHeld = false;
     unsigned generation = 0;
     Shortcuts shortcuts;
+    std::wstring separationKeys = L"'";
+    bool tsfTrace = false;
+    std::shared_ptr<std::atomic<unsigned>> focusEpoch = std::make_shared<std::atomic<unsigned>>(0);
     ULONGLONG nextShortcutRead = 0;
     unsigned deferredMenu = 0;
     bool openingMenu = false;
@@ -460,10 +484,12 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         SetTimer(window, ModeTimer, 300, nullptr);
     }
 
-    static bool blocked(ITfContext* target) {
+    static bool blocked(ITfContext* target, bool trace = false) {
         TF_STATUS status{};
-        if (target && SUCCEEDED(target->GetStatus(&status)) && (status.dwDynamicFlags & TF_SD_READONLY))
+        if (target && SUCCEEDED(target->GetStatus(&status)) && (status.dwDynamicFlags & TF_SD_READONLY)) {
+            traceEdit(trace, L"read-only context", TS_E_READONLY);
             return true;
+        }
         Com<ITfCompartmentMgr> compartments;
         if (!target || FAILED(target->QueryInterface(__uuidof(ITfCompartmentMgr),
                 reinterpret_cast<void**>(compartments.put())))) return false;
@@ -475,9 +501,36 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             HRESULT read = compartment->GetValue(&value);
             bool disabled = SUCCEEDED(read) && value.vt == VT_I4 && value.lVal != 0;
             VariantClear(&value);
-            if (disabled) return true;
+            if (disabled) {
+                traceEdit(trace, id == &GUID_COMPARTMENT_KEYBOARD_DISABLED ?
+                    L"keyboard disabled" : L"empty context", S_FALSE);
+                return true;
+            }
         }
         return false;
+    }
+
+    void fallbackAnchor(ITfContext* target) {
+        if (!target) return;
+        Com<ITfContextView> view;
+        HWND viewWindow = nullptr;
+        if (SUCCEEDED(target->GetActiveView(view.put())) && view) view->GetWnd(&viewWindow);
+        GUITHREADINFO gui{sizeof(gui)};
+        DWORD thread = viewWindow ? GetWindowThreadProcessId(viewWindow, nullptr) : GetCurrentThreadId();
+        if (thread && GetGUIThreadInfo(thread, &gui) && gui.hwndCaret
+            && (!viewWindow || viewWindow == gui.hwndCaret || IsChild(viewWindow, gui.hwndCaret))
+            && gui.rcCaret.bottom > gui.rcCaret.top) {
+            MapWindowPoints(gui.hwndCaret, nullptr, reinterpret_cast<POINT*>(&gui.rcCaret), 2);
+            anchor = gui.rcCaret;
+            hasAnchor = true;
+            return;
+        }
+        if (hasAnchor || !view) return;
+        RECT bounds{};
+        if (SUCCEEDED(view->GetScreenExt(&bounds)) && bounds.left < bounds.right && bounds.top < bounds.bottom) {
+            anchor = {bounds.left, bounds.top, bounds.left, bounds.top + 1};
+            hasAnchor = true;
+        }
     }
 
     void position(TfEditCookie cookie, ITfRange* range) {
@@ -530,14 +583,51 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         // Keep this composition's last anchor while its editor has no current layout.
     }
 
-    HRESULT updateText(TfEditCookie cookie, const std::wstring& text, bool finish) {
-        if (popupOnly) {
-            if (!finish || text.empty()) return S_OK;
-            Com<ITfInsertAtSelection> insert;
-            HRESULT result = context.as(insert);
-            return FAILED(result) ? result : insert->InsertTextAtSelection(
-                cookie, TF_IAS_NOQUERY, text.data(), static_cast<LONG>(text.size()), nullptr);
+    static HRESULT insertAtSelection(ITfContext* target, TfEditCookie cookie, const std::wstring& text) {
+        if (text.empty()) return S_OK;
+        Com<ITfInsertAtSelection> insert;
+        HRESULT result = target->QueryInterface(__uuidof(ITfInsertAtSelection), reinterpret_cast<void**>(insert.put()));
+        if (FAILED(result)) return result;
+        result = insert->InsertTextAtSelection(cookie, TF_IAS_NOQUERY, text.data(),
+            static_cast<LONG>(text.size()), nullptr);
+        // Not all text stores expose the same selection API. Only use this
+        // alternative when the first operation declares itself unsupported.
+        if (result != E_NOTIMPL) return result;
+        TF_SELECTION selection{};
+        ULONG read = 0;
+        result = target->GetSelection(cookie, TF_DEFAULT_SELECTION, 1, &selection, &read);
+        if (FAILED(result) || read != 1 || !selection.range) return FAILED(result) ? result : E_FAIL;
+        Com<ITfRange> range;
+        *range.put() = selection.range; // Transfer GetSelection's reference.
+        result = range->SetText(cookie, 0, text.data(), static_cast<LONG>(text.size()));
+        if (SUCCEEDED(result) && SUCCEEDED(range->Collapse(cookie, TF_ANCHOR_END))) {
+            selection.range = range.get();
+            target->SetSelection(cookie, 1, &selection);
         }
+        return result;
+    }
+
+    static HRESULT commitDetached(ITfContext* target, ITfComposition* composition,
+                                  TfEditCookie cookie, const std::wstring& text, bool trace) {
+        if (!composition) return insertAtSelection(target, cookie, text);
+        Com<ITfRange> range;
+        HRESULT result = composition->GetRange(range.put());
+        if (FAILED(result) || !range) return FAILED(result) ? result : E_FAIL;
+        result = range->SetText(cookie, 0, text.data(), static_cast<LONG>(text.size()));
+        if (FAILED(result)) return result;
+        if (SUCCEEDED(range->Collapse(cookie, TF_ANCHOR_END))) {
+            TF_SELECTION selected{};
+            selected.range = range.get();
+            selected.style.ase = TF_AE_NONE;
+            target->SetSelection(cookie, 1, &selected);
+        }
+        traceEdit(trace, L"async EndComposition", composition->EndComposition(cookie));
+        // If EndComposition fails, the text has already been written.
+        return S_OK;
+    }
+
+    HRESULT updateText(TfEditCookie cookie, const std::wstring& text, bool finish) {
+        if (popupOnly) return finish ? insertAtSelection(context.get(), cookie, text) : S_OK;
         Com<ITfRange> range;
         if (composition) {
             HRESULT result = composition->GetRange(range.put());
@@ -557,6 +647,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
                 result = context.as(owner);
                 if (SUCCEEDED(result))
                     result = owner->StartComposition(cookie, range.get(), this, started.put());
+                traceEdit(tsfTrace, L"StartComposition", result);
                 if (FAILED(result) || !started) {
                     // This text store accepts insertion but declines inline
                     // compositions. Keep preedit in our popup and commit through TSF.
@@ -590,39 +681,49 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         if (!finish) position(cookie, range.get());
         if (finish && composition) {
             auto active = std::move(composition);
-            active->EndComposition(cookie);
+            traceEdit(tsfTrace, L"EndComposition", active->EndComposition(cookie));
         }
         return S_OK;
     }
 
     bool replace(const std::wstring& text, bool finish) {
         if (popupOnly && !finish) return true;
+        bool ran = false;
         auto result = edit(context.get(), TF_ES_READWRITE, [&](TfEditCookie cookie) {
+            ran = true;
             return updateText(cookie, text, finish);
         });
+        traceEdit(tsfTrace, finish ? L"sync commit" : L"sync preedit", result);
         if (SUCCEEDED(result)) return true;
-        if (finish && popupOnly && result == TF_E_SYNCHRONOUS && !text.empty() && context && !blocked(context.get())) {
-            // Queue a write only when TSF explicitly denied the synchronous lock.
-            auto target = context;
-            auto owner = manager;
-            auto session = new (std::nothrow) Edit([target, owner, text](TfEditCookie cookie) {
-                Com<ITfDocumentMgr> focused;
-                Com<ITfContext> top;
-                if (!owner || FAILED(owner->GetFocus(focused.put())) || !focused
-                    || FAILED(focused->GetTop(top.put())) || top.get() != target.get() || blocked(target.get()))
-                    return E_FAIL;
-                Com<ITfInsertAtSelection> insert;
-                HRESULT hr = target.as(insert);
-                return FAILED(hr) ? hr : insert->InsertTextAtSelection(cookie, TF_IAS_NOQUERY,
-                    text.data(), static_cast<LONG>(text.size()), nullptr);
-            });
-            if (!session) return false;
-            HRESULT accepted = E_FAIL;
-            HRESULT requested = target->RequestEditSession(client, session, TF_ES_ASYNC | TF_ES_READWRITE, &accepted);
-            session->Release();
-            return SUCCEEDED(requested) && SUCCEEDED(accepted);
-        }
-        return false;
+        auto failure = result == TF_E_SYNCHRONOUS ? ime::CommitFailure::SynchronousLockDenied
+            : result == TS_E_NOLOCK ? ime::CommitFailure::NoLock
+            : result == E_FAIL ? ime::CommitFailure::Unspecified : ime::CommitFailure::Other;
+        if (!finish || !context || (!composition && text.empty())
+            || !ime::retryCommitAsync(failure, ran) || blocked(context.get(), tsfTrace))
+            return false;
+        auto target = context;
+        auto active = composition;
+        auto owner = manager;
+        auto session = new (std::nothrow) Edit([target, active, owner, text, trace = tsfTrace,
+                epoch = focusEpoch, expected = focusEpoch->load()](TfEditCookie cookie) {
+            Com<ITfDocumentMgr> focused;
+            Com<ITfContext> top;
+            if (epoch->load() != expected || !owner || FAILED(owner->GetFocus(focused.put())) || !focused
+                || FAILED(focused->GetTop(top.put())) || !sameContext(top.get(), target.get())
+                || blocked(target.get(), trace)) {
+                traceEdit(trace, L"async commit cancelled (focus changed or editor not writable)", E_ABORT);
+                return E_ABORT;
+            }
+            HRESULT hr = commitDetached(target.get(), active.get(), cookie, text, trace);
+            traceEdit(trace, L"async commit", hr);
+            return hr;
+        });
+        if (!session) return false;
+        HRESULT accepted = E_FAIL;
+        HRESULT requested = target->RequestEditSession(client, session, TF_ES_ASYNC | TF_ES_READWRITE, &accepted);
+        session->Release();
+        traceEdit(tsfTrace, L"queue commit", FAILED(requested) ? requested : accepted);
+        return SUCCEEDED(requested) && accepted == TF_S_ASYNC;
     }
 
     void reset() {
@@ -831,6 +932,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             }
             return S_OK;
         });
+        if (popupOnly && !hasAnchor) fallbackAnchor(context.get());
         refreshPreferences();
         if (wasAnchored != hasAnchor || wasAway != caretAway || !EqualRect(&oldAnchor, &anchor)
             || oldFontSize != shortcuts.fontSize || (hasAnchor && !caretAway && !IsWindowVisible(window)))
@@ -866,7 +968,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         UINT dpi = GetDpiForWindow(window);
         const int scale = dpi ? dpi : 96;
         rowHeight = MulDiv(static_cast<int>(shortcuts.fontSize) + 14, scale, 96);
-        panelHeader = menu ? MulDiv(styleTabs() ? 56 : 28, scale, 96) : 0;
+        panelHeader = menu ? MulDiv(styleTabs() ? 65 : 38, scale, 96) : 0;
         MONITORINFO info{sizeof(info)};
         GetMonitorInfoW(MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST), &info);
         int width = std::min<int>(MulDiv(styleTabs() ? 550 : 375, scale, 96), info.rcWork.right - info.rcWork.left);
@@ -952,11 +1054,14 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             paintedFontSize = fontSize;
         }
         if (menu && paint.rcPaint.top < panelHeader) {
-            const int headingHeight = styleTabs() ? panelHeader / 2 : panelHeader;
-            RECT heading{10, 0, area.right - 9, headingHeight};
-            SetTextColor(canvas, GetSysColor(COLOR_WINDOWTEXT));
+            const int headingHeight = styleTabs() ? MulDiv(38, scale, 96) : panelHeader;
+            const int pad = MulDiv(10, scale, 96);
+            RECT headingArea{0, 0, area.right, headingHeight};
+            FillRect(canvas, &headingArea, GetSysColorBrush(COLOR_BTNFACE));
+            RECT heading{pad, MulDiv(4, scale, 96), area.right - pad, headingHeight};
+            SetTextColor(canvas, GetSysColor(COLOR_BTNTEXT));
             DrawTextW(canvas, styleTabs() ? styleHelp.c_str() : actionHelp.c_str(),
-                      -1, &heading, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+                      -1, &heading, DT_WORDBREAK | DT_END_ELLIPSIS | DT_NOPREFIX);
             if (styleTabs()) {
                 const int count = static_cast<int>(styles.size());
                 for (int i = 0; i < count; ++i) {
@@ -977,8 +1082,8 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             bool active = first + i == selection;
             FillRect(canvas, &row, GetSysColorBrush(active ? COLOR_HIGHLIGHT : COLOR_WINDOW));
             SetTextColor(canvas, GetSysColor(active ? COLOR_HIGHLIGHTTEXT : COLOR_WINDOWTEXT));
-            row.left += 8;
-            row.right -= 7;
+            row.left += MulDiv(8, scale, 96);
+            row.right -= MulDiv(7, scale, 96);
             constexpr UINT style = DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX;
             const auto& option = options[first + i];
             const auto& label = option.label;
@@ -1016,7 +1121,9 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         if (awaiting) return;
         if (y < panelHeader) {
             RECT area{};
-            if (!right && styleTabs() && y >= panelHeader / 2 && GetClientRect(window, &area)
+            UINT dpi = GetDpiForWindow(window);
+            const int headerHeight = MulDiv(38, dpi ? dpi : 96, 96);
+            if (!right && styleTabs() && y >= headerHeight && GetClientRect(window, &area)
                 && x >= 0 && x < area.right) {
                 switchMenuStyle(x * static_cast<int>(styles.size()) / area.right);
             }
@@ -1045,6 +1152,10 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             case WM_ERASEBKGND: return 1; // WM_PAINT draws the background and rows together.
             case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
             case WM_PAINT: service->paint(); return 0;
+            // Re-layout after moving to another monitor, avoiding recursive
+            // SetWindowPos calls inside the DPI notification.
+            case WM_DPICHANGED: PostMessageW(hwnd, PanelDpiMessage, 0, 0); return 0;
+            case PanelDpiMessage: service->showCandidates(); return 0;
             case WM_LBUTTONUP: service->chooseMouse(GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam), false); return 0;
             case WM_RBUTTONUP: service->chooseMouse(GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam), true); return 0;
             case WM_TIMER:
@@ -1091,6 +1202,8 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         auto now = GetTickCount64();
         if (now < nextShortcutRead) return;
         shortcuts = ReadShortcuts();
+        separationKeys = ReadSeparationKeys();
+        tsfTrace = TsfTraceEnabled();
         nextShortcutRead = now + 750;
     }
 
@@ -1111,10 +1224,11 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
 
     bool wants(ITfContext* target, WPARAM key, LPARAM lparam) {
         if (shiftKey(key)) return true;
-        if (target == context.get() && !commandModified() && !caretAway
+        refreshPreferences();
+        if (sameContext(target, context.get()) && !commandModified() && !caretAway
             && (menu || openingMenu || deferredMenu)
             && (key == VK_LEFT || key == VK_RIGHT || key == VK_UP || key == VK_DOWN)) return true;
-        if (blocked(target) || (caretAway && target == context.get())) return false;
+        if (blocked(target, tsfTrace) || (caretAway && sameContext(target, context.get()))) return false;
         if (shortcut(key) == 7) return true;
         if (english) return false;
         if (shortcut(key)) return true;
@@ -1142,8 +1256,11 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             if ((lparam & (1L << 30)) == 0) StartSettings(module);
             return true;
         }
-        if (context && target != context.get()) {
-            if (!finish(rendered)) return false;
+        if (context && !sameContext(target, context.get())) {
+            // This key belongs to the new editor even if the old one refuses
+            // to complete its inline composition. Never write popup text off-focus.
+            if (popupOnly || !finish(rendered)) reset();
+            ++*focusEpoch;
         }
         if (key == VK_CAPITAL && !action) {
             if ((lparam & (1L << 30)) == 0 && (input.empty() || finish(selectedText()))) {
@@ -1152,6 +1269,8 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             }
             return true;
         }
+        if (input.empty() && (key == VK_RETURN || key == VK_ESCAPE || key == VK_BACK || key == VK_SPACE
+                || key == VK_LEFT || key == VK_RIGHT || key == VK_UP || key == VK_DOWN)) return false;
         if (key == VK_ESCAPE) {
             if (menu) {
                 options = std::move(baseOptions);
@@ -1185,7 +1304,10 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         }
         if (key == VK_RETURN) {
             if (awaiting && !menu) { pendingCommit = true; suffix.clear(); return true; }
-            return finish(selectedText());
+            // A failed explicit commit must not pass Enter to the host: it
+            // may be a submit/send key. Keep the composition available to retry.
+            finish(selectedText());
+            return true;
         }
         auto text = character(key, lparam);
         if (text.size() == 1 && text[0] >= L'1' && text[0] <= L'9') {
@@ -1198,7 +1320,8 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             if (!finish(rendered + suffix)) return false;
         }
         bool letter = key >= 'A' && key <= 'Z';
-        bool boundary = !input.empty() && text == L"'";
+        bool boundary = !input.empty() && text.size() == 1
+            && separationKeys.find(text[0]) != std::wstring::npos;
         if (key == VK_BACK || letter || boundary) {
             if (!context) context = Com<ITfContext>(target);
             auto next = input;
@@ -1212,15 +1335,9 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             if (!composition && !popupOnly && !replace(next, false)) {
                 // Some custom text stores reject synchronous preedit or QUERYONLY.
                 // Retain the keystroke in the candidate window; commit through TSF.
-                if (!target || blocked(target)) { reset(); return false; }
+                if (!target || blocked(target, tsfTrace)) { reset(); return false; }
                 popupOnly = true;
-                GUITHREADINFO gui{sizeof(gui)};
-                if (GetGUIThreadInfo(GetCurrentThreadId(), &gui) && gui.hwndCaret) {
-                    POINT point{gui.rcCaret.left, gui.rcCaret.bottom};
-                    ClientToScreen(gui.hwndCaret, &point);
-                    anchor = {point.x, point.y - 1, point.x, point.y};
-                    hasAnchor = true;
-                }
+                fallbackAnchor(target);
             }
             input = next;
             rendered = next;
@@ -1360,8 +1477,9 @@ public:
     }
     HRESULT STDMETHODCALLTYPE OnSetFocus(BOOL foreground) override {
         this->foreground = foreground != FALSE;
-        if (!this->foreground) shiftTap = shiftHeld = false;
         if (!this->foreground) {
+            ++*focusEpoch;
+            shiftTap = shiftHeld = false;
             ShowWindow(window, SW_HIDE);
             removeTrayIcon();
         } else {
@@ -1374,7 +1492,14 @@ public:
     }
     HRESULT STDMETHODCALLTYPE OnSetFocus(ITfDocumentMgr* next, ITfDocumentMgr* previous) override {
         try {
-            if (next != previous && context && (popupOnly || !finish(rendered))) reset();
+            if (next != previous) {
+                Com<ITfContext> top;
+                if (!context || !next || FAILED(next->GetTop(top.put())) || !sameContext(top.get(), context.get())) {
+                    traceEdit(tsfTrace, L"focus context changed", S_OK);
+                    if (context && (popupOnly || !finish(rendered))) reset();
+                    ++*focusEpoch;
+                }
+            }
             syncMode();
             publishConversionMode();
         } catch (...) { reset(); }
@@ -1384,11 +1509,17 @@ public:
     HRESULT STDMETHODCALLTYPE OnUninitDocumentMgr(ITfDocumentMgr*) override { return S_OK; }
     HRESULT STDMETHODCALLTYPE OnPushContext(ITfContext*) override { return S_OK; }
     HRESULT STDMETHODCALLTYPE OnPopContext(ITfContext* popped) override {
-        if (context.get() == popped) reset();
+        if (context && sameContext(context.get(), popped)) {
+            ++*focusEpoch;
+            reset();
+        }
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE OnCompositionTerminated(TfEditCookie, ITfComposition* stopped) override {
-        if (composition.get() == stopped) reset();
+        if (composition.get() == stopped) {
+            traceEdit(tsfTrace, L"host ended composition", S_OK);
+            reset();
+        }
         return S_OK;
     }
 };

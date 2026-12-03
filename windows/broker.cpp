@@ -5,7 +5,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <charconv>
 #include <fstream>
+#include <sstream>
 #include <thread>
 
 using namespace std::chrono_literals;
@@ -191,6 +193,39 @@ Shortcuts ReadShortcuts() {
         return {forms, candidate, settings};
     }
     return keys;
+}
+
+std::wstring ReadSeparationKeys() {
+    constexpr wchar_t defaults[] = L"'";
+    auto user = UserDirectory();
+    if (user.empty()) return defaults;
+    std::ifstream file(user / L"separation-keys.txt");
+    char buffer[257]{};
+    if (!file || !file.getline(buffer, sizeof(buffer))) return defaults;
+    std::istringstream values(buffer);
+    std::string version;
+    if (!(values >> version) || version != "v1") return defaults;
+    std::wstring keys;
+    for (std::string token; values >> token;) {
+        unsigned code = 0;
+        auto parsed = std::from_chars(token.data(), token.data() + token.size(), code, 16);
+        if (token.size() != 4 || parsed.ec != std::errc{} || parsed.ptr != token.data() + token.size()
+            || code < 0x21 || code == 0x7f || (code >= 0xd800 && code <= 0xdfff) || keys.size() >= 32)
+            return defaults;
+        wchar_t text = static_cast<wchar_t>(code);
+        WORD kind{};
+        if (!GetStringTypeW(CT_CTYPE1, &text, 1, &kind) || (kind & (C1_ALPHA | C1_DIGIT | C1_SPACE | C1_CNTRL))
+            || keys.find(text) != std::wstring::npos)
+            return defaults;
+        keys += text;
+    }
+    return keys;
+}
+
+bool TsfTraceEnabled() {
+    auto user = UserDirectory();
+    std::error_code error;
+    return !user.empty() && std::filesystem::is_regular_file(user / L"tsf-trace.enabled", error);
 }
 
 std::filesystem::path ModuleDirectory(HMODULE module) {

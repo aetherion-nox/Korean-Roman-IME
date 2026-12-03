@@ -2,10 +2,14 @@ package io.github.aetherionnox.koreanroman.desktop;
 
 import android.net.Uri;
 import io.github.aetherionnox.koreanroman.core.Conjugator;
+import io.github.aetherionnox.koreanroman.core.FuzzyConfig;
 import io.github.aetherionnox.koreanroman.core.Romanizer;
 import io.github.aetherionnox.koreanroman.dict.DictionaryStore;
 import javax.swing.*;
 import java.awt.BorderLayout;
+import java.awt.Dimension;
+import java.awt.FlowLayout;
+import java.awt.Font;
 import java.awt.GridLayout;
 import java.nio.file.*;
 import java.util.List;
@@ -13,6 +17,7 @@ import java.util.concurrent.Callable;
 import java.util.function.Consumer;
 
 final class Settings {
+    private static final String VERSION = loadVersion();
     private final Engine engine;
     private final DictionaryStore dictionary;
     private JFrame frame;
@@ -35,17 +40,34 @@ final class Settings {
 
     Settings(Engine engine) { this.engine = engine; dictionary = engine.dictionary; }
 
+    private static String loadVersion() {
+        try (var stream = Settings.class.getResourceAsStream("/windows-version.txt")) {
+            if (stream != null) return new String(stream.readAllBytes(), java.nio.charset.StandardCharsets.US_ASCII).strip();
+        } catch (java.io.IOException unavailable) {
+            // An unpackaged developer build may omit the version resource.
+        }
+        return "development";
+    }
+
     void show() {
         if (frame != null) {
             showFrame();
             return;
+        }
+        try {
+            UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
+            SwingUtilities.updateComponentTreeUI(list);
+            SwingUtilities.updateComponentTreeUI(filter);
+        } catch (ReflectiveOperationException | UnsupportedLookAndFeelException unavailable) {
+            // The standard Java look and feel remains available.
         }
         frame = new JFrame();
         Path icon = engine.assets.resolve("ime.png");
         if (Files.isRegularFile(icon)) frame.setIconImage(new ImageIcon(icon.toString()).getImage());
         frame.setDefaultCloseOperation(WindowConstants.HIDE_ON_CLOSE);
         rebuildUi(0);
-        frame.setSize(760, 520);
+        frame.setMinimumSize(new Dimension(630, 470));
+        frame.setSize(850, 620);
         frame.setLocationByPlatform(true);
         showFrame();
         new Timer(750, event -> {
@@ -59,7 +81,7 @@ final class Settings {
         language = UiText.selected(engine.settings);
         JComponent.setDefaultLocale(language.locale);
         frame.setLocale(language.locale);
-        frame.setTitle(t("韩语罗马字输入法设置") + " · Windows v0.1.17");
+        frame.setTitle(t("韩语罗马字输入法设置") + " · Windows v" + VERSION);
         var languages = new JComboBox<>(UiText.values());
         languages.setSelectedItem(language);
         languages.addActionListener(event -> {
@@ -79,10 +101,18 @@ final class Settings {
         tabs.addTab(t("输入与快捷键"), input());
         tabs.addTab(t("候选显示"), appearance());
         tabs.addTab(t("自建词典"), personal());
+        tabs.addTab(t("模糊输入"), fuzzy());
         tabs.setSelectedIndex(tab);
         tabs.addChangeListener(event -> { if (tabs.getSelectedIndex() == 3) refresh(); });
         var content = new JPanel(new BorderLayout());
-        content.add(locale, BorderLayout.NORTH);
+        content.setBorder(BorderFactory.createEmptyBorder(12, 16, 14, 16));
+        var header = new JPanel(new BorderLayout(12, 0));
+        header.setBorder(BorderFactory.createEmptyBorder(0, 4, 10, 0));
+        var heading = new JLabel(t("输入法设置"));
+        heading.setFont(heading.getFont().deriveFont(Font.BOLD, 20f));
+        header.add(heading, BorderLayout.WEST);
+        header.add(locale, BorderLayout.EAST);
+        content.add(header, BorderLayout.NORTH);
         content.add(tabs);
         frame.setContentPane(content);
         refreshDictionary();
@@ -120,7 +150,6 @@ final class Settings {
         toggle(panel, "汉语拼音", "pinyin", true);
         toggle(panel, "外来语原文", "loan", true);
         toggle(panel, "日语读音", "japanese", true);
-        toggle(panel, "模糊匹配", "fuzzy", true);
         toggle(panel, "汉谚混写", "mixed", false);
         var styles = new JComboBox<>(Conjugator.Style.values());
         styles.setRenderer((list, style, index, selected, focus) -> new DefaultListCellRenderer()
@@ -129,6 +158,21 @@ final class Settings {
         styles.addActionListener(event -> engine.settings.put("style", ((Conjugator.Style) styles.getSelectedItem()).name()));
         panel.add(new JLabel(t("默认活用语体")));
         panel.add(styles);
+        panel.add(new JLabel(t("分词符号")));
+        var separators = new JTextField(SeparationKeys.load(engine.home).characters(), 12);
+        separators.setToolTipText(t(SeparationKeys.INVALID));
+        panel.add(separators);
+        button(panel, "保存分词符号", () -> {
+            try {
+                var value = SeparationKeys.parse(separators.getText());
+                value.save(engine.home);
+                separators.setText(value.characters());
+                message(t("分词符号已保存。"));
+            } catch (IllegalArgumentException | java.io.IOException error) {
+                message(language.error(error.getMessage()));
+            }
+        });
+        button(panel, "恢复默认", () -> separators.setText(SeparationKeys.DEFAULT.characters()));
         Shortcuts saved = Shortcuts.load(engine.home);
         var forms = new JTextField(Shortcuts.label(saved.forms()));
         var candidate = new JTextField(Shortcuts.label(saved.candidate()));
@@ -204,10 +248,99 @@ final class Settings {
         return panel;
     }
 
-    private void toggle(JPanel panel, String title, String key, boolean fallback) {
-        var item = new JCheckBox(t(title), engine.settings.getBoolean(key, fallback));
-        item.addActionListener(event -> engine.settings.putBoolean(key, item.isSelected()));
-        panel.add(item);
+    private JPanel fuzzy() {
+        var body = vertical();
+        body.setBorder(BorderFactory.createEmptyBorder(16, 24, 16, 24));
+        body.add(settingCheck("模糊输入总开关", FuzzyConfig.MASTER, true));
+        fuzzyGroup(body, "汉语拼音模糊匹配", FuzzyConfig.PINYIN, group -> rules(group, FuzzyConfig.PINYIN));
+        fuzzyGroup(body, "英语模糊匹配", FuzzyConfig.ENGLISH, group -> {
+            fuzzyGroup(group, "拼写纠错", FuzzyConfig.SPELL, child -> rules(child, FuzzyConfig.SPELL));
+            fuzzyGroup(group, "近似发音匹配", FuzzyConfig.SOUND, child -> rules(child, FuzzyConfig.SOUND));
+            group.add(settingCheck("英美拼写兼容", FuzzyConfig.EQUIVALENTS, true));
+            group.add(settingCheck("模糊前缀匹配", FuzzyConfig.PREFIX, true));
+            var strength = new JComboBox<>(new String[]{t("保守"), t("均衡"), t("宽松")});
+            strength.setSelectedIndex(FuzzyPreferences.strength(engine.settings).ordinal());
+            strength.addActionListener(event -> engine.settings.put(FuzzyPreferences.STRENGTH,
+                    FuzzyConfig.Strength.values()[strength.getSelectedIndex()].name()));
+            var row = new JPanel(new FlowLayout(FlowLayout.LEADING, 8, 2));
+            row.setAlignmentX(0);
+            var label = new JLabel(t("模糊匹配强度"));
+            label.setLabelFor(strength);
+            row.add(label);
+            row.add(strength);
+            group.add(row);
+        });
+        fuzzyGroup(body, "韩语罗马音模糊匹配", FuzzyConfig.KOREAN, group -> rules(group, FuzzyConfig.KOREAN));
+        fuzzyGroup(body, "日语模糊音", FuzzyConfig.JAPANESE, group -> rules(group, FuzzyConfig.JAPANESE));
+        body.add(Box.createVerticalGlue());
+        var pane = new JScrollPane(body);
+        pane.setBorder(null);
+        pane.getVerticalScrollBar().setUnitIncrement(18);
+        var tab = new JPanel(new BorderLayout());
+        tab.add(pane);
+        return tab;
+    }
+
+    private static JPanel vertical() {
+        var panel = new JPanel();
+        panel.setAlignmentX(0);
+        panel.setLayout(new BoxLayout(panel, BoxLayout.Y_AXIS));
+        return panel;
+    }
+
+    private void fuzzyGroup(JPanel parent, String label, String key, Consumer<JPanel> fill) {
+        var section = vertical();
+        section.setBorder(BorderFactory.createEmptyBorder(4, 0, 6, 0));
+        var header = new JPanel(new BorderLayout(10, 0));
+        header.setBorder(BorderFactory.createCompoundBorder(BorderFactory.createMatteBorder(0, 0, 1, 0,
+                UIManager.getColor("Separator.foreground") == null ? java.awt.Color.LIGHT_GRAY :
+                    UIManager.getColor("Separator.foreground")), BorderFactory.createEmptyBorder(3, 8, 3, 8)));
+        header.setAlignmentX(0);
+        var checkbox = settingCheck(label, key, true);
+        header.add(checkbox, BorderLayout.WEST);
+        var disclosure = new JButton(t("展开"));
+        disclosure.getAccessibleContext().setAccessibleDescription(t(label));
+        header.add(disclosure, BorderLayout.EAST);
+        header.setMaximumSize(new Dimension(Integer.MAX_VALUE, header.getPreferredSize().height));
+        var details = vertical();
+        details.setBorder(BorderFactory.createEmptyBorder(6, 18, 4, 0));
+        fill.accept(details);
+        details.setVisible(false);
+        disclosure.addActionListener(event -> {
+            boolean visible = !details.isVisible();
+            details.setVisible(visible);
+            disclosure.setText(t(visible ? "收起" : "展开"));
+            parent.revalidate();
+            parent.repaint();
+        });
+        section.add(header);
+        section.add(details);
+        parent.add(section);
+    }
+
+    private void rules(JPanel panel, String group) {
+        var actions = new JPanel(new FlowLayout(FlowLayout.LEADING, 6, 4));
+        actions.setAlignmentX(0);
+        var rules = new java.util.ArrayList<JCheckBox>();
+        button(actions, "全部开启", () -> rules.forEach(box -> { if (!box.isSelected()) box.doClick(0); }));
+        button(actions, "全部关闭", () -> rules.forEach(box -> { if (box.isSelected()) box.doClick(0); }));
+        panel.add(actions);
+        for (var rule : FuzzyConfig.Rule.values()) if (rule.group.equals(group)) {
+            var box = settingCheck(rule.label, rule.key(), true);
+            rules.add(box);
+            panel.add(box);
+        }
+    }
+
+    private JCheckBox settingCheck(String label, String key, boolean fallback) {
+        var control = new JCheckBox(t(label), engine.settings.getBoolean(key, fallback));
+        control.setAlignmentX(0);
+        control.addActionListener(event -> engine.settings.putBoolean(key, control.isSelected()));
+        return control;
+    }
+
+    private void toggle(JPanel panel, String label, String key, boolean fallback) {
+        panel.add(settingCheck(label, key, fallback));
     }
 
     private JPanel dictionaries() {

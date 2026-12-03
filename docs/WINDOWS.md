@@ -27,6 +27,20 @@ cmake --install out/native --config Release --prefix out/bin
 - GitHub Actions 在 Windows runner 上使用 MSVC x64 构建 TSF DLL 和离线安装程序。已发布的安装包通过了该 runner 的安装、COM/TSF 注册和卸载检查。
 - Windows 11 桌面上实际切换输入法、编辑器内组字、Chrome 地址栏的候选窗位置及面板的键盘和鼠标操作仍待交互验证。初版面向普通 x64 桌面进程，32 位进程、安全桌面、应用容器和触摸键盘未验证。
 
+## Windows v1.0.0
+
+默认分词符号为半角单引号。它在韩语和独立字母模式下分隔正在输入的罗马字：`g'g` 可避免独立字母模式下 `gg` 合成一个紧音。普通输入和英文模式保留标点；连字符不再是默认分词符号。到「输入与快捷键」编辑分词符号，可以同时填写多个标点或留空关闭。配置保存在用户数据目录的 `separation-keys.txt`；旧文件和词典不需要迁移。可在「模糊输入」分别设置拼音、英语拼写和发音、韩语、日语及其细则。
+
+### TSF 兼容性诊断
+
+必要时在 `%LOCALAPPDATA%\KoreanRomanIME` 建立空白文件 `tsf-trace.enabled`，使用 WinDbg 或 DebugView 捕获以 `KoreanRomanIME TSF:` 开头的调试消息。日志只包含事件和返回码，不记录输入内容；移除标记文件即可关闭。若测试微信，请在不发送消息的搜索输入框组字；先确认输入法处于韩语模式。仅完成 Windows CI 构建和注册验证不能证明微信、Chrome、Edge 或记事本中的交互兼容性。
+
+### 构建并发布
+
+产品版本只由 `windows/VERSION` 定义；Java 界面、原生资源、安装程序与 Release 标识以它为准。旧版回环协议号是兼容性标识，不是产品版本。手动运行 `Android and Windows` 工作流时，只有在 `main` 勾选 `publish_windows` 才发布 Windows 正式版。自动跑的 Android 检查不发布 Android。
+
+Windows 沿用原有 GitHub Actions 流程：构建并封装、验证安装和升级（包括旧 DLL 被占用）、检查 COM/TSF 注册并验证卸载。跟此前的 Windows 安装包一样，正式版安装包不带 Authenticode 签名；这一点在 Release 中标明。Android APK 的签名流程不变。Release 附带 SHA-256 校验文件。
+
 ## Windows v0.1.18
 
 活用面板方向键切换复用已加载的活用数据与 GDI 绘图缓冲区。上下移动立即重绘高亮行，左右切换语体在可见行数不变时跳过窗口布局计算；保留原有分页、边界及提交规则。此更新不改变 Android 或共享词典版本。新增原生分页及方向键边界测试；实际桌面交互延迟仍需真机验证。
