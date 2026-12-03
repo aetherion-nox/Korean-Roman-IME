@@ -8,7 +8,10 @@ out = Path('out/android-previews')
 out.mkdir(parents=True, exist_ok=True)
 
 def adb(*args, check=True):
-    return subprocess.run(['adb', *args], check=check, capture_output=True).stdout
+    result=subprocess.run(['adb', *args], capture_output=True, timeout=30)
+    if check and result.returncode:
+        raise RuntimeError(f'adb {args} exited {result.returncode}: {result.stdout.decode(errors="replace")} {result.stderr.decode(errors="replace")}')
+    return result.stdout
 
 def shell(*args, check=True):
     return adb('shell', *args, check=check).decode().strip()
@@ -79,11 +82,23 @@ for command, extra in [
 ]:
     shell('am','broadcast','-a','com.android.systemui.demo','--es','command',command,*extra,check=False)
 
-shell('ime','enable',ime)
-shell('ime','set',ime)
-assert shell('settings','get','secure','default_input_method')==ime
 shell('am','start','-W','-n',pkg+'/.SettingsActivity')
-editor=find(lambda n:n.get('class')=='android.widget.EditText','test editor')
+editor=find(lambda n:n.get('class')=='android.widget.EditText' and n.get('package')==pkg,'official app test editor')
+screenshot('android-app-setup')
+user=shell('am','get-current-user')
+deadline=time.monotonic()+50
+while time.monotonic()<deadline:
+    listed=shell('ime','list','-a','-s','--user',user,check=False)
+    ime=next((line.strip() for line in listed.splitlines() if line.strip().startswith(pkg+'/')),None)
+    if ime:
+        break
+    time.sleep(1)
+if not ime:
+    raise RuntimeError('Released IME was not listed for active Android user '+user+': '+listed)
+shell('ime','enable','--user',user,ime)
+shell('ime','set','--user',user,ime)
+assert shell('settings','--user',user,'get','secure','default_input_method')==ime
+editor=find(lambda n:n.get('class')=='android.widget.EditText' and n.get('package')==pkg,'official app test editor')
 tap(editor)
 button('h')
 type_keys('hanguk')
