@@ -57,6 +57,18 @@ Windows 安装包含 Java 运行时及内置词库，运行时无需联网。设
 
 [国立国语院词典下载页](https://krdict.korean.go.kr/download/downloadPopup) · [标注器词典发布页](https://github.com/aetherion-nox/Korean-Annotator/releases/tag/web-v2.0.2)
 
+### Android 实际输入效果
+
+以下为 Android v1.0.27 的实装截图，点击图片可看原图。
+
+<a href="docs/screenshots/android-roman-to-hangul.png"><img src="docs/screenshots/android-roman-to-hangul.png" width="210" alt="输入 hanguk，候选栏显示 한국"></a>
+<a href="docs/screenshots/android-pinyin-candidates.png"><img src="docs/screenshots/android-pinyin-candidates.png" width="210" alt="输入 jingji，候选栏显示 경제 对应的 經濟"></a>
+<a href="docs/screenshots/android-hanja-origin.png"><img src="docs/screenshots/android-hanja-origin.png" width="210" alt="长按经济候选弹出谚文和词源输出菜单"></a>
+
+1. 输入 `hanguk`，候选栏出现 `한국`。
+2. 输入拼音 `jingji`，可找到 `경제（經濟）`。
+3. 长按该候选，可选择输出谚文、汉字词源，或同时输出两者。
+
 ### 三行候选
 
 相邻候选之间以竖向虚线分隔。可以横向滑动，也可以点候选栏右端的「⌄」，展开多行候选面板。面板内向上滑动查看更多，点「⌃」收起。

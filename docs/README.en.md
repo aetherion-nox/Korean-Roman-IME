@@ -23,6 +23,8 @@ Choose the with-dictionary or without-dictionary APK. Both retain Japanese readi
 
 ## Typing controls
 
+[See Android typing screenshots](../README.md#android-实际输入效果)
+
 Choose the 1959 or 2000 Korean romanization, use separate jamo or strict transliteration, and use the **Split** key to choose a Hangul syllable boundary. Hold a candidate to select its origin or conjugation where available. Use a short tap to commit its default form. Hold backspace to repeat, or drag **↕** to raise the keyboard.
 
 [Data sources and licenses](../README.md#内置数据来源) · [Tests](TEST_RESULTS.md)
