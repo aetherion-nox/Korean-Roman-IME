@@ -13,4 +13,18 @@ constexpr int moveSelection(int selection, int count, int direction, bool menu) 
     return menu ? std::clamp(selection + direction, 0, count - 1)
                 : (selection + (direction > 0 ? 1 : count - 1)) % count;
 }
+
+constexpr int pageCount(int count, int pageSize) {
+    return count > 0 && pageSize > 0 ? 1 + (count - 1) / pageSize : 0;
+}
+constexpr bool canPage(int count, int pageSize, bool korean, bool ready, bool notSeparator) {
+    return korean && ready && notSeparator && pageCount(count, pageSize) > 1;
+}
+constexpr int movePage(int selection, int count, int pageSize, int direction) {
+    const int pages = pageCount(count, pageSize);
+    if (pages <= 1) return selection;
+    const int current = selection / pageSize;
+    const int target = std::clamp(current + (direction > 0 ? 1 : -1), 0, pages - 1);
+    return std::min(count - 1, target * pageSize + selection % pageSize);
+}
 }

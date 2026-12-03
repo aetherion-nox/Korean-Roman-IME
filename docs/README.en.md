@@ -1,8 +1,10 @@
-# Korean Roman IME
+# Korean Roman IME: Hangul keyboard for Windows and Android
 
 [简体中文](../README.md) · [繁體中文](README.zh-Hant.md) · [English](README.en.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-Korean input for Android 7.0 and later, with a Latin QWERTY keyboard and offline dictionary suggestions.
+**Korean Roman IME** is a Korean input method for typing Hangul with Latin letters on a QWERTY keyboard. Type `hanguk`, choose **한국**, and enter it directly in a supported app. Unlike a web romanization converter, it works as a system keyboard; unlike the standard Dubeolsik layout, it takes Korean romanization as input.
+
+**Downloads:** [Windows 11 x64 desktop installer](https://github.com/aetherion-nox/Korean-Roman-IME/releases?q=windows-v) (native Text Services Framework, or TSF) · [Android APKs](https://github.com/aetherion-nox/Korean-Roman-IME/releases/latest) (Android 7.0+, with or without a bundled dictionary). See the [Windows installation and keyboard guide](../README.md#windows-11-x64) for setup and host limitations.
 
 Choose the with-dictionary or without-dictionary APK. Both retain Japanese reading data for use with your own Korean dictionary. Each of the three lookup channels and each of their fuzzy modes has its own switch, enabled by default.
 

@@ -1,8 +1,10 @@
-# 한국어 로마자 입력기
+# 한국어 로마자 입력기 · Korean Roman IME
 
 [简体中文](../README.md) · [繁體中文](README.zh-Hant.md) · [English](README.en.md) · [日本語](README.ja.md) · [한국어](README.ko.md)
 
-Android 7.0 이상에서 쓸 수 있는 한국어 입력기입니다. 라틴 문자 QWERTY 키보드와 오프라인 사전 검색을 제공합니다.
+Korean Roman IME는 Windows와 Android에서 라틴 문자로 **한글**을 입력하는 시스템 입력기입니다. QWERTY 자판에서 `hanguk`을 입력하면 지원되는 앱에 **한국**을 바로 입력할 수 있습니다. 웹 변환기와 달리 복사해서 붙여넣을 필요가 없으며, 두벌식 자판을 외우지 않아도 됩니다. 후보 선택과 사전 검색은 오프라인에서 작동합니다.
+
+**다운로드:** [Windows 11 x64 설치 프로그램](https://github.com/aetherion-nox/Korean-Roman-IME/releases?q=windows-v) (데스크톱용 네이티브 TSF) · [Android APK](https://github.com/aetherion-nox/Korean-Roman-IME/releases/latest) (Android 7.0 이상). Windows 설치 방법과 지원 범위는 [안내 문서](../README.md#windows-11-x64)를 참고하세요.
 
 내장 사전 포함판과 미포함판에서 선택할 수 있습니다. 미포함판에도 일본어 읽기 자료가 있어 직접 가져온 한국어 사전과 함께 사용할 수 있습니다. 세 검색 방식과 각각의 유사음 기능은 따로 켜고 끌 수 있으며, 기본값은 켜짐입니다.
 

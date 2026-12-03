@@ -65,6 +65,8 @@ jobs:
           cmake --build out/native32 --config Release --target KoreanRomanTIP KoreanRomanKeyTest
       - name: Fetch the same dictionary sources used by Android
         shell: bash
+        env:
+          KOREAN_IME_CI_APK_DICTIONARY_FALLBACK: ${{ (github.event_name != 'workflow_dispatch' || !inputs.publish_windows) && '1' || '0' }}
         run: bash scripts/fetch-release-dictionaries.sh out/dictionaries
       - name: Package an offline installer
         run: |

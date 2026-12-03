@@ -334,9 +334,11 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     bool english = false, jamo = false, shiftTap = false, shiftHeld = false;
     unsigned generation = 0;
     Shortcuts shortcuts;
+    CandidatePagingKeys candidatePagingKeys;
     std::wstring separationKeys = L"'";
-    bool tsfTrace = false;
+    bool tsfTrace = false, tracedKeyTest = false, tracedKeyDown = false, tracedBrokerFailure = false;
     std::shared_ptr<std::atomic<unsigned>> focusEpoch = std::make_shared<std::atomic<unsigned>>(0);
+    std::shared_ptr<std::atomic<unsigned>> preeditEpoch = std::make_shared<std::atomic<unsigned>>(0);
     ULONGLONG nextShortcutRead = 0;
     unsigned deferredMenu = 0;
     bool openingMenu = false;
@@ -347,7 +349,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     std::wstring suffix;
     RECT anchor{};
     bool hasAnchor = false;
-    int rowHeight = 36, panelHeader = 0;
+    int rowHeight = 36, panelHeader = 0, panelFooter = 0;
     HFONT candidateFont = nullptr;
     int paintedFontSize = 0;
     RECT popupBounds{};
@@ -607,21 +609,24 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         return result;
     }
 
-    static HRESULT commitDetached(ITfContext* target, ITfComposition* composition,
-                                  TfEditCookie cookie, const std::wstring& text, bool trace) {
-        if (!composition) return insertAtSelection(target, cookie, text);
+    static HRESULT editDetached(ITfContext* target, ITfComposition* composition,
+                                TfEditCookie cookie, const std::wstring& text, bool finish, bool trace) {
+        if (!composition) return finish ? insertAtSelection(target, cookie, text) : E_ABORT;
         Com<ITfRange> range;
         HRESULT result = composition->GetRange(range.put());
         if (FAILED(result) || !range) return FAILED(result) ? result : E_FAIL;
+        // Do not drag the caret back if the user moved it within the same
+        // editor while TSF was waiting for a write lock.
+        const bool followCaret = finish || caretAtCompositionEnd(target, cookie, range.get(), false);
         result = range->SetText(cookie, 0, text.data(), static_cast<LONG>(text.size()));
         if (FAILED(result)) return result;
-        if (SUCCEEDED(range->Collapse(cookie, TF_ANCHOR_END))) {
+        if (followCaret && SUCCEEDED(range->Collapse(cookie, TF_ANCHOR_END))) {
             TF_SELECTION selected{};
             selected.range = range.get();
             selected.style.ase = TF_AE_NONE;
             target->SetSelection(cookie, 1, &selected);
         }
-        traceEdit(trace, L"async EndComposition", composition->EndComposition(cookie));
+        if (finish) traceEdit(trace, L"async EndComposition", composition->EndComposition(cookie));
         // If EndComposition fails, the text has already been written.
         return S_OK;
     }
@@ -688,6 +693,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
 
     bool replace(const std::wstring& text, bool finish) {
         if (popupOnly && !finish) return true;
+        const unsigned revision = ++*preeditEpoch;
         bool ran = false;
         auto result = edit(context.get(), TF_ES_READWRITE, [&](TfEditCookie cookie) {
             ran = true;
@@ -698,36 +704,40 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         auto failure = result == TF_E_SYNCHRONOUS ? ime::CommitFailure::SynchronousLockDenied
             : result == TS_E_NOLOCK ? ime::CommitFailure::NoLock
             : result == E_FAIL ? ime::CommitFailure::Unspecified : ime::CommitFailure::Other;
-        if (!finish || !context || (!composition && text.empty())
-            || !ime::retryCommitAsync(failure, ran) || blocked(context.get(), tsfTrace))
-            return false;
+        const bool retry = finish
+            ? (composition || !text.empty()) && ime::retryCommitAsync(failure, ran)
+            : ime::retryPreeditAsync(failure, ran, static_cast<bool>(composition));
+        if (!retry || !context || blocked(context.get(), tsfTrace)) return false;
         auto target = context;
         auto active = composition;
         auto owner = manager;
-        auto session = new (std::nothrow) Edit([target, active, owner, text, trace = tsfTrace,
-                epoch = focusEpoch, expected = focusEpoch->load()](TfEditCookie cookie) {
+        auto session = new (std::nothrow) Edit([target, active, owner, text, finish, trace = tsfTrace,
+                focus = focusEpoch, expectedFocus = focusEpoch->load(),
+                preedit = preeditEpoch, revision](TfEditCookie cookie) {
             Com<ITfDocumentMgr> focused;
             Com<ITfContext> top;
-            if (epoch->load() != expected || !owner || FAILED(owner->GetFocus(focused.put())) || !focused
+            if (!ime::editStillCurrent(expectedFocus, focus->load(), revision, preedit->load(), finish)
+                || !owner || FAILED(owner->GetFocus(focused.put())) || !focused
                 || FAILED(focused->GetTop(top.put())) || !sameContext(top.get(), target.get())
                 || blocked(target.get(), trace)) {
-                traceEdit(trace, L"async commit cancelled (focus changed or editor not writable)", E_ABORT);
+                traceEdit(trace, finish ? L"async commit cancelled" : L"stale async preedit cancelled", E_ABORT);
                 return E_ABORT;
             }
-            HRESULT hr = commitDetached(target.get(), active.get(), cookie, text, trace);
-            traceEdit(trace, L"async commit", hr);
+            HRESULT hr = editDetached(target.get(), active.get(), cookie, text, finish, trace);
+            traceEdit(trace, finish ? L"async commit" : L"async preedit", hr);
             return hr;
         });
         if (!session) return false;
         HRESULT accepted = E_FAIL;
         HRESULT requested = target->RequestEditSession(client, session, TF_ES_ASYNC | TF_ES_READWRITE, &accepted);
         session->Release();
-        traceEdit(tsfTrace, L"queue commit", FAILED(requested) ? requested : accepted);
+        traceEdit(tsfTrace, finish ? L"queue commit" : L"queue preedit", FAILED(requested) ? requested : accepted);
         return SUCCEEDED(requested) && accepted == TF_S_ASYNC;
     }
 
     void reset() {
         ++generation;
+        ++*preeditEpoch;
         input.clear();
         rendered.clear();
         options.clear();
@@ -762,6 +772,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     }
 
     void refresh() {
+        ++*preeditEpoch;
         if (menu) {
             options = std::move(baseOptions);
             selection = baseSelection;
@@ -821,6 +832,10 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             openingMenu = false;
         auto& answer = envelope->second;
         if (!answer) {
+            if (tsfTrace && !tracedBrokerFailure) {
+                tracedBrokerFailure = true;
+                traceEdit(true, L"broker produced no matching reply", E_FAIL);
+            }
             if (envelope->first.operation == 1 || envelope->first.operation == 8) {
                 if (!fastCandidates) {
                     options.clear();
@@ -972,9 +987,13 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         MONITORINFO info{sizeof(info)};
         GetMonitorInfoW(MonitorFromRect(&anchor, MONITOR_DEFAULTTONEAREST), &info);
         int width = std::min<int>(MulDiv(styleTabs() ? 550 : 375, scale, 96), info.rcWork.right - info.rcWork.left);
-        pageSize = std::clamp(static_cast<int>(info.rcWork.bottom - info.rcWork.top - panelHeader) / rowHeight, 1, PageSize);
+        const int available = static_cast<int>(info.rcWork.bottom - info.rcWork.top - panelHeader);
+        pageSize = std::clamp(available / rowHeight, 1, PageSize);
+        panelFooter = !menu && panel::pageCount(static_cast<int>(options.size()), pageSize) > 1
+            ? MulDiv(24, scale, 96) : 0;
+        if (panelFooter) pageSize = std::clamp((available - panelFooter) / rowHeight, 1, PageSize);
         int visible = visibleRows();
-        int height = rowHeight * visible + panelHeader;
+        int height = rowHeight * visible + panelHeader + panelFooter;
         if (width <= 0 || height <= 0) return;
         int x = std::clamp(static_cast<int>(anchor.left), static_cast<int>(info.rcWork.left),
                            static_cast<int>(info.rcWork.right - width));
@@ -1107,6 +1126,15 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             DrawTextW(canvas, text.c_str(), -1, &row, style);
             if (normal) SelectObject(canvas, normal);
         }
+        if (panelFooter && paint.rcPaint.bottom > area.bottom - panelFooter) {
+            RECT footer{0, area.bottom - panelFooter, area.right, area.bottom};
+            FillRect(canvas, &footer, GetSysColorBrush(COLOR_BTNFACE));
+            SetTextColor(canvas, GetSysColor(COLOR_BTNTEXT));
+            const auto number = std::to_wstring(firstRow() / pageSize + 1)
+                + L" / " + std::to_wstring(panel::pageCount(static_cast<int>(options.size()), pageSize))
+                + L"   ·   " + std::to_wstring(options.size());
+            DrawTextW(canvas, number.c_str(), -1, &footer, DT_SINGLELINE | DT_VCENTER | DT_CENTER | DT_NOPREFIX);
+        }
         SelectObject(canvas, oldFont);
         if (useBuffer) {
             const RECT& dirty = paint.rcPaint;
@@ -1118,7 +1146,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     }
 
     void chooseMouse(int x, int y, bool right) {
-        if (awaiting) return;
+        if (awaiting || y >= panelHeader + visibleRows() * rowHeight) return;
         if (y < panelHeader) {
             RECT area{};
             UINT dpi = GetDpiForWindow(window);
@@ -1173,16 +1201,23 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     }
 
     static std::wstring character(WPARAM key, LPARAM lparam) {
+        if (key == VK_ADD || key == VK_SUBTRACT)
+            return std::wstring(1, key == VK_ADD ? L'+' : L'-');
         if (key >= 'A' && key <= 'Z') {
             bool uppercase = GetKeyState(VK_SHIFT) < 0;
             return std::wstring(1, static_cast<wchar_t>(uppercase ? key : key + (L'a' - L'A')));
         }
         BYTE keyboard[256]{};
-        if (!GetKeyboardState(keyboard)) return {};
         wchar_t text[8]{};
-        int length = ToUnicodeEx(static_cast<UINT>(key), (lparam >> 16) & 0xff,
-                                 keyboard, text, 8, 4, GetKeyboardLayout(0));
-        return length == 1 && text[0] >= L' ' ? std::wstring(text, 1) : L"";
+        HKL layout = GetKeyboardLayout(0);
+        const int length = GetKeyboardState(keyboard)
+            ? ToUnicodeEx(static_cast<UINT>(key), (lparam >> 16) & 0xff, keyboard, text, 8, 4, layout) : 0;
+        if (length == 1 && text[0] >= L' ') return std::wstring(text, 1);
+        // Preserve dead keys/other layouts. Only recover an unshifted hyphen
+        // when Windows independently confirms this layout maps OEM_MINUS to '-'.
+        if (length == 0 && key == VK_OEM_MINUS && GetKeyState(VK_SHIFT) >= 0
+            && MapVirtualKeyExW(VK_OEM_MINUS, MAPVK_VK_TO_CHAR, layout) == L'-') return L"-";
+        return {};
     }
 
     static bool commandModified() {
@@ -1203,6 +1238,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         if (now < nextShortcutRead) return;
         shortcuts = ReadShortcuts();
         separationKeys = ReadSeparationKeys();
+        candidatePagingKeys = ReadPagingKeys();
         tsfTrace = TsfTraceEnabled();
         nextShortcutRead = now + 750;
     }
@@ -1222,6 +1258,28 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         return 0;
     }
 
+    int pagingDirection(WPARAM key, LPARAM lparam) const {
+        const bool ready = foreground && !menu && !awaiting && !updatingInput
+            && !openingMenu && !deferredMenu && window && hasAnchor && !caretAway
+            && !input.empty() && IsWindowVisible(window);
+        if (!panel::canPage(static_cast<int>(options.size()), pageSize, !english, ready, true)) return 0;
+        unsigned binding;
+        if (key == VK_PRIOR || key == VK_NEXT) {
+            if (GetKeyState(VK_SHIFT) < 0) return 0;
+            binding = key == VK_PRIOR ? PageUpBinding : PageDownBinding;
+        } else {
+            if (key >= 'A' && key <= 'Z') return 0;
+            auto text = character(key, lparam);
+            if (text.size() != 1 || separationKeys.find(text.front()) != std::wstring::npos) return 0;
+            binding = text.front();
+        }
+        const int direction = binding == candidatePagingKeys.previous ? -1
+            : binding == candidatePagingKeys.next ? 1 : 0;
+        if (!direction || panel::movePage(selection, static_cast<int>(options.size()), pageSize, direction) == selection)
+            return 0; // No actual page move: leave punctuation to the ordinary composition path.
+        return direction;
+    }
+
     bool wants(ITfContext* target, WPARAM key, LPARAM lparam) {
         if (shiftKey(key)) return true;
         refreshPreferences();
@@ -1234,6 +1292,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         if (shortcut(key)) return true;
         if (key == VK_CAPITAL && !commandModified() && GetKeyState(VK_SHIFT) >= 0) return true;
         if (commandModified() || modifierKey(key)) return false;
+        if (sameContext(target, context.get()) && pagingDirection(key, lparam)) return true;
         if (key >= 'A' && key <= 'Z') return !character(key, lparam).empty();
         if (input.empty()) return false;
         if (key == VK_LEFT || key == VK_RIGHT) return false;
@@ -1283,6 +1342,11 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             return finish(L"");
         }
         if (action) { openMenu(action); return true; }
+        if (const int direction = pagingDirection(key, lparam)) {
+            const int next = panel::movePage(selection, static_cast<int>(options.size()), pageSize, direction);
+            if (next != selection) redrawSelection(std::exchange(selection, next));
+            return true;
+        }
         if (key == VK_LEFT || key == VK_RIGHT) {
             if (styleTabs()) {
                 int next = std::clamp(styleIndex + (key == VK_RIGHT ? 1 : -1), 0, static_cast<int>(styles.size()) - 1);
@@ -1394,6 +1458,7 @@ public:
             window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, WindowClass, DisplayName,
                                      WS_POPUP | WS_BORDER, 0, 0, 1, 1, nullptr, nullptr, module, this);
             if (!window) return HRESULT_FROM_WIN32(GetLastError());
+            refreshPreferences();
             manager = Com<ITfThreadMgr>(owner);
             client = id;
             Com<ITfKeystrokeMgr> keys;
@@ -1403,6 +1468,7 @@ public:
             if (SUCCEEDED(result)) result = keys->AdviseKeyEventSink(client, this, TRUE);
             if (SUCCEEDED(result)) result = events->AdviseSink(__uuidof(ITfThreadMgrEventSink),
                     static_cast<ITfThreadMgrEventSink*>(this), &threadSink);
+            traceEdit(tsfTrace, L"activate and subscribe to TSF", result);
             if (FAILED(result)) { Deactivate(); return result; }
             installModeItem();
             worker.start(window);
@@ -1413,6 +1479,7 @@ public:
 
     HRESULT STDMETHODCALLTYPE Deactivate() override {
         try { if (context) finish(rendered); } catch (...) { }
+        ++*focusEpoch;
         reset();
         worker.stop();
         removeTrayIcon();
@@ -1441,6 +1508,11 @@ public:
         try {
             if (!shiftKey(key)) shiftTap = false;
             *eaten = wants(target, key, flags);
+            if (tsfTrace && !tracedKeyTest && !modifierKey(key)) {
+                tracedKeyTest = true;
+                traceEdit(true, english ? L"first TSF key tested in internal English mode" :
+                    L"first TSF key tested in internal Korean/Jamo mode", *eaten ? S_OK : S_FALSE);
+            }
         } catch (...) { *eaten = FALSE; }
         return S_OK;
     }
@@ -1453,6 +1525,10 @@ public:
                     && !(menu && (key == VK_LEFT || key == VK_RIGHT || key == VK_UP || key == VK_DOWN))
                     && (commandModified() || key == VK_LEFT || key == VK_RIGHT
                         || key == VK_HOME || key == VK_END || key == VK_DELETE)) finish(rendered);
+            if (tsfTrace && !tracedKeyDown && !modifierKey(key)) {
+                tracedKeyDown = true;
+                traceEdit(true, L"first TSF key delivered to the service", *eaten ? S_OK : S_FALSE);
+            }
         } catch (...) { }
         return S_OK;
     }
@@ -1477,6 +1553,7 @@ public:
     }
     HRESULT STDMETHODCALLTYPE OnSetFocus(BOOL foreground) override {
         this->foreground = foreground != FALSE;
+        tracedKeyTest = tracedKeyDown = tracedBrokerFailure = false;
         if (!this->foreground) {
             ++*focusEpoch;
             shiftTap = shiftHeld = false;

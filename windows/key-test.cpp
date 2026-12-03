@@ -33,6 +33,8 @@ int wmain(int argc, wchar_t** argv) {
     bool valid = wants('A') && wants(VK_CAPITAL) && down(VK_CAPITAL);
     valid = valid && wants(VK_SHIFT) && down(VK_SHIFT) && up(VK_SHIFT);
     valid = valid && !wants('A') && !wants(VK_CAPITAL) && !wants(VK_SPACE);
+    valid = valid && !wants(VK_OEM_MINUS) && !wants(VK_SUBTRACT) && !wants(VK_ADD);
+    valid = valid && !down(VK_OEM_MINUS) && !down(VK_SUBTRACT) && !down(VK_ADD);
     valid = valid && wants(VK_SHIFT) && down(VK_SHIFT) && !wants('A') && up(VK_SHIFT);
     valid = valid && !wants('A'); // Shift used with another key keeps English mode.
     valid = valid && wants(VK_SHIFT) && down(VK_SHIFT) && up(VK_SHIFT) && wants('A') && down(VK_CAPITAL);

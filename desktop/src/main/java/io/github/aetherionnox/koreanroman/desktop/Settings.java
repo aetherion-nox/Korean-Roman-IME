@@ -173,6 +173,34 @@ final class Settings {
             }
         });
         button(panel, "恢复默认", () -> separators.setText(SeparationKeys.DEFAULT.characters()));
+        CandidatePagingKeys pageKeys = CandidatePagingKeys.load(engine.home);
+        var previousPage = new JTextField(CandidatePagingKeys.label(pageKeys.previous()), 12);
+        var nextPage = new JTextField(CandidatePagingKeys.label(pageKeys.next()), 12);
+        var previousLabel = new JLabel(t("候选上一页"));
+        previousLabel.setLabelFor(previousPage);
+        var nextLabel = new JLabel(t("候选下一页"));
+        nextLabel.setLabelFor(nextPage);
+        previousPage.setToolTipText(t(CandidatePagingKeys.INVALID));
+        nextPage.setToolTipText(t(CandidatePagingKeys.INVALID));
+        panel.add(previousLabel);
+        panel.add(previousPage);
+        panel.add(nextLabel);
+        panel.add(nextPage);
+        button(panel, "保存翻页键", () -> {
+            try {
+                var value = CandidatePagingKeys.parse(previousPage.getText(), nextPage.getText());
+                value.save(engine.home);
+                previousPage.setText(CandidatePagingKeys.label(value.previous()));
+                nextPage.setText(CandidatePagingKeys.label(value.next()));
+                message(t("候选翻页键已保存。"));
+            } catch (IllegalArgumentException | java.io.IOException error) {
+                message(language.error(error.getMessage()));
+            }
+        });
+        button(panel, "恢复默认", () -> {
+            previousPage.setText(CandidatePagingKeys.label(CandidatePagingKeys.DEFAULT.previous()));
+            nextPage.setText(CandidatePagingKeys.label(CandidatePagingKeys.DEFAULT.next()));
+        });
         Shortcuts saved = Shortcuts.load(engine.home);
         var forms = new JTextField(Shortcuts.label(saved.forms()));
         var candidate = new JTextField(Shortcuts.label(saved.candidate()));

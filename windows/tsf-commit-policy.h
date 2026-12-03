@@ -10,4 +10,14 @@ constexpr bool retryCommitAsync(CommitFailure failure, bool callbackRunningOrRan
     return failure == CommitFailure::SynchronousLockDenied || failure == CommitFailure::NoLock
         || (failure == CommitFailure::Unspecified && !callbackRunningOrRan);
 }
+
+constexpr bool retryPreeditAsync(CommitFailure failure, bool callbackRunningOrRan, bool hasComposition) {
+    return hasComposition && retryCommitAsync(failure, callbackRunningOrRan);
+}
+
+constexpr bool editStillCurrent(unsigned requestedFocus, unsigned currentFocus,
+                                unsigned requestedPreedit, unsigned currentPreedit, bool finish) {
+    // Superseded preedit must never replace newer text or overtake a commit.
+    return requestedFocus == currentFocus && (finish || requestedPreedit == currentPreedit);
+}
 }

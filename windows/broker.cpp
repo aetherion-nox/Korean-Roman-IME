@@ -222,6 +222,26 @@ std::wstring ReadSeparationKeys() {
     return keys;
 }
 
+CandidatePagingKeys ReadPagingKeys() {
+    const auto user = UserDirectory();
+    if (user.empty()) return {};
+    std::ifstream file(user / L"candidate-page-keys.txt");
+    char buffer[32]{};
+    if (!file || !file.getline(buffer, sizeof(buffer))) return {};
+    std::istringstream values(buffer);
+    std::string version, extra;
+    unsigned previous = 0, next = 0;
+    if (!(values >> version >> previous >> next) || version != "v1" || (values >> extra)) return {};
+    auto valid = [](unsigned code) {
+        if (code == PageUpBinding || code == PageDownBinding) return true;
+        if (code < 0x21 || code >= 0x10000 || code == 0x7f || (code >= 0xd800 && code <= 0xdfff)) return false;
+        wchar_t text = static_cast<wchar_t>(code);
+        WORD kind{};
+        return GetStringTypeW(CT_CTYPE1, &text, 1, &kind) && !(kind & (C1_ALPHA | C1_DIGIT | C1_SPACE | C1_CNTRL));
+    };
+    return previous != next && valid(previous) && valid(next) ? CandidatePagingKeys{previous, next} : CandidatePagingKeys{};
+}
+
 bool TsfTraceEnabled() {
     auto user = UserDirectory();
     std::error_code error;
