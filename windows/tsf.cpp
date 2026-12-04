@@ -37,7 +37,7 @@ constexpr GUID ProfileId{0x171d3698, 0x0eb7, 0x4a4e, {0xbd,0x62,0xca,0x66,0x51,0
 constexpr LANGID Korean = MAKELANGID(LANG_KOREAN, SUBLANG_KOREAN);
 constexpr wchar_t DisplayName[] = L"Korean Roman IME";
 constexpr wchar_t WindowClass[] = L"KoreanRomanIME.Candidates.cffd653c";
-constexpr UINT ResponseMessage = WM_APP + 1, PanelDpiMessage = WM_APP + 3;
+constexpr UINT ResponseMessage = WM_APP + 1, PanelDpiMessage = WM_APP + 3, CandidateActionMessage = WM_APP + 4;
 constexpr UINT_PTR RefreshTimer = 1, ModeTimer = 2;
 constexpr GUID SharedModeId{0x82e8181c, 0xd36a, 0x49da, {0xaf,0x44,0x03,0xc2,0xcb,0x68,0x1d,0x9f}};
 constexpr int PageSize = 9;
@@ -303,6 +303,127 @@ private:
     }
 };
 
+// An independent snapshot lets the host retain the element after the
+// composition ends without retaining the text service or its input context.
+class CandidateElement final : public ITfCandidateListUIElementBehavior {
+    std::atomic<ULONG> refs{1};
+    Com<ITfDocumentMgr> document;
+    std::vector<std::wstring> strings;
+    UINT selection = 0;
+    UINT pageSize = PageSize;
+    BOOL shown = TRUE;
+    std::function<void(int)> action;
+    std::function<void()> hide;
+public:
+    CandidateElement(std::function<void(int)> act, std::function<void()> hideWindow)
+        : action(std::move(act)), hide(std::move(hideWindow)) { ++objects; }
+    ~CandidateElement() { --objects; }
+    void detach() { action = {}; hide = {}; document = {}; }
+    void snapshot(ITfDocumentMgr* doc, const std::vector<Option>& choices, int selected, int rows) {
+        document = Com<ITfDocumentMgr>(doc);
+        strings.clear();
+        for (const auto& choice : choices) strings.push_back(choice.output);
+        pageSize = static_cast<UINT>(std::max(1, rows));
+        selection = static_cast<UINT>(std::max(0, selected));
+    }
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** out) override {
+        if (!out) return E_POINTER;
+        *out = nullptr;
+        if (iid != IID_IUnknown && iid != __uuidof(ITfUIElement) &&
+            iid != __uuidof(ITfCandidateListUIElement) &&
+            iid != __uuidof(ITfCandidateListUIElementBehavior)) return E_NOINTERFACE;
+        *out = static_cast<ITfCandidateListUIElementBehavior*>(this);
+        AddRef();
+        return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
+    ULONG STDMETHODCALLTYPE Release() override { ULONG n = --refs; if (!n) delete this; return n; }
+    HRESULT STDMETHODCALLTYPE GetDescription(BSTR* out) override {
+        if (!out) return E_POINTER;
+        *out = SysAllocString(L"Korean Roman IME candidates");
+        return *out ? S_OK : E_OUTOFMEMORY;
+    }
+    HRESULT STDMETHODCALLTYPE GetGUID(GUID* out) override {
+        if (!out) return E_POINTER;
+        *out = GUID{0x8261bed5, 0x8ac7, 0x4bba, {0x81,0x6f,0x68,0x07,0x1d,0x55,0xa6,0x10}};
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE Show(BOOL show) override {
+        shown = show;
+        if (!shown && hide) hide();
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE IsShown(BOOL* out) override {
+        if (!out) return E_POINTER;
+        *out = shown;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetUpdatedFlags(DWORD* out) override {
+        if (!out) return E_POINTER;
+        *out = TF_CLUIE_DOCUMENTMGR | TF_CLUIE_COUNT | TF_CLUIE_SELECTION |
+            TF_CLUIE_STRING | TF_CLUIE_PAGEINDEX | TF_CLUIE_CURRENTPAGE;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetDocumentMgr(ITfDocumentMgr** out) override {
+        if (!out) return E_POINTER;
+        *out = document.get();
+        if (*out) (*out)->AddRef();
+        return *out ? S_OK : E_FAIL;
+    }
+    HRESULT STDMETHODCALLTYPE GetCount(UINT* out) override {
+        if (!out) return E_POINTER;
+        *out = static_cast<UINT>(strings.size());
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetSelection(UINT* out) override {
+        if (!out) return E_POINTER;
+        *out = selection;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetString(UINT index, BSTR* out) override {
+        if (!out) return E_POINTER;
+        *out = nullptr;
+        if (index >= strings.size()) return E_INVALIDARG;
+        *out = SysAllocStringLen(strings[index].data(), static_cast<UINT>(strings[index].size()));
+        return *out ? S_OK : E_OUTOFMEMORY;
+    }
+    HRESULT STDMETHODCALLTYPE GetPageIndex(UINT* indexes, UINT size, UINT* count) override {
+        if (!count) return E_POINTER;
+        *count = static_cast<UINT>((strings.size() + pageSize - 1) / pageSize);
+        if (!indexes) return size ? E_POINTER : S_OK;
+        for (UINT i = 0; i < std::min(size, *count); ++i) indexes[i] = i * pageSize;
+        return size < *count ? S_FALSE : S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE SetPageIndex(UINT* indexes, UINT count) override {
+        if (!indexes && count) return E_POINTER;
+        // The shared navigation engine owns page boundaries.
+        if (count != (strings.size() + pageSize - 1) / pageSize) return E_INVALIDARG;
+        for (UINT i = 0; i < count; ++i) if (indexes[i] != i * pageSize) return E_INVALIDARG;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetCurrentPage(UINT* out) override {
+        if (!out) return E_POINTER;
+        *out = selection / pageSize;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE SetSelection(UINT index) override {
+        if (index >= strings.size()) return E_INVALIDARG;
+        if (!action) return E_FAIL;
+        action(static_cast<int>(index));
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE Finalize() override {
+        if (!action) return E_FAIL;
+        action(-1);
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE Abort() override {
+        if (!action) return E_FAIL;
+        action(-2);
+        return S_OK;
+    }
+};
+
 class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
                           public ITfThreadMgrEventSink, public ITfCompositionSink {
     std::atomic<ULONG> references{1};
@@ -310,6 +431,10 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     Com<ITfLangBarItemMgr> languageBar;
     Com<ModeItem> modeItem;
     Com<ITfCompartment> sharedMode;
+    Com<ITfUIElementMgr> uiManager;
+    Com<CandidateElement> candidateElement;
+    DWORD candidateElementId = TF_INVALID_COOKIE;
+    bool uiLess = false, immersive = false, messageOnly = false;
     bool modeRegistered = false;
     Com<ITfContext> context;
     Com<ITfComposition> composition;
@@ -714,6 +839,42 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         return SUCCEEDED(requested) && accepted == TF_S_ASYNC;
     }
 
+    void endCandidateElement() {
+        if (!candidateElement) return;
+        candidateElement->detach();
+        const DWORD id = std::exchange(candidateElementId, TF_INVALID_COOKIE);
+        if (uiManager && id != TF_INVALID_COOKIE) uiManager->EndUIElement(id);
+        candidateElement = {};
+    }
+
+    bool publishCandidateElement() {
+        if (!uiManager || !context) return false;
+        Com<ITfDocumentMgr> document;
+        if (FAILED(context->GetDocumentMgr(document.put()))) return false;
+        if (!candidateElement) {
+            const unsigned revision = generation;
+            *candidateElement.put() = new (std::nothrow) CandidateElement(
+                [this, revision](int action) {
+                    if (window) PostMessageW(window, CandidateActionMessage, revision, action);
+                }, [this] { if (window) ShowWindow(window, SW_HIDE); });
+            if (!candidateElement) return false;
+            candidateElement->snapshot(document.get(), options, selection, pageSize);
+            BOOL show = TRUE;
+            DWORD id = TF_INVALID_COOKIE;
+            const HRESULT hr = uiManager->BeginUIElement(candidateElement.get(), &show, &id);
+            traceEdit(tsfTrace, L"begin candidate UI element", hr);
+            if (FAILED(hr)) { endCandidateElement(); return false; }
+            candidateElementId = id;
+            if (!show || uiLess || messageOnly) candidateElement->Show(FALSE);
+        } else {
+            candidateElement->snapshot(document.get(), options, selection, pageSize);
+            uiManager->UpdateUIElement(candidateElementId);
+        }
+        BOOL show = TRUE;
+        candidateElement->IsShown(&show);
+        return !show;
+    }
+
     void reset() {
         ++generation;
         ++*preeditEpoch;
@@ -734,6 +895,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         deferredDigit = -1;
         deferredMenu = 0;
         openingMenu = false;
+        endCandidateElement();
         if (window) {
             KillTimer(window, RefreshTimer);
             ShowWindow(window, SW_HIDE);
@@ -752,6 +914,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     }
 
     void refresh() {
+        endCandidateElement();
         ++*preeditEpoch;
         if (menu) {
             options = std::move(baseOptions);
@@ -776,6 +939,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         if (openingMenu) return;
         if (awaiting) { deferredMenu = operation; return; }
         if (options.empty()) return;
+        endCandidateElement();
         openingMenu = true;
         awaiting = true;
         worker.send({++generation, operation == 6 ? ConjugationGrid : CandidateGrid,
@@ -937,7 +1101,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         if (popupOnly && !hasAnchor) fallbackAnchor(context.get());
         refreshPreferences();
         if (wasAnchored != hasAnchor || wasAway != caretAway || !EqualRect(&oldAnchor, &anchor)
-            || oldFontSize != shortcuts.fontSize || (hasAnchor && !caretAway && !IsWindowVisible(window)))
+            || oldFontSize != shortcuts.fontSize || (hasAnchor && !caretAway && !candidateElement && !IsWindowVisible(window)))
             showCandidates();
     }
 
@@ -963,7 +1127,19 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
 
     void showCandidates(bool immediate = false) {
         refreshPreferences();
-        if (!foreground || !hasAnchor || caretAway || options.empty() || input.empty()) {
+        if (!foreground || caretAway || options.empty() || input.empty()) {
+            endCandidateElement();
+            if (IsWindowVisible(window)) ShowWindow(window, SW_HIDE);
+            return;
+        }
+        if (uiLess || immersive || messageOnly) {
+            pageSize = PageSize;
+            if (publishCandidateElement() || uiLess || messageOnly) {
+                if (IsWindowVisible(window)) ShowWindow(window, SW_HIDE);
+                return;
+            }
+        }
+        if (!hasAnchor) {
             if (IsWindowVisible(window)) ShowWindow(window, SW_HIDE);
             return;
         }
@@ -996,7 +1172,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     }
 
     void redrawSelection(int previous) {
-        if (panel::firstRow(previous, pageSize) != firstRow() || !IsWindowVisible(window)) {
+        if (candidateElement || panel::firstRow(previous, pageSize) != firstRow() || !IsWindowVisible(window)) {
             showCandidates(menu);
             return;
         }
@@ -1171,6 +1347,15 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             case WM_TIMER:
                 if (wparam == ModeTimer) service->syncMode();
                 else if (wparam == RefreshTimer) service->tick();
+                return 0;
+            case CandidateActionMessage:
+                if (wparam == service->generation && !service->input.empty() && !service->updatingInput) {
+                    const int action = static_cast<int>(lparam);
+                    if (action == -1) service->finish(service->selectedText());
+                    else if (action == -2) service->finish(L"");
+                    else if (action >= 0 && action < static_cast<int>(service->options.size()))
+                        service->redrawSelection(std::exchange(service->selection, action));
+                }
                 return 0;
             case ResponseMessage: service->onReply(); return 0;
             default: return DefWindowProcW(hwnd, message, wparam, lparam);
@@ -1452,19 +1637,42 @@ public:
 
     HRESULT STDMETHODCALLTYPE Activate(ITfThreadMgr* owner, TfClientId id) override {
         try {
+            manager = Com<ITfThreadMgr>(owner);
+            client = id;
+            refreshPreferences();
+            Com<ITfThreadMgrEx> extended;
+            DWORD flags = 0;
+            if (SUCCEEDED(manager.as(extended)) && SUCCEEDED(extended->GetActiveFlags(&flags))) {
+                uiLess = (flags & TF_TMF_UIELEMENTENABLEDONLY) != 0;
+                immersive = (flags & TF_TMF_IMMERSIVEMODE) != 0;
+                traceEdit(tsfTrace, L"thread activation flags", static_cast<HRESULT>(flags));
+            }
+            manager.as(uiManager);
             WNDCLASSW definition{};
             definition.hInstance = module;
             definition.lpfnWndProc = windowProc;
             definition.lpszClassName = WindowClass;
             definition.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-            if (!RegisterClassW(&definition) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
-                return HRESULT_FROM_WIN32(GetLastError());
-            window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, WindowClass, DisplayName,
-                                     WS_POPUP | WS_BORDER, 0, 0, 1, 1, nullptr, nullptr, module, this);
-            if (!window) return HRESULT_FROM_WIN32(GetLastError());
-            refreshPreferences();
-            manager = Com<ITfThreadMgr>(owner);
-            client = id;
+            if (!RegisterClassW(&definition) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+                const HRESULT hr = HRESULT_FROM_WIN32(GetLastError());
+                Deactivate();
+                return hr;
+            }
+            if (!uiLess)
+                window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, WindowClass, DisplayName,
+                                         WS_POPUP | WS_BORDER, 0, 0, 1, 1, nullptr, nullptr, module, this);
+            if (!window && uiManager) {
+                // Keep async broker replies and timers independent from the popup.
+                window = CreateWindowExW(0, WindowClass, DisplayName, 0,
+                                         0, 0, 0, 0, HWND_MESSAGE, nullptr, module, this);
+                messageOnly = window != nullptr;
+            }
+            if (!window) {
+                const HRESULT hr = HRESULT_FROM_WIN32(GetLastError());
+                traceEdit(tsfTrace, L"create service window", hr);
+                Deactivate();
+                return FAILED(hr) ? hr : E_FAIL;
+            }
             Com<ITfKeystrokeMgr> keys;
             Com<ITfSource> events;
             HRESULT result = manager.as(keys);
@@ -1494,6 +1702,8 @@ public:
         modeRegistered = false;
         languageBar = {};
         sharedMode = {};
+        uiManager = {};
+        uiLess = immersive = messageOnly = false;
         if (window) { DestroyWindow(window); window = nullptr; }
         releasePaintBuffer();
         Com<ITfKeystrokeMgr> keys;
@@ -1561,6 +1771,7 @@ public:
         if (!this->foreground) {
             ++*focusEpoch;
             shiftTap = shiftHeld = false;
+            endCandidateElement();
             ShowWindow(window, SW_HIDE);
         } else {
             syncMode();
@@ -1679,6 +1890,8 @@ HRESULT RegisterProfiles(bool add) {
                 static_cast<ULONG>((ModuleDirectory(module) / L"KoreanRomanTIP.dll").native().size()), 0);
             if (SUCCEEDED(status)) status = categories->RegisterCategory(ServiceId, GUID_TFCAT_TIP_KEYBOARD, ServiceId);
             if (SUCCEEDED(status)) status = categories->RegisterCategory(ServiceId, GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT, ServiceId);
+            if (SUCCEEDED(status)) status = categories->RegisterCategory(ServiceId, GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT, ServiceId);
+            if (SUCCEEDED(status)) status = categories->RegisterCategory(ServiceId, GUID_TFCAT_TIPCAP_UIELEMENTENABLED, ServiceId);
             if (SUCCEEDED(status)) status = categories->RegisterCategory(
                 ServiceId, GUID_TFCAT_TIPCAP_INPUTMODECOMPARTMENT, ServiceId);
             if (SUCCEEDED(status)) status = profiles->EnableLanguageProfileByDefault(ServiceId, Korean, ProfileId, TRUE);
@@ -1686,6 +1899,8 @@ HRESULT RegisterProfiles(bool add) {
         } else if (SUCCEEDED(status)) {
             categories->UnregisterCategory(ServiceId, GUID_TFCAT_TIP_KEYBOARD, ServiceId);
             categories->UnregisterCategory(ServiceId, GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT, ServiceId);
+            categories->UnregisterCategory(ServiceId, GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT, ServiceId);
+            categories->UnregisterCategory(ServiceId, GUID_TFCAT_TIPCAP_UIELEMENTENABLED, ServiceId);
             categories->UnregisterCategory(ServiceId, GUID_TFCAT_TIPCAP_INPUTMODECOMPARTMENT, ServiceId);
             profiles->RemoveLanguageProfile(ServiceId, Korean, ProfileId);
             status = profiles->Unregister(ServiceId);
