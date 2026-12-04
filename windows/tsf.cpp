@@ -1319,13 +1319,15 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         FILE* out = nullptr;
         if (_wfopen_s(&out, file, L"a") || !out) return;
         const auto typed = character(key, flags);
-        std::fprintf(out, "%s vk=%02x flags=%08lx text=%04x settings=%04x,%04x sepMinus=%d sepEquals=%d same=%d fg=%d away=%d waiting=%d updating=%d menu=%d input=%zu options=%zu selection=%d size=%d direction=%d eaten=%d\n",
+        std::fprintf(out, "%s vk=%02x flags=%08lx text=%04x settings=%04x,%04x sepMinus=%d sepEquals=%d same=%d fg=%d away=%d waiting=%d updating=%d menu=%d input=%zu options=%zu selection=%d size=%d direction=%d eaten=%d anchor=%d visible=%d choice=%04x\n",
             step, static_cast<unsigned>(key), static_cast<unsigned long>(flags),
             typed.empty() ? 0u : static_cast<unsigned>(typed[0]),
             candidatePagingKeys.previous, candidatePagingKeys.next,
             separationKeys.find(L'-') != std::wstring::npos, separationKeys.find(L'=') != std::wstring::npos,
             sameContext(target, context.get()), foreground, caretAway, awaiting, updatingInput, menu,
-            input.size(), options.size(), selection, pageSize, pagingDirection(key, flags), eaten);
+            input.size(), options.size(), selection, pageSize, pagingDirection(key, flags), eaten, hasAnchor, IsWindowVisible(window),
+            selection >= 0 && selection < static_cast<int>(options.size()) && !options[selection].output.empty()
+                ? static_cast<unsigned>(options[selection].output[0]) : 0u);
         std::fclose(out);
     }
 

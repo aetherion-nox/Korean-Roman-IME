@@ -50,7 +50,7 @@ function Do-Commit([string]$word, [int[]]$buttons, [string]$step) {
     $edit.Clear()
     Type-Roman $word
     Pump 2200
-    $panel = [NativeQA]::FindWindow('KoreanRomanIME.Candidates.cffd653c', $null)
+    $panel = [NativeQA]::FindWindow('KoreanRomanIME.Candidates.cffd653c', 'Korean Roman IME')
     $visible = [NativeQA]::IsWindowVisible($panel)
     $pending = $edit.Text
     $state = $edit.Text
@@ -92,6 +92,8 @@ try {
     $null = New-Item -ItemType Directory -Path $prefsPath -Force
     $keysPath = Join-Path $prefsPath 'candidate-page-keys.txt'
     $originalKeys = if (Test-Path $keysPath) { [IO.File]::ReadAllBytes($keysPath) } else { $null }
+    $null = Do-Commit 'ga' @() 'warmup'
+    Pump 3500
     foreach ($word in @('ga','han','hak','geon')) {
         $base = Do-Commit $word @() 'first'
         # Explicitly bind PageDown for the positive control; it is not a default.
