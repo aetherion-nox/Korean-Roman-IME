@@ -1,0 +1,46 @@
+name: Publish Windows search preview (one shot)
+
+on:
+  push:
+    branches: [fix/windows-search-tsf-compat]
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  publish-preview:
+    if: github.event.head_commit.message == 'Publish verified Windows v1.0.2 preview 1'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download the verified Windows installer
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-x64-installer
+          run-id: 47303319017
+          github-token: ${{ github.token }}
+          path: dist
+      - name: Publish prerelease from verified source commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=windows-v1.0.2-preview.1
+          sha=cc8e26e11015d9e484058a6a80f41bde0077a29e
+          file=Korean-Roman-IME-Windows-v1.0.2-preview.1-x64-Setup.exe
+          cd dist
+          mv Korean-Roman-IME-Windows-x64-Setup.exe "$file"
+          sha256sum "$file" > "$file.sha256"
+          cat > notes.md <<'EOF'
+          Experimental Windows-only preview based on the Windows 1.0.2 installer version.
+
+          - Removes the separate application notification-area icon; retains native TSF input mode indication.
+          - Uses physical minus/equals keys for candidate paging and gives paging precedence over conflicting legacy separators.
+          - Adds experimental immersive/UIless TSF registration and host candidate list support for Windows Search.
+          - Windows x64/x86 build, native and desktop tests, packaging, and automated installer upgrade checks passed in run 47303319017.
+          - Interactive Windows Search input and restricted AppContainer broker access are not yet verified. This is not a stable release.
+
+          The existing stable Windows release is unchanged. Restart affected apps or sign out after installing if they still load the previous DLL.
+          EOF
+          gh release create "$tag" "$file" "$file.sha256" --repo "$GITHUB_REPOSITORY" --target "$sha" --title "Windows v1.0.2 Preview 1" --notes-file notes.md --prerelease --latest=false
