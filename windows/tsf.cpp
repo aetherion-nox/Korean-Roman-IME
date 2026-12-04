@@ -37,7 +37,7 @@ constexpr GUID ProfileId{0x171d3698, 0x0eb7, 0x4a4e, {0xbd,0x62,0xca,0x66,0x51,0
 constexpr LANGID Korean = MAKELANGID(LANG_KOREAN, SUBLANG_KOREAN);
 constexpr wchar_t DisplayName[] = L"Korean Roman IME";
 constexpr wchar_t WindowClass[] = L"KoreanRomanIME.Candidates.cffd653c";
-constexpr UINT ResponseMessage = WM_APP + 1, TrayMessage = WM_APP + 2, PanelDpiMessage = WM_APP + 3;
+constexpr UINT ResponseMessage = WM_APP + 1, PanelDpiMessage = WM_APP + 3;
 constexpr UINT_PTR RefreshTimer = 1, ModeTimer = 2;
 constexpr GUID SharedModeId{0x82e8181c, 0xd36a, 0x49da, {0xaf,0x44,0x03,0xc2,0xcb,0x68,0x1d,0x9f}};
 constexpr int PageSize = 9;
@@ -192,9 +192,6 @@ public:
         if (sink) sink->OnUpdate(TF_LBI_ICON | TF_LBI_TEXT | TF_LBI_TOOLTIP);
     }
     void detach() { toggle = {}; settingsAction = {}; sink = {}; }
-    bool observed() const { return static_cast<bool>(sink); }
-    const wchar_t* tooltip() const { return Names[mode]; }
-    unsigned currentMode() const { return mode; }
 
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** result) override {
         if (!result) return E_POINTER;
@@ -313,9 +310,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     Com<ITfLangBarItemMgr> languageBar;
     Com<ModeItem> modeItem;
     Com<ITfCompartment> sharedMode;
-    bool modeRegistered = false, trayVisible = false;
-    unsigned trayMode = 0;
-    UINT taskbarCreated = 0;
+    bool modeRegistered = false;
     Com<ITfContext> context;
     Com<ITfComposition> composition;
     TfClientId client = 0;
@@ -368,41 +363,11 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         return FAILED(request) ? request : result;
     }
 
-    void removeTrayIcon() {
-        if (!trayVisible) return;
-        NOTIFYICONDATAW data{sizeof(data)};
-        data.hWnd = window;
-        data.uID = 1;
-        Shell_NotifyIconW(NIM_DELETE, &data);
-        trayVisible = false;
-    }
-
+    // Publish only the native TSF input-mode indicator. A notification-area
+    // icon is a separate shell application icon and must not be used as a fallback.
     void updateModeIcon() {
-        if (!modeItem) return;
-        modeItem->update(english ? (GetKeyState(VK_CAPITAL) & 1 ? 3u : 2u) : jamo ? 1u : 0u);
-        // Some shells do not subscribe to the TSF language bar item. Advertise
-        // a notification icon only while this text service owns the foreground thread.
-        GUITHREADINFO focus{sizeof(focus)};
-        const bool ownsFocus = GetGUIThreadInfo(0, &focus)
-            && focus.hwndFocus
-            ? GetWindowThreadProcessId(focus.hwndFocus, nullptr) == GetCurrentThreadId()
-            : GetWindowThreadProcessId(GetForegroundWindow(), nullptr) == GetCurrentThreadId();
-        if (!foreground || modeItem->observed() || !ownsFocus) {
-            removeTrayIcon();
-            return;
-        }
-        if (trayVisible && trayMode == modeItem->currentMode()) return;
-        NOTIFYICONDATAW data{sizeof(data)};
-        data.hWnd = window;
-        data.uID = 1;
-        data.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE;
-        data.uCallbackMessage = TrayMessage;
-        lstrcpynW(data.szTip, modeItem->tooltip(), static_cast<int>(std::size(data.szTip)));
-        if (FAILED(modeItem->GetIcon(&data.hIcon))) return;
-        if (!trayVisible || !Shell_NotifyIconW(NIM_MODIFY, &data))
-            trayVisible = Shell_NotifyIconW(NIM_ADD, &data) != FALSE;
-        DestroyIcon(data.hIcon);
-        if (trayVisible) trayMode = modeItem->currentMode();
+        if (modeItem)
+            modeItem->update(english ? (GetKeyState(VK_CAPITAL) & 1 ? 3u : 2u) : jamo ? 1u : 0u);
     }
 
     void publishConversionMode() {
@@ -480,7 +445,6 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         *modeItem.put() = new ModeItem([this] { syncMode(); toggleEnglish(); }, [this] { showSettingsMenu(); });
         if (SUCCEEDED(manager.as(languageBar)))
             modeRegistered = SUCCEEDED(languageBar->AddItem(modeItem.get()));
-        taskbarCreated = RegisterWindowMessageW(L"TaskbarCreated");
         syncMode();
         publishConversionMode();
         SetTimer(window, ModeTimer, 300, nullptr);
@@ -1194,11 +1158,6 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         }
         if (!service) return DefWindowProcW(hwnd, message, wparam, lparam);
         try {
-            if (service->taskbarCreated && message == service->taskbarCreated) {
-                service->trayVisible = false;
-                service->updateModeIcon();
-                return 0;
-            }
             switch (message) {
             case WM_ERASEBKGND: return 1; // WM_PAINT draws the background and rows together.
             case WM_MOUSEACTIVATE: return MA_NOACTIVATE;
@@ -1212,10 +1171,6 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             case WM_TIMER:
                 if (wparam == ModeTimer) service->syncMode();
                 else if (wparam == RefreshTimer) service->tick();
-                return 0;
-            case TrayMessage:
-                if (LOWORD(lparam) == WM_RBUTTONUP || LOWORD(lparam) == WM_CONTEXTMENU) service->showSettingsMenu();
-                else if (LOWORD(lparam) == WM_LBUTTONUP) service->toggleEnglish();
                 return 0;
             case ResponseMessage: service->onReply(); return 0;
             default: return DefWindowProcW(hwnd, message, wparam, lparam);
@@ -1272,6 +1227,20 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         shortcuts = ReadShortcuts();
         separationKeys = ReadSeparationKeys();
         candidatePagingKeys = ReadPagingKeys();
+        // Do not allow a configured paging key to enter the Roman buffer.
+        // This also fixes retained hyphen separators on in-place upgrades.
+        for (wchar_t symbol : std::wstring(L"-_=+")) {
+            const auto physical = (symbol == L'-' || symbol == L'_')
+                ? panel::PagingKey::MainMinus : panel::PagingKey::MainPlus;
+            if (panel::pagingBinding(physical, symbol, candidatePagingKeys.previous, candidatePagingKeys.next))
+                separationKeys.erase(std::remove(separationKeys.begin(), separationKeys.end(), symbol), separationKeys.end());
+        }
+        for (unsigned binding : {candidatePagingKeys.previous, candidatePagingKeys.next}) {
+            if (binding < 0x10000) {
+                const auto symbol = static_cast<wchar_t>(binding);
+                separationKeys.erase(std::remove(separationKeys.begin(), separationKeys.end(), symbol), separationKeys.end());
+            }
+        }
         tsfTrace = TsfTraceEnabled();
         nextShortcutRead = now + 750;
     }
@@ -1306,9 +1275,8 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         // must not prevent the standard top-row keys from paging.
         const auto text = character(key, lparam);
         const wchar_t typed = text.size() == 1 ? text.front() : L'\0';
-        const auto separator = typed ? typed : physical == panel::PagingKey::MainMinus ? L'-'
-            : physical == panel::PagingKey::MainPlus ? L'+' : L'\0';
-        if (separator && separationKeys.find(separator) != std::wstring::npos) return 0;
+        // An active paging binding takes precedence over legacy separator
+        // settings (e.g. a retained hyphen from an older installation).
         return panel::pagingBinding(physical, typed, candidatePagingKeys.previous, candidatePagingKeys.next);
     }
 
@@ -1456,7 +1424,6 @@ public:
     TextService() { ++objects; }
     ~TextService() {
         worker.stop();
-        removeTrayIcon();
         if (window) DestroyWindow(window);
         if (candidateFont) DeleteObject(candidateFont);
         releasePaintBuffer();
@@ -1519,7 +1486,6 @@ public:
         ++*focusEpoch;
         reset();
         worker.stop();
-        removeTrayIcon();
         if (modeItem) {
             if (modeRegistered) languageBar->RemoveItem(modeItem.get());
             modeItem->detach();
@@ -1596,7 +1562,6 @@ public:
             ++*focusEpoch;
             shiftTap = shiftHeld = false;
             ShowWindow(window, SW_HIDE);
-            removeTrayIcon();
         } else {
             syncMode();
             if (modeItem) modeItem->notify();
