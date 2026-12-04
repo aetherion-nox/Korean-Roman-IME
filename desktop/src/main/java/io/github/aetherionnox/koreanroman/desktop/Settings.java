@@ -151,6 +151,8 @@ final class Settings {
         toggle(panel, "外来语原文", "loan", true);
         toggle(panel, "日语读音", "japanese", true);
         toggle(panel, "汉谚混写", "mixed", false);
+        // Finish the odd checkbox row before adding paired labels and fields.
+        panel.add(Box.createGlue());
         var styles = new JComboBox<>(Conjugator.Style.values());
         styles.setRenderer((list, style, index, selected, focus) -> new DefaultListCellRenderer()
                 .getListCellRendererComponent(list, style == null ? "" : t(style.label), index, selected, focus));

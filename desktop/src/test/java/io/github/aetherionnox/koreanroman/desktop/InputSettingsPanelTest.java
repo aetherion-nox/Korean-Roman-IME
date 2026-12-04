@@ -48,6 +48,20 @@ public class InputSettingsPanelTest {
         assertEquals(1, resets.size());
         assertFalse(items.stream().anyMatch(c -> c instanceof JButton b && b.getText().startsWith("Save")));
         var field = (JTextField) fields.get(0);
+        SwingUtilities.invokeAndWait(() -> {
+            var grid = field.getParent();
+            grid.setSize(750, 420);
+            grid.doLayout();
+            var labels = java.util.Arrays.stream(grid.getComponents())
+                    .filter(c -> c instanceof javax.swing.JLabel l && l.getLabelFor() instanceof JTextField)
+                    .map(c -> (javax.swing.JLabel)c).toList();
+            assertEquals(5, labels.size());
+            for (var label : labels) {
+                var input = label.getLabelFor();
+                assertEquals(label.getText(), label.getY(), input.getY());
+                assertTrue(label.getText(), label.getX() < input.getX());
+            }
+        });
         SwingUtilities.invokeAndWait(() -> field.setText("Ctrl + Tab"));
         long until = System.nanoTime() + 3_000_000_000L;
         while (Shortcuts.load(home).action() != 265 && System.nanoTime() < until) Thread.sleep(30);
