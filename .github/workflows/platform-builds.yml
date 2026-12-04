@@ -66,7 +66,7 @@ jobs:
       - name: Fetch the same dictionary sources used by Android
         shell: bash
         env:
-          KOREAN_IME_CI_APK_DICTIONARY_FALLBACK: ${{ ((github.event_name == 'workflow_dispatch' && inputs.publish_windows) || (github.ref == 'refs/heads/main' && (github.event_name == 'push' && github.event.head_commit.message == 'Release Windows v1.0.2'))) && '0' || '1' }}
+          KOREAN_IME_CI_APK_DICTIONARY_FALLBACK: ${{ (github.event_name != 'workflow_dispatch' || !inputs.publish_windows) && '1' || '0' }}
         run: bash scripts/fetch-release-dictionaries.sh out/dictionaries
       - name: Package an offline installer
         run: |
@@ -91,8 +91,7 @@ jobs:
           name: windows-x64-installer
           path: out/Korean-Roman-IME-Windows-x64-Setup.exe
   publish-windows:
-    # One-shot automation for the explicitly requested Windows v1.0.2 cut; normal pushes and PRs only build.
-    if: github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.publish_windows) || ((github.event_name == 'push' && github.event.head_commit.message == 'Release Windows v1.0.2') && needs.windows.outputs.version == '1.0.2'))
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_windows
     needs: [windows]
     runs-on: ubuntu-latest
     permissions:
