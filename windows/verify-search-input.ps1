@@ -19,6 +19,9 @@ public static class NativeQA {
     [DllImport("user32")] public static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32", CharSet=CharSet.Unicode)] public static extern IntPtr LoadKeyboardLayout(string layout, uint flags);
     [DllImport("user32")] public static extern IntPtr GetKeyboardLayout(uint thread);
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    [DllImport("input.dll", EntryPoint="InstallLayoutOrTip", ExactSpelling=true, CharSet=CharSet.Unicode)]
+    public static extern bool InstallLayoutOrTip(string profile, uint flags);
     public static int Activate() {
         Guid service = new Guid("F0303CA7-DA96-4EB2-AAE9-9AAD5B668009");
         Guid profile = new Guid("171D3698-0EB7-4A4E-BD62-CA665106AC94");
@@ -64,6 +67,8 @@ function Do-Commit([string]$word, [int[]]$buttons, [string]$step) {
     Write-Host ("PAGING {0} {1}: visible={2} preedit=<{3}> after-key=<{4}> committed=<{5}>" -f $word,$step,$visible,$pending,$state,$value)
     return $value
 }
+$enabled = [NativeQA]::InstallLayoutOrTip('0412:{F0303CA7-DA96-4EB2-AAE9-9AAD5B668009}{171D3698-0EB7-4A4E-BD62-CA665106AC94}', 0)
+Write-Host "Windows API enabled custom TIP for this test user: $enabled"
 $window = New-Object Windows.Window
 $window.Title = 'Korean Roman IME keyboard verification'
 $window.Topmost = $true
@@ -129,11 +134,12 @@ try {
         Tap 32
         Pump 500
         try {
-            $byName = New-Object Windows.Automation.PropertyCondition(
+            $byName = [Windows.Automation.PropertyCondition]::new(
                 [Windows.Automation.AutomationElement]::NameProperty, 'Korean Roman IME')
             $item = [Windows.Automation.AutomationElement]::RootElement.FindFirst(
                 [Windows.Automation.TreeScope]::Descendants, $byName)
-            Write-Host ("SEARCH switcher trial {0}: exact Korean Roman IME label found={1}" -f $i, ($null -ne $item))
+            $itemProcess = if ($item) { (Get-Process -Id $item.Current.ProcessId -ErrorAction SilentlyContinue).ProcessName } else { 'none' }
+            Write-Host ("SEARCH switcher trial {0}: exact Korean Roman IME label found={1} process={2}" -f $i, ($null -ne $item), $itemProcess)
         } finally {
             [NativeQA]::Event(91, 0, $true)
         }
