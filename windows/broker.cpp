@@ -184,15 +184,25 @@ Shortcuts ReadShortcuts() {
     Shortcuts keys;
     if (user.empty()) return keys;
     auto file = std::ifstream(user / L"shortcuts.txt");
-    unsigned forms, candidate, settings;
-    if (file >> forms >> candidate >> settings && forms > 0 && forms <= 0x7ff
-        && candidate > 0 && candidate <= 0x7ff && settings > 0 && settings <= 0x7ff
-        && forms != candidate && candidate != settings && forms != settings) {
-        unsigned size = 26;
-        if (file >> size && size >= 12 && size <= 56) return {forms, candidate, settings, size};
-        return {forms, candidate, settings};
+    std::string first;
+    if (!(file >> first)) return keys;
+    auto valid = [](unsigned key) { return key > 0 && key <= 0x7ff; };
+    unsigned action = VK_SPACE, settings, size = keys.fontSize;
+    if (first == "v2") {
+        if (!(file >> action >> settings) || !valid(action) || !valid(settings) || action == settings) return keys;
+    } else {
+        unsigned forms = 0, candidate;
+        auto conv = std::from_chars(first.data(), first.data() + first.size(), forms);
+        if (conv.ec != std::errc{} || conv.ptr != first.data() + first.size()
+            || !(file >> candidate >> settings) || !valid(forms) || !valid(candidate) || !valid(settings)
+            || forms == candidate || forms == settings || candidate == settings) return keys;
+        if (forms != (ModifierCtrl | ModifierShift | VK_SPACE)) action = forms;
+        else if (candidate != (ModifierCtrl | ModifierAlt | VK_SPACE)) action = candidate;
+        if (action == settings) action = VK_SPACE;
     }
-    return keys;
+    unsigned storedSize;
+    if (file >> storedSize && storedSize >= 12 && storedSize <= 56) size = storedSize;
+    return {action, settings, size};
 }
 
 std::wstring ReadSeparationKeys() {

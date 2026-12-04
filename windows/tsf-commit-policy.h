@@ -1,6 +1,11 @@
 #pragma once
+#include <string_view>
 
 namespace ime {
+constexpr bool samePreedit(bool finishing, bool readSucceeded, std::wstring_view existing, std::wstring_view requested) {
+    return !finishing && readSucceeded && existing == requested;
+}
+
 enum class CommitFailure { SynchronousLockDenied, NoLock, Unspecified, Other };
 
 constexpr bool retryCommitAsync(CommitFailure failure, bool callbackRunningOrRan) {

@@ -158,91 +158,99 @@ final class Settings {
         styles.addActionListener(event -> engine.settings.put("style", ((Conjugator.Style) styles.getSelectedItem()).name()));
         panel.add(new JLabel(t("默认活用语体")));
         panel.add(styles);
-        panel.add(new JLabel(t("分词符号")));
         var separators = new JTextField(SeparationKeys.load(engine.home).characters(), 12);
+        addKeyField(panel, "分词符号", separators);
         separators.setToolTipText(t(SeparationKeys.INVALID));
-        panel.add(separators);
-        button(panel, "保存分词符号", () -> {
-            try {
-                var value = SeparationKeys.parse(separators.getText());
-                value.save(engine.home);
-                separators.setText(value.characters());
-                message(t("分词符号已保存。"));
-            } catch (IllegalArgumentException | java.io.IOException error) {
-                message(language.error(error.getMessage()));
-            }
-        });
-        button(panel, "恢复默认", () -> separators.setText(SeparationKeys.DEFAULT.characters()));
-        CandidatePagingKeys pageKeys = CandidatePagingKeys.load(engine.home);
-        var previousPage = new JTextField(CandidatePagingKeys.label(pageKeys.previous()), 12);
-        var nextPage = new JTextField(CandidatePagingKeys.label(pageKeys.next()), 12);
-        var previousLabel = new JLabel(t("候选上一页"));
-        previousLabel.setLabelFor(previousPage);
-        var nextLabel = new JLabel(t("候选下一页"));
-        nextLabel.setLabelFor(nextPage);
+
+        CandidatePagingKeys paging = CandidatePagingKeys.load(engine.home);
+        var previousPage = new JTextField(CandidatePagingKeys.label(paging.previous()), 12);
+        var nextPage = new JTextField(CandidatePagingKeys.label(paging.next()), 12);
+        addKeyField(panel, "候选上一页", previousPage);
+        addKeyField(panel, "候选下一页", nextPage);
         previousPage.setToolTipText(t(CandidatePagingKeys.INVALID));
         nextPage.setToolTipText(t(CandidatePagingKeys.INVALID));
-        panel.add(previousLabel);
-        panel.add(previousPage);
-        panel.add(nextLabel);
-        panel.add(nextPage);
-        button(panel, "保存翻页键", () -> {
-            try {
-                var value = CandidatePagingKeys.parse(previousPage.getText(), nextPage.getText());
-                value.save(engine.home);
-                previousPage.setText(CandidatePagingKeys.label(value.previous()));
-                nextPage.setText(CandidatePagingKeys.label(value.next()));
-                message(t("候选翻页键已保存。"));
-            } catch (IllegalArgumentException | java.io.IOException error) {
-                message(language.error(error.getMessage()));
-            }
-        });
-        button(panel, "恢复默认", () -> {
-            previousPage.setText(CandidatePagingKeys.label(CandidatePagingKeys.DEFAULT.previous()));
-            nextPage.setText(CandidatePagingKeys.label(CandidatePagingKeys.DEFAULT.next()));
-        });
+
         Shortcuts saved = Shortcuts.load(engine.home);
-        var forms = new JTextField(Shortcuts.label(saved.forms()));
-        var candidate = new JTextField(Shortcuts.label(saved.candidate()));
-        var settings = new JTextField(Shortcuts.label(saved.settings()));
-        panel.add(new JLabel(t("活用／词尾、候选与词源")));
-        var space = new JTextField("Space");
-        space.setEditable(false);
-        panel.add(space);
-        panel.add(new JLabel(t("活用／词尾（备用快捷键）")));
-        panel.add(forms);
-        panel.add(new JLabel(t("候选和词源选项（备用快捷键）")));
-        panel.add(candidate);
-        panel.add(new JLabel(t("打开设置")));
-        panel.add(settings);
-        button(panel, "保存快捷键", () -> {
-            try {
-                var updated = new Shortcuts(Shortcuts.parse(forms.getText()),
-                        Shortcuts.parse(candidate.getText()), Shortcuts.parse(settings.getText()), Shortcuts.load(engine.home).fontSize());
-                updated.save(engine.home);
-                forms.setText(Shortcuts.label(updated.forms()));
-                candidate.setText(Shortcuts.label(updated.candidate()));
-                settings.setText(Shortcuts.label(updated.settings()));
-                message(t("快捷键已保存。"));
-            } catch (IllegalArgumentException | java.io.IOException error) {
-                message(language.error(error.getMessage()));
-            }
-        });
-        button(panel, "填入默认值", () -> {
-            forms.setText(Shortcuts.label(Shortcuts.DEFAULT.forms()));
-            candidate.setText(Shortcuts.label(Shortcuts.DEFAULT.candidate()));
-            settings.setText(Shortcuts.label(Shortcuts.DEFAULT.settings()));
-        });
+        var action = new JTextField(Shortcuts.label(saved.action()), 12);
+        var settings = new JTextField(Shortcuts.label(saved.settings()), 12);
+        action.setName("annotation-action-shortcut");
+        settings.setName("open-settings-shortcut");
+        addKeyField(panel, "活用／词尾、候选与词源", action);
+        addKeyField(panel, "打开设置", settings);
+
+        var status = new JLabel(" ");
+        bindAutosave(status, () -> SeparationKeys.parse(separators.getText()).save(engine.home), separators);
+        bindAutosave(status, () -> CandidatePagingKeys.parse(previousPage.getText(), nextPage.getText())
+                .save(engine.home), previousPage, nextPage);
+        bindAutosave(status, () -> new Shortcuts(Shortcuts.parse(action.getText()), Shortcuts.parse(settings.getText()),
+                Shortcuts.load(engine.home).fontSize()).save(engine.home), action, settings);
+
         var section = new JPanel(new BorderLayout(0, 12));
         section.setBorder(BorderFactory.createEmptyBorder(18, 24, 18, 24));
         var scroll = new JScrollPane(panel);
         scroll.setBorder(null);
         section.add(scroll, BorderLayout.CENTER);
-        section.add(new JLabel("<html>" + t("例如 Ctrl + Shift + Space、Ctrl + Tab、Alt + CapsLock。填写后点保存。")
-                + "<br>" + t("Space：候选操作／活用；Enter：提交；Shift 单按：韩英切换；CapsLock：韩语字母／英文大小写")
-                + "<br>" + t("每种语体同时列出普通形和主语敬语形。") + "</html>"),
-                BorderLayout.SOUTH);
+        var footer = new JPanel(new BorderLayout(0, 6));
+        footer.add(new JLabel("<html>" + t("更改按键后自动保存。例如 Space、Ctrl + Tab、Alt + CapsLock。")
+                + "<br>" + t("Enter：提交；Shift 单按：韩英切换；CapsLock：韩语字母／英文大小写")
+                + "<br>" + t("每种语体同时列出普通形和主语敬语形。") + "</html>"), BorderLayout.NORTH);
+        footer.add(status, BorderLayout.CENTER);
+        var reset = new JButton(t("恢复默认"));
+        reset.setName("reset-input-shortcuts");
+        reset.addActionListener(event -> {
+            separators.setText(SeparationKeys.DEFAULT.characters());
+            previousPage.setText(CandidatePagingKeys.label(CandidatePagingKeys.DEFAULT.previous()));
+            nextPage.setText(CandidatePagingKeys.label(CandidatePagingKeys.DEFAULT.next()));
+            action.setText(Shortcuts.label(Shortcuts.DEFAULT.action()));
+            settings.setText(Shortcuts.label(Shortcuts.DEFAULT.settings()));
+            for (var field : new JTextField[]{separators, nextPage, settings}) field.postActionEvent();
+        });
+        var bottom = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.TRAILING, 0, 0));
+        bottom.add(reset);
+        footer.add(bottom, BorderLayout.SOUTH);
+        section.add(footer, BorderLayout.SOUTH);
         return section;
+    }
+
+    private void addKeyField(JPanel panel, String message, JTextField field) {
+        var label = new JLabel(t(message));
+        label.setLabelFor(field);
+        panel.add(label);
+        panel.add(field);
+    }
+
+    @FunctionalInterface
+    private interface SaveKeys { void run() throws java.io.IOException; }
+
+    private void bindAutosave(JLabel status, SaveKeys save, JTextField... fields) {
+        var timer = new javax.swing.Timer(450, event -> {
+            try {
+                save.run();
+                status.setText(" ");
+            } catch (IllegalArgumentException | java.io.IOException error) {
+                status.setText(language.error(error.getMessage()));
+            }
+        });
+        timer.setRepeats(false);
+        var listener = new javax.swing.event.DocumentListener() {
+            public void insertUpdate(javax.swing.event.DocumentEvent event) { timer.restart(); }
+            public void removeUpdate(javax.swing.event.DocumentEvent event) { timer.restart(); }
+            public void changedUpdate(javax.swing.event.DocumentEvent event) { timer.restart(); }
+        };
+        for (var field : fields) {
+            field.getDocument().addDocumentListener(listener);
+            var flush = (Runnable) () -> {
+                if (timer.isRunning()) {
+                    timer.stop();
+                    timer.getActionListeners()[0].actionPerformed(
+                            new java.awt.event.ActionEvent(field, java.awt.event.ActionEvent.ACTION_PERFORMED, ""));
+                }
+            };
+            field.addActionListener(event -> flush.run());
+            field.addFocusListener(new java.awt.event.FocusAdapter() {
+                @Override public void focusLost(java.awt.event.FocusEvent event) { flush.run(); }
+            });
+        }
     }
 
     private JPanel appearance() {
@@ -266,7 +274,7 @@ final class Settings {
         button(controls, "保存字号", () -> {
             Shortcuts old = Shortcuts.load(engine.home);
             try {
-                new Shortcuts(old.forms(), old.candidate(), old.settings(), slider.getValue()).save(engine.home);
+                new Shortcuts(old.action(), old.settings(), slider.getValue()).save(engine.home);
             } catch (java.io.IOException error) {
                 message(language.error(error.getMessage()));
             }

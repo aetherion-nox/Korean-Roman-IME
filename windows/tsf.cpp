@@ -342,7 +342,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     ULONGLONG nextShortcutRead = 0;
     unsigned deferredMenu = 0;
     bool openingMenu = false;
-    int selection = 0, deferredDigit = -1;
+    int selection = 0, deferredDigit = -1, deferredPage = 0;
     bool menu = false, awaiting = false, pendingCommit = false, foreground = true;
     bool needsRender = false, caretAway = false, popupOnly = false, updatingInput = false;
     bool fastCandidates = false;
@@ -609,12 +609,23 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         return result;
     }
 
+    static bool unchangedPreedit(ITfRange* range, TfEditCookie cookie, const std::wstring& text, bool finish) {
+        if (finish) return false;
+        // An extra code unit distinguishes an exact match from a matching prefix.
+        std::wstring current(text.size() + 1, L'\0');
+        ULONG read = 0;
+        HRESULT result = range->GetText(cookie, 0, current.data(), static_cast<ULONG>(current.size()), &read);
+        return ime::samePreedit(false, SUCCEEDED(result) && read <= current.size(),
+            std::wstring_view(current).substr(0, read), text);
+    }
+
     static HRESULT editDetached(ITfContext* target, ITfComposition* composition,
                                 TfEditCookie cookie, const std::wstring& text, bool finish, bool trace) {
         if (!composition) return finish ? insertAtSelection(target, cookie, text) : E_ABORT;
         Com<ITfRange> range;
         HRESULT result = composition->GetRange(range.put());
         if (FAILED(result) || !range) return FAILED(result) ? result : E_FAIL;
+        if (unchangedPreedit(range.get(), cookie, text, finish)) return S_OK;
         // Do not drag the caret back if the user moved it within the same
         // editor while TSF was waiting for a write lock.
         const bool followCaret = finish || caretAtCompositionEnd(target, cookie, range.get(), false);
@@ -636,7 +647,11 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         Com<ITfRange> range;
         if (composition) {
             HRESULT result = composition->GetRange(range.put());
-            if (FAILED(result)) return result;
+            if (FAILED(result) || !range) return FAILED(result) ? result : E_FAIL;
+            if (unchangedPreedit(range.get(), cookie, text, finish)) {
+                position(cookie, range.get());
+                return S_OK;
+            }
             result = range->SetText(cookie, 0, text.data(), static_cast<LONG>(text.size()));
             if (FAILED(result)) return result;
         } else {
@@ -751,6 +766,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         composition = {};
         pendingCommit = awaiting = menu = hasAnchor = needsRender = popupOnly = updatingInput = false;
         selection = 0;
+        deferredPage = 0;
         deferredDigit = -1;
         deferredMenu = 0;
         openingMenu = false;
@@ -786,6 +802,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         caretAway = false;
         styles.clear();
         fastCandidates = false;
+        deferredPage = 0;
         updatingInput = awaiting = true;
         worker.send({++generation, jamo ? 8u : 1u, input, -1, {}});
     }
@@ -844,6 +861,8 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
                     selection = deferredDigit;
                 }
                 deferredDigit = -1;
+                if (const int direction = std::exchange(deferredPage, 0))
+                    selection = panel::movePage(selection, static_cast<int>(options.size()), pageSize, direction);
                 showCandidates();
             }
             if (pendingCommit) finish(selectedText() + suffix);
@@ -899,7 +918,11 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         }
         if (!partial && deferredDigit >= 0 && deferredDigit < static_cast<int>(options.size()))
             selection = deferredDigit;
-        if (!partial) deferredDigit = -1;
+        if (!partial) {
+            deferredDigit = -1;
+            if (const int direction = std::exchange(deferredPage, 0); direction && !menu && !pendingCommit)
+                selection = panel::movePage(selection, static_cast<int>(options.size()), pageSize, direction);
+        }
         rendered = std::move(answer->composition);
         if (pendingCommit && !partial) {
             if (!finish(selectedText() + suffix)) SetTimer(window, RefreshTimer, 100, nullptr);
@@ -1200,22 +1223,32 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         } catch (...) { return 0; }
     }
 
-    static std::wstring character(WPARAM key, LPARAM lparam) {
+    bool shiftDown() const { return shiftHeld || GetKeyState(VK_SHIFT) < 0; }
+
+    std::wstring character(WPARAM key, LPARAM lparam) const {
         if (key == VK_ADD || key == VK_SUBTRACT)
             return std::wstring(1, key == VK_ADD ? L'+' : L'-');
         if (key >= 'A' && key <= 'Z') {
-            bool uppercase = GetKeyState(VK_SHIFT) < 0;
+            bool uppercase = shiftDown();
             return std::wstring(1, static_cast<wchar_t>(uppercase ? key : key + (L'a' - L'A')));
         }
         BYTE keyboard[256]{};
         wchar_t text[8]{};
         HKL layout = GetKeyboardLayout(0);
-        const int length = GetKeyboardState(keyboard)
+        const bool haveState = GetKeyboardState(keyboard);
+        if (shiftDown()) keyboard[VK_SHIFT] |= 0x80;
+        const int length = haveState
             ? ToUnicodeEx(static_cast<UINT>(key), (lparam >> 16) & 0xff, keyboard, text, 8, 4, layout) : 0;
+        // Some text stores deliver the base OEM key even with Shift held.
+        // Only apply the fallback when the active layout confirms Shift+key means +.
+        if (shiftDown() && key == VK_OEM_PLUS && (length == 0 || (length == 1 && text[0] == L'='))) {
+            const SHORT plus = VkKeyScanExW(L'+', layout);
+            if (plus != -1 && LOBYTE(plus) == key && HIBYTE(plus) == 1) return L"+";
+        }
         if (length == 1 && text[0] >= L' ') return std::wstring(text, 1);
         // Preserve dead keys/other layouts. Only recover an unshifted hyphen
         // when Windows independently confirms this layout maps OEM_MINUS to '-'.
-        if (length == 0 && key == VK_OEM_MINUS && GetKeyState(VK_SHIFT) >= 0
+        if (length == 0 && key == VK_OEM_MINUS && !shiftDown()
             && MapVirtualKeyExW(VK_OEM_MINUS, MAPVK_VK_TO_CHAR, layout) == L'-') return L"-";
         return {};
     }
@@ -1250,22 +1283,19 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         auto chord = static_cast<unsigned>(key);
         if (GetKeyState(VK_CONTROL) < 0) chord |= ModifierCtrl;
         if (GetKeyState(VK_MENU) < 0) chord |= ModifierAlt;
-        if (GetKeyState(VK_SHIFT) < 0) chord |= ModifierShift;
+        if (shiftDown()) chord |= ModifierShift;
         if (chord == shortcuts.settings) return 7;
         if (input.empty()) return 0;
-        if (chord == shortcuts.forms) return 6;
-        if (chord == shortcuts.candidate) return 2;
+        if (!jamo && chord == shortcuts.action) return 2;
         return 0;
     }
 
     int pagingDirection(WPARAM key, LPARAM lparam) const {
-        const bool ready = foreground && !menu && !awaiting && !updatingInput
-            && !openingMenu && !deferredMenu && window && hasAnchor && !caretAway
-            && !input.empty() && IsWindowVisible(window);
-        if (!panel::canPage(static_cast<int>(options.size()), pageSize, !english, ready, true)) return 0;
+        if (english || !foreground || caretAway || input.empty() || menu || openingMenu || deferredMenu)
+            return 0;
         unsigned binding;
         if (key == VK_PRIOR || key == VK_NEXT) {
-            if (GetKeyState(VK_SHIFT) < 0) return 0;
+            if (shiftDown()) return 0;
             binding = key == VK_PRIOR ? PageUpBinding : PageDownBinding;
         } else {
             if (key >= 'A' && key <= 'Z') return 0;
@@ -1273,11 +1303,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             if (text.size() != 1 || separationKeys.find(text.front()) != std::wstring::npos) return 0;
             binding = text.front();
         }
-        const int direction = binding == candidatePagingKeys.previous ? -1
-            : binding == candidatePagingKeys.next ? 1 : 0;
-        if (!direction || panel::movePage(selection, static_cast<int>(options.size()), pageSize, direction) == selection)
-            return 0; // No actual page move: leave punctuation to the ordinary composition path.
-        return direction;
+        return panel::pagingBinding(binding, candidatePagingKeys.previous, candidatePagingKeys.next);
     }
 
     bool wants(ITfContext* target, WPARAM key, LPARAM lparam) {
@@ -1308,7 +1334,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
                 shiftTap = !shiftHeld && !commandModified();
                 shiftHeld = true;
             }
-            return true;
+            return false; // Let the application observe the modifier down.
         }
         unsigned action = shortcut(key);
         if (action == 7) {
@@ -1343,6 +1369,10 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         }
         if (action) { openMenu(action); return true; }
         if (const int direction = pagingDirection(key, lparam)) {
+            if (awaiting || updatingInput) {
+                if (!pendingCommit) deferredPage = direction;
+                return true;
+            }
             const int next = panel::movePage(selection, static_cast<int>(options.size()), pageSize, direction);
             if (next != selection) redrawSelection(std::exchange(selection, next));
             return true;
@@ -1363,8 +1393,9 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             return true;
         }
         if (key == VK_SPACE) {
-            if (!menu && !jamo) openMenu(9);
-            return true;
+            if (menu) return true;
+            if (awaiting) { pendingCommit = true; suffix = L" "; return true; }
+            return finish(selectedText() + L" ");
         }
         if (key == VK_RETURN) {
             if (awaiting && !menu) { pendingCommit = true; suffix.clear(); return true; }
@@ -1543,6 +1574,7 @@ public:
             const bool toggle = shiftTap && !commandModified();
             shiftHeld = shiftTap = false;
             if (toggle) toggleEnglish();
+            *eaten = FALSE; // Deliver the matching key-up to the application.
         }
         return result;
     }

@@ -21,5 +21,16 @@ int main() {
     if (!editStillCurrent(1, 1, 2, 3, true)) return 14;
     if (editStillCurrent(1, 2, 2, 2, true)) return 15;
     if (editStillCurrent(1, 2, 2, 2, false)) return 16;
+    if (!ime::samePreedit(false, true, L"한글", L"한글")) return 17;
+    if (ime::samePreedit(true, true, L"한글", L"한글")) return 18;
+    if (ime::samePreedit(false, false, L"한글", L"한글")) return 19;
+    if (ime::samePreedit(false, true, L"한글!", L"한글")) return 20;
+    if (ime::samePreedit(false, true, L"한굴", L"한글")) return 21;
+    unsigned writes = 0;
+    std::wstring_view host;
+    for (std::wstring_view reply : {std::wstring_view(L"한글"), std::wstring_view(L"한글")}) {
+        if (!ime::samePreedit(false, true, host, reply)) { ++writes; host = reply; }
+    }
+    if (writes != 1) return 22;
     return 0;
 }

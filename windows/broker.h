@@ -24,8 +24,7 @@ struct Reply {
 inline constexpr unsigned CandidateGrid = 12, ConjugationGrid = 13;
 inline constexpr unsigned ModifierCtrl = 0x100, ModifierAlt = 0x200, ModifierShift = 0x400;
 struct Shortcuts {
-    unsigned forms = ModifierCtrl | ModifierShift | VK_SPACE;
-    unsigned candidate = ModifierCtrl | ModifierAlt | VK_SPACE;
+    unsigned action = VK_SPACE;
     unsigned settings = ModifierCtrl | ModifierAlt | VK_OEM_COMMA;
     unsigned fontSize = 26;
 };

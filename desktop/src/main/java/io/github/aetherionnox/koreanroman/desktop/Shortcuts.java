@@ -8,7 +8,7 @@ import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 
-record Shortcuts(int forms, int candidate, int settings, int fontSize) {
+record Shortcuts(int action, int settings, int fontSize) {
     private static final int CTRL = 0x100, ALT = 0x200, SHIFT = 0x400;
     private static final Map<String, Integer> KEYS = new LinkedHashMap<>();
     static {
@@ -22,19 +22,16 @@ record Shortcuts(int forms, int candidate, int settings, int fontSize) {
         for (char key = '0'; key <= '9'; key++) KEYS.put(String.valueOf(key), (int) key);
         for (int i = 1; i <= 12; i++) KEYS.put("F" + i, 0x6f + i);
     }
-    static final Shortcuts DEFAULT = new Shortcuts(CTRL | SHIFT | 0x20, CTRL | ALT | 0x20, CTRL | ALT | 0xbc);
-
-    static final int DEFAULT_FONT = 26;
-
-    Shortcuts(int forms, int candidate, int settings) { this(forms, candidate, settings, DEFAULT_FONT); }
+    static final int DEFAULT_FONT = 26, SPACE = 0x20;
+    private static final int LEGACY_FORMS = CTRL | SHIFT | SPACE, LEGACY_CANDIDATE = CTRL | ALT | SPACE;
+    static final Shortcuts DEFAULT = new Shortcuts(SPACE, CTRL | ALT | 0xbc, DEFAULT_FONT);
 
     Shortcuts {
         if (fontSize < 12 || fontSize > 56) throw new IllegalArgumentException("候选字号须为 12 到 56。");
-        if (forms == candidate || forms == settings || candidate == settings)
-            throw new IllegalArgumentException("三个快捷键必须不同。");
-        validate(forms);
-        validate(candidate);
-        validate(settings);
+        if (action == settings)
+            throw new IllegalArgumentException("两个快捷键必须不同。");
+        validate(action, true);
+        validate(settings, false);
     }
 
     static int parse(String value) {
@@ -60,16 +57,16 @@ record Shortcuts(int forms, int candidate, int settings, int fontSize) {
             }
         }
         int result = flags | key;
-        validate(result);
+        validate(result, true);
         return result;
     }
 
-    private static void validate(int chord) {
+    private static void validate(int chord, boolean allowSpace) {
         int key = chord & 0xff, flags = chord & ~0xff;
         if (!KEYS.containsValue(key) || (flags & ~(CTRL | ALT | SHIFT)) != 0)
             throw new IllegalArgumentException("请选择有效的主键。");
         boolean function = key >= 0x70 && key <= 0x7b;
-        if (!function && flags == 0)
+        if (!function && flags == 0 && !(allowSpace && chord == SPACE))
             throw new IllegalArgumentException("请添加 Ctrl、Alt 或 Shift，以保留主键的日常功能。");
         if (flags == SHIFT && ((key >= '0' && key <= '9') || (key >= 'A' && key <= 'Z')))
             throw new IllegalArgumentException("字母或数字快捷键须包含 Ctrl 或 Alt。");
@@ -91,9 +88,17 @@ record Shortcuts(int forms, int candidate, int settings, int fontSize) {
     static Shortcuts load(Path root) {
         try {
             String[] values = Files.readString(root.resolve("shortcuts.txt")).trim().split("\\s+");
-            if (values.length == 3 || values.length == 4)
-                return new Shortcuts(Integer.parseInt(values[0]), Integer.parseInt(values[1]),
-                        Integer.parseInt(values[2]), values.length == 4 ? Integer.parseInt(values[3]) : DEFAULT_FONT);
+            if (values.length == 4 && values[0].equals("v2"))
+                return new Shortcuts(Integer.parseInt(values[1]), Integer.parseInt(values[2]), Integer.parseInt(values[3]));
+            if (values.length == 3 || values.length == 4) {
+                int forms = Integer.parseInt(values[0]), candidate = Integer.parseInt(values[1]);
+                int settings = Integer.parseInt(values[2]);
+                validate(forms, false);
+                validate(candidate, false);
+                if (forms == candidate || candidate == settings || forms == settings) return DEFAULT;
+                int action = forms != LEGACY_FORMS ? forms : candidate != LEGACY_CANDIDATE ? candidate : SPACE;
+                return new Shortcuts(action, settings, values.length == 4 ? Integer.parseInt(values[3]) : DEFAULT_FONT);
+            }
         } catch (IOException | IllegalArgumentException unavailable) {
             // Use defaults if there is no usable configuration.
         }
@@ -103,7 +108,7 @@ record Shortcuts(int forms, int candidate, int settings, int fontSize) {
     void save(Path root) throws IOException {
         Path temporary = Files.createTempFile(root, "shortcuts-", ".txt");
         try {
-            Files.writeString(temporary, forms + " " + candidate + " " + settings + " " + fontSize + "\n");
+            Files.writeString(temporary, "v2 " + action + " " + settings + " " + fontSize + "\n");
             Files.move(temporary, root.resolve("shortcuts.txt"),
                     StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         } finally {

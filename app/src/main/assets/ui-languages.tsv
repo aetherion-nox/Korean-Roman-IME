@@ -298,7 +298,7 @@ Alt + Tab 已用于 Windows 窗口切换。	Alt + Tab 已用於 Windows 視窗�
 发音与拼写	發音與拼寫	Sound and spelling	発音と綴り	발음과 표기
 拼写优先	拼寫優先	Spelling first	綴り優先	표기 우선
 Space：候选操作／活用；Enter：提交；Shift 单按：韩英切换；CapsLock：韩语字母／英文大小写	Space：候選操作／活用；Enter：提交；Shift 單按：韓英切換；CapsLock：韓語字母／英文大小寫	Space: candidate actions / conjugation; Enter: commit; tap Shift: Korean / English; CapsLock: letters / English case	Space：候補操作・活用；Enter：確定；Shift 単押し：韓英切替；CapsLock：字母・英字大小	Space: 후보 동작·활용; Enter: 확정; Shift 단독: 한영 전환; CapsLock: 자모·영문 대소문자
-活用／词尾、候选与词源	活用／詞尾、候選與詞源	Conjugation, endings & candidate actions	活用・語尾・候補操作	활용·어미·후보 동작
+活用／词尾、候选与词源	活用／詞尾、候選與詞源	Conjugation, endings, candidates and word origins	活用・語尾・候補・語源	활용·어미·후보·어원
 活用／词尾（备用快捷键）	活用／詞尾（備用快捷鍵）	Conjugation / endings (alternate shortcut)	活用・語尾（予備キー）	활용·어미 (보조 단축키)
 候选和词源选项（备用快捷键）	候選和詞源選項（備用快捷鍵）	Candidate and origin actions (alternate shortcut)	候補・語源操作（予備キー）	후보·어원 동작 (보조 단축키)
 显示独立数字行	顯示獨立數字列	Show dedicated number row	数字専用の行を表示	숫자 전용 줄 표시
@@ -313,3 +313,6 @@ Space：候选操作／活用；Enter：提交；Shift 单按：韩英切换；C
 保存翻页键	儲存翻頁鍵	Save paging keys	ページ切替キーを保存	페이지 전환 키 저장
 候选翻页键已保存。	候選翻頁鍵已儲存。	Candidate paging keys saved.	候補一覧のページ切替キーを保存しました。	후보 페이지 전환 키를 저장했습니다.
 请输入两个不同的标点，或使用 PageUp、PageDown。	請輸入兩個不同的標點，或使用 PageUp、PageDown。	Use two distinct punctuation marks or PageUp/PageDown.	異なる記号を二つ入力するか PageUp / PageDown を指定してください。	서로 다른 기호 두 개 또는 PageUp/PageDown을 지정하세요.
+更改按键后自动保存。例如 Space、Ctrl + Tab、Alt + CapsLock。	更改按鍵後自動儲存。例如 Space、Ctrl + Tab、Alt + CapsLock。	Key changes are saved automatically. For example: Space, Ctrl + Tab, or Alt + CapsLock.	キーの変更は自動保存されます。例：Space、Ctrl + Tab、Alt + CapsLock。	키를 바꾸면 자동으로 저장됩니다. 예: Space, Ctrl + Tab, Alt + CapsLock.
+Enter：提交；Shift 单按：韩英切换；CapsLock：韩语字母／英文大小写	Enter：提交；Shift 單按：韓英切換；CapsLock：韓文字母／英文大小寫	Enter: commit. Tap Shift: Korean/English. Caps Lock: Hangul letters/English case.	Enter：確定。Shift 単押し：韓英切替。Caps Lock：ハングル字母／英字大小。	Enter: 확정. Shift 단독: 한영 전환. Caps Lock: 한글 자모/영문 대소문자.
+两个快捷键必须不同。	兩個快速鍵必須不同。	The two shortcuts must be different.	二つのショートカットは別のキーにしてください。	두 단축키는 서로 달라야 합니다.

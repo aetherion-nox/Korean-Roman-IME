@@ -30,4 +30,11 @@ static_assert(!panel::canPage(49, 9, true, false, true));
 static_assert(!panel::canPage(49, 9, true, true, false));
 static_assert(panel::canPage(49, 9, true, true, true));
 
+static_assert(panel::pagingBinding('-', '-', '+') == -1);
+static_assert(panel::pagingBinding('=', '-', '+') == 1);
+static_assert(panel::pagingBinding('+', '-', '+') == 1);
+static_assert(panel::pagingBinding('=', '=', '+') == -1);
+static_assert(panel::pagingBinding('=', '-', ']') == 0);
+static_assert(panel::movePage(0, 9, 9, panel::pagingBinding('=', '-', '+')) == 0);
+
 int main() { return 0; }
