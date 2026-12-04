@@ -17,11 +17,13 @@ public static class NativeQA {
     [DllImport("user32", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hwnd, StringBuilder buffer, int count);
     [DllImport("user32", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
     [DllImport("user32")] public static extern bool IsWindowVisible(IntPtr hwnd);
+    [DllImport("user32", CharSet=CharSet.Unicode)] public static extern IntPtr LoadKeyboardLayout(string layout, uint flags);
+    [DllImport("user32")] public static extern IntPtr GetKeyboardLayout(uint thread);
     public static int Activate() {
         Guid service = new Guid("F0303CA7-DA96-4EB2-AAE9-9AAD5B668009");
         Guid profile = new Guid("171D3698-0EB7-4A4E-BD62-CA665106AC94");
         var mgr = (ITfProfilesQA)Activator.CreateInstance(Type.GetTypeFromCLSID(new Guid("33C53A50-F456-4884-B049-85FD643ECFED")));
-        try { return mgr.ActivateProfile(1, 0x0412, ref service, ref profile, IntPtr.Zero, 0x10000000); }
+        try { return mgr.ActivateProfile(1, 0x0412, ref service, ref profile, IntPtr.Zero, 0x30000005); }
         finally { Marshal.ReleaseComObject(mgr); }
     }
     public static void Event(byte vk, byte scan, bool up) { keybd_event(vk, scan, up ? 2U : 0U, UIntPtr.Zero); }
@@ -78,14 +80,29 @@ $null = [NativeQA]::SetForegroundWindow($handle)
 $null = $edit.Focus()
 Pump 600
 if ([NativeQA]::GetForegroundWindow() -ne $handle -or !$edit.IsKeyboardFocused) { throw 'Test editor could not obtain desktop keyboard focus' }
+$layout = [NativeQA]::LoadKeyboardLayout('00000412', 1)
+Write-Host ('Requested Korean keyboard layout: 0x{0:X}' -f $layout.ToInt64())
 $profileResult = [NativeQA]::Activate()
 Write-Host ('TSF profile ActivateProfile result: 0x{0:X8}' -f $profileResult)
 Pump 1800
+Write-Host ('Current editor layout: 0x{0:X}' -f ([NativeQA]::GetKeyboardLayout(0)).ToInt64())
 $ok = $false
 try {
+    $prefsPath = Join-Path $env:LOCALAPPDATA 'KoreanRomanIME'
+    $null = New-Item -ItemType Directory -Path $prefsPath -Force
+    $keysPath = Join-Path $prefsPath 'candidate-page-keys.txt'
+    $originalKeys = if (Test-Path $keysPath) { [IO.File]::ReadAllBytes($keysPath) } else { $null }
     foreach ($word in @('ga','han','hak','geon')) {
         $base = Do-Commit $word @() 'first'
-        $page = Do-Commit $word @(34) 'PageDown control'
+        # Explicitly bind PageDown for the positive control; it is not a default.
+        [IO.File]::WriteAllText($keysPath, "v1 45 65537`n")
+        Pump 850
+        try { $page = Do-Commit $word @(34) 'PageDown control' }
+        finally {
+            if ($null -eq $originalKeys) { Remove-Item $keysPath -ErrorAction SilentlyContinue }
+            else { [IO.File]::WriteAllBytes($keysPath, [byte[]]$originalKeys) }
+        }
+        Pump 850
         if ($base -notmatch '[\uAC00-\uD7A3\u3400-\u9FFF]' -or $page -eq $base -or $page -match '[0-9]') { continue }
         $equals = Do-Commit $word @(187) 'unshifted equals'
         $prev = Do-Commit $word @(187,189) 'unshifted equals then minus'
