@@ -8,6 +8,7 @@ on:
         type: boolean
         default: false
   push:
+    branches-ignore: [qa/windows-real-input-20261204]
   pull_request:
 
 permissions:

@@ -1,4 +1,4 @@
-name: Verify installed Windows IME with system keystrokes
+name: Verify installed Windows IME in Chrome
 on:
   push:
     branches: [qa/windows-real-input-20261204]
@@ -19,7 +19,14 @@ jobs:
           run-id: 47276280702
           github-token: ${{ github.token }}
           path: out/baseline
-      - name: Install and drive the Windows desktop editor and taskbar Search
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Build the same native code with test-only traces
+        run: |
+          cmake -S windows -B out/trace -A x64
+          cmake --build out/trace --config Release --target KoreanRomanTIP
+      - name: Install and drive the Chrome and Yahoo Japan
         shell: pwsh
         run: |
           $list = Get-WinUserLanguageList
@@ -32,9 +39,15 @@ jobs:
           $app = Start-Process $installer '/S' -PassThru
           if (!$app.WaitForExit(90000) -or $app.ExitCode -ne 0) { throw 'Baseline installation failed' }
           try {
-            powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File windows/verify-search-input.ps1
+            $payload = (Get-ItemProperty 'HKLM:\Software\KoreanRomanIME').PayloadDir
+            Copy-Item out/trace/Release/KoreanRomanTIP.dll (Join-Path $payload 'KoreanRomanTIP.dll') -Force
+            $env:KOREAN_IME_PAGING_QA_LOG = Join-Path $env:RUNNER_TEMP 'installed-ime-paging.log'
+            powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File windows/verify-chrome-paging.ps1
             if ($LASTEXITCODE -ne 0) { throw "Interactive test exit code $LASTEXITCODE" }
           } finally {
+            if (Test-Path $env:KOREAN_IME_PAGING_QA_LOG) {
+              Get-Content $env:KOREAN_IME_PAGING_QA_LOG | Where-Object { $_ -match 'CASE_BEGIN|CASE_END|vk=(bb|bd|22|21|3d|31|e5)' }
+            }
             $app = Get-ItemProperty 'HKLM:\Software\KoreanRomanIME'
             Start-Process (Join-Path $app.InstallDir 'Uninstall.exe') '/S' -Wait
           }
