@@ -9,6 +9,22 @@ public final class Hangul {
     private Hangul() {}
 
     public static boolean isSyllable(int c) { return c >= FIRST && c <= 0xD7A3; }
+
+    /** Compatibility jamo (ㄱ..ㅣ) or modern jamo (ᄀ..ᆡ). */
+    public static boolean isJamo(int c) {
+        return (c >= 0x3131 && c <= 0x318E) || (c >= 0x1100 && c <= 0x11FF);
+    }
+
+    /** True when every code point is a bare jamo letter (no syllables). */
+    public static boolean isJamoOnly(String text) {
+        if (text == null || text.isEmpty()) return false;
+        for (int i = 0; i < text.length(); ) {
+            int cp = text.codePointAt(i);
+            if (!isJamo(cp)) return false;
+            i += Character.charCount(cp);
+        }
+        return true;
+    }
     public static int initial(char c) { return (c - FIRST) / (21 * 28); }
     public static int vowel(char c) { return (c - FIRST) / 28 % 21; }
     public static int coda(char c) { return (c - FIRST) % 28; }

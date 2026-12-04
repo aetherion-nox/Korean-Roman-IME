@@ -48,6 +48,9 @@ public final class Candidates {
         }
         for (DictionaryStore.Hit hit : hits) {
             Candidate item = hit.candidate();
+            // Letter-name dictionary rows (ㄲ from "ssanggiyeok", ㄴ from "nieun", …)
+            // belong in jamo mode, not ordinary Hangul composition.
+            if (item.segments().isEmpty() && Hangul.isJamoOnly(item.word())) continue;
             if (!(item.segments().isEmpty() && pinnedWords.contains(item.word())))
                 rows.add(new Row(item, hit.badges()));
         }

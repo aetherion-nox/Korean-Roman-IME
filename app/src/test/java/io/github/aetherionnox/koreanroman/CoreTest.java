@@ -29,6 +29,21 @@ public final class CoreTest {
         }
     }
 
+    @Test public void bareJamoDictionaryHitsStayOutOfOrdinaryCandidates() {
+        assertTrue(Hangul.isJamoOnly("ㄲ"));
+        assertTrue(Hangul.isJamoOnly("ㄴㄸ"));
+        assertFalse(Hangul.isJamoOnly("아"));
+        assertFalse(Hangul.isJamoOnly("한국"));
+        var hits = List.of(
+                new io.github.aetherionnox.koreanroman.dict.DictionaryStore.Hit(
+                        Candidate.plain("ㄲ"), true, 0, List.of()),
+                new io.github.aetherionnox.koreanroman.dict.DictionaryStore.Hit(
+                        Candidate.plain("아"), true, 0, List.of()));
+        var rows = io.github.aetherionnox.koreanroman.dict.Candidates.rows("a", "아", hits);
+        assertEquals(List.of("아", "a"),
+                rows.stream().map(row -> row.candidate().word()).toList());
+    }
+
     @Test public void rrMechanicsAndPronunciationAliasesStaySeparate() {
         assertEquals("한국", Romanizer.compose("hanguk", RR));
         assertEquals("한국", Romanizer.compose("han-gug", MOE));

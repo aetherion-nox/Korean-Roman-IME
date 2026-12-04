@@ -1,5 +1,16 @@
 # Changelog
 
+## Windows 1.0.5
+
+- Keep bare Hangul jamo out of ordinary Korean-mode candidates for short roman input such as `a` / `eu`.
+- Use prefix matching for short roman needles so letter-name keys are not substring hits.
+- Filter standalone jamo dictionary rows from the normal candidate list.
+
+## Windows 1.0.4
+
+- Remove the dictionary-engine system tray icon; open settings from the hotkey, Start menu, or IME configuration entry.
+- Keep the language-bar mode control out of the notification area and expose settings through `ITfFnConfigure`.
+
 ## Windows 1.0.2
 
 - Avoid rewriting identical TSF preedit text when fast and full candidate responses agree, reducing redundant redraws.

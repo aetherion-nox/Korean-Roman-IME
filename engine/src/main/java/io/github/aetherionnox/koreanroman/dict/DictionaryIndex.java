@@ -1013,15 +1013,18 @@ final class DictionaryIndex implements AutoCloseable {
         }
         for (Key input : probes) {
             String kind = Integer.toString(input.source().ordinal()), needle = input.text();
-            String terms = hasSpellingIndex && !exactOnly ? FuzzyLookup.containsTerms(input.source().ordinal(), needle) : "";
-            if (spellingPending && !exactOnly) {
-                // Background import serves indexed prefixes without running an infix scan.
+            // Short roman needles like "a"/"eu" must not infix-match letter names
+            // (ssanggiyeok, nieun, …) or half the dictionary.
+            boolean shortNeedle = needle.length() < 3;
+            String terms = hasSpellingIndex && !exactOnly && !shortNeedle
+                    ? FuzzyLookup.containsTerms(input.source().ordinal(), needle) : "";
+            if ((spellingPending || shortNeedle || terms.isEmpty()) && !exactOnly) {
+                // Prefix scan only: typing starts at the beginning of a romanization key.
                 sources.add("SELECT k.entry,k.variant,k.kind,k.key,? AS needle FROM lookup k"
                         + " WHERE k.kind=? AND k.key>=? AND k.key<? AND instr(k.key,?)=1");
                 Collections.addAll(args, needle, kind, needle, prefixEnd(needle), needle);
             } else if (terms.isEmpty()) {
-                sources.add("SELECT k.entry,k.variant,k.kind,k.key,? AS needle FROM lookup k WHERE k.kind=? AND "
-                        + (exactOnly ? "k.key=?" : "instr(k.key,?)>0"));
+                sources.add("SELECT k.entry,k.variant,k.kind,k.key,? AS needle FROM lookup k WHERE k.kind=? AND k.key=?");
                 Collections.addAll(args, needle, kind, needle);
             } else {
                 // An exact hit belongs to the base index even when fuzzy postings omit it.
