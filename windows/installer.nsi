@@ -110,6 +110,8 @@ Section "Korean Roman IME"
   WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\KoreanRomanIME" "NoRepair" 1
   CreateShortCut "$SMPROGRAMS\Korean Roman IME Settings.lnk" "$Payload\KoreanRomanSettings.exe"
   CreateShortCut "$SMSTARTUP\Korean Roman IME Search Broker.lnk" "$Payload\KoreanRomanSearchBroker.exe"
+  ExecWait '"$Payload\KoreanRomanSearchBroker.exe" --stop' $0
+  ExecWait '"$Payload\KoreanRomanSearchBroker.exe" --start-for-user' $0
   ${If} $Previous == "$INSTDIR"
     Delete /REBOOTOK "$INSTDIR\KoreanRomanTIP.dll"
     Delete /REBOOTOK "$INSTDIR\KoreanRomanSettings.exe"

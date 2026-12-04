@@ -339,6 +339,8 @@ public:
         : action(std::move(act)), hide(std::move(hideWindow)) { ++objects; }
     ~CandidateElement() { --objects; }
     void detach() { action = {}; hide = {}; document = {}; }
+    void pauseActions() { action = {}; }
+    void setAction(std::function<void(int)> act) { action = std::move(act); }
     void snapshot(ITfDocumentMgr* doc, const std::vector<Option>& choices, int selected, int rows,
                   bool menuLabels = false) {
         document = Com<ITfDocumentMgr>(doc);
@@ -596,6 +598,8 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     Com<ITfSourceSingle> functionSource;
     Com<CandidateElement> candidateElement;
     DWORD candidateElementId = TF_INVALID_COOKIE;
+    unsigned candidateGeneration = 0;
+    UINT_PTR candidateActionRevision = 0;
     bool uiLess = false, immersive = false, messageOnly = false;
     bool detachedPreedit = false;
     Com<ITfRange> detachedSelection;
@@ -783,7 +787,10 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         if (hasAnchor || !view) return;
         RECT bounds{};
         if (SUCCEEDED(view->GetScreenExt(&bounds)) && bounds.left < bounds.right && bounds.top < bounds.bottom) {
-            anchor = {bounds.left, bounds.top, bounds.left, bounds.top + 1};
+            // Detached chat preedit has no native caret in some Qt text stores.
+            // Use the lower edge only when the text range itself has no layout.
+            const LONG y = detachedPreedit ? bounds.bottom - 1 : bounds.top;
+            anchor = {bounds.left, y, bounds.left, y + 1};
             hasAnchor = true;
         }
     }
@@ -838,6 +845,19 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         // Keep this composition's last anchor while its editor has no current layout.
     }
 
+    static HRESULT writeAtRange(ITfContext* target, TfEditCookie cookie, ITfRange* range,
+                                const std::wstring& text) {
+        const HRESULT result = range->SetText(cookie, 0, text.data(), static_cast<LONG>(text.size()));
+        if (SUCCEEDED(result) && SUCCEEDED(range->Collapse(cookie, TF_ANCHOR_END))) {
+            TF_SELECTION selection{};
+            selection.range = range;
+            selection.style.ase = TF_AE_NONE;
+            target->SetSelection(cookie, 1, &selection);
+        }
+        // A failed caret update must not retry a successful text write.
+        return result;
+    }
+
     static HRESULT insertAtSelection(ITfContext* target, TfEditCookie cookie, const std::wstring& text) {
         if (text.empty()) return S_OK;
         Com<ITfInsertAtSelection> insert;
@@ -854,12 +874,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         if (FAILED(result) || read != 1 || !selection.range) return FAILED(result) ? result : E_FAIL;
         Com<ITfRange> range;
         *range.put() = selection.range; // Transfer GetSelection's reference.
-        result = range->SetText(cookie, 0, text.data(), static_cast<LONG>(text.size()));
-        if (SUCCEEDED(result) && SUCCEEDED(range->Collapse(cookie, TF_ANCHOR_END))) {
-            selection.range = range.get();
-            target->SetSelection(cookie, 1, &selection);
-        }
-        return result;
+        return writeAtRange(target, cookie, range.get(), text);
     }
 
     static bool unchangedPreedit(ITfRange* range, TfEditCookie cookie, const std::wstring& text, bool finish) {
@@ -885,10 +900,22 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             SUCCEEDED(current->CompareEnd(cookie, anchor, TF_ANCHOR_END, &end)) && end == 0;
     }
 
+    static HRESULT commitDetached(ITfContext* target, TfEditCookie cookie, ITfRange* anchor,
+                                  const std::wstring& text) {
+        if (!anchor) return insertAtSelection(target, cookie, text);
+        if (!selectionMatches(target, cookie, anchor)) return E_ABORT;
+        if (text.empty()) return S_OK;
+        Com<ITfRange> range;
+        const HRESULT result = anchor->Clone(range.put());
+        if (FAILED(result) || !range) return FAILED(result) ? result : E_FAIL;
+        // WeChat rejects the selection-insert operation for detached text.
+        // Commit to the validated range using the same write as inline TSF text.
+        return writeAtRange(target, cookie, range.get(), text);
+    }
+
     static HRESULT editDetached(ITfContext* target, ITfComposition* composition, ITfRange* selection,
                                 TfEditCookie cookie, const std::wstring& text, bool finish, bool trace) {
-        if (!composition) return finish && selectionMatches(target, cookie, selection)
-            ? insertAtSelection(target, cookie, text) : E_ABORT;
+        if (!composition) return finish ? commitDetached(target, cookie, selection, text) : E_ABORT;
         Com<ITfRange> range;
         HRESULT result = composition->GetRange(range.put());
         if (FAILED(result) || !range) return FAILED(result) ? result : E_FAIL;
@@ -912,8 +939,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     HRESULT updateText(TfEditCookie cookie, const std::wstring& text, bool finish) {
         if (popupOnly) {
             if (!finish) return S_OK;
-            return selectionMatches(context.get(), cookie, detachedSelection.get())
-                ? insertAtSelection(context.get(), cookie, text) : E_ABORT;
+            return commitDetached(context.get(), cookie, detachedSelection.get(), text);
         }
         Com<ITfRange> range;
         if (composition) {
@@ -1023,6 +1049,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     }
 
     void endCandidateElement() {
+        ++candidateActionRevision;
         if (!candidateElement) return;
         candidateElement->detach();
         const DWORD id = std::exchange(candidateElementId, TF_INVALID_COOKIE);
@@ -1034,12 +1061,13 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         if (!uiManager || !context) return false;
         Com<ITfDocumentMgr> document;
         if (FAILED(context->GetDocumentMgr(document.put()))) return false;
+        const UINT_PTR revision = candidateActionRevision;
+        auto action = [this, revision](int request) {
+            if (window) PostMessageW(window, CandidateActionMessage, revision, request);
+        };
         if (!candidateElement) {
-            const unsigned revision = generation;
-            *candidateElement.put() = new (std::nothrow) CandidateElement(
-                [this, revision](int action) {
-                    if (window) PostMessageW(window, CandidateActionMessage, revision, action);
-                }, [this] { if (window) ShowWindow(window, SW_HIDE); });
+            *candidateElement.put() = new (std::nothrow) CandidateElement(std::move(action),
+                [this] { if (window) ShowWindow(window, SW_HIDE); });
             if (!candidateElement) return false;
             candidateElement->snapshot(document.get(), options, selection, pageSize, menu);
             BOOL show = TRUE;
@@ -1048,10 +1076,12 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             traceEdit(tsfTrace, L"begin candidate UI element", hr);
             if (FAILED(hr)) { endCandidateElement(); return false; }
             candidateElementId = id;
+            traceEdit(tsfTrace, show ? L"TSF requested service candidate UI" : L"host accepted candidate UI", S_OK);
             if (!show || uiLess || messageOnly) candidateElement->Show(FALSE);
         } else {
+            candidateElement->setAction(std::move(action));
             candidateElement->snapshot(document.get(), options, selection, pageSize, menu);
-            uiManager->UpdateUIElement(candidateElementId);
+            traceEdit(tsfTrace, L"update candidate UI element", uiManager->UpdateUIElement(candidateElementId));
         }
         BOOL show = TRUE;
         candidateElement->IsShown(&show);
@@ -1098,7 +1128,8 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     }
 
     void refresh() {
-        endCandidateElement();
+        ++candidateActionRevision;
+        if (candidateElement) candidateElement->pauseActions();
         ++*preeditEpoch;
         if (menu) {
             options = std::move(baseOptions);
@@ -1123,7 +1154,8 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         if (openingMenu) return;
         if (awaiting) { deferredMenu = operation; return; }
         if (options.empty()) return;
-        endCandidateElement();
+        ++candidateActionRevision;
+        if (candidateElement) candidateElement->pauseActions();
         openingMenu = true;
         awaiting = true;
         worker.send({++generation, operation == 6 ? ConjugationGrid : CandidateGrid,
@@ -1185,6 +1217,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
                       || envelope->first.operation == ConjugationGrid;
         if (menuReply && answer->options.empty()) {
             deferredMenu = 0;
+            candidateGeneration = generation;
             if (pendingCommit) finish(selectedText() + suffix);
             else showCandidates();
             return;
@@ -1198,6 +1231,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             return;
         }
         const auto previousLabel = !menuReply && !options.empty() ? options[selection].label : L"";
+        ++candidateActionRevision;
         menu = menuReply;
         if (menu) {
             baseOptions = std::move(options);
@@ -1235,6 +1269,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             if (const int direction = std::exchange(deferredPage, 0); direction && !menu && !pendingCommit)
                 selection = panel::movePage(selection, static_cast<int>(options.size()), pageSize, direction);
         }
+        candidateGeneration = generation;
         rendered = std::move(answer->composition);
         if (pendingCommit && !partial) {
             if (!finish(selectedText() + suffix)) SetTimer(window, RefreshTimer, 100, nullptr);
@@ -1245,7 +1280,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             return;
         }
         needsRender = !replace(rendered, false);
-        if (!needsRender) showCandidates();
+        if (!needsRender || uiLess || immersive || messageOnly) showCandidates();
         SetTimer(window, RefreshTimer, 150, nullptr);
         if (!partial && !menuReply && deferredMenu) openMenu(std::exchange(deferredMenu, 0));
     }
@@ -1265,10 +1300,13 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
 
     void tick() {
         if (input.empty() || !foreground) return;
+        const RECT oldAnchor = anchor;
+        const bool wasAnchored = hasAnchor;
         if (detachedSelection) {
             bool moved = false;
             edit(context.get(), TF_ES_READ, [&](TfEditCookie cookie) {
                 moved = !selectionMatches(context.get(), cookie, detachedSelection.get());
+                if (!moved) position(cookie, detachedSelection.get());
                 return S_OK;
             });
             if (moved) { reset(); return; }
@@ -1279,8 +1317,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         }
         if (needsRender) needsRender = !replace(rendered, false);
         // Ask TSF for the position again after the editor has laid out the composition.
-        RECT oldAnchor = anchor;
-        bool wasAnchored = hasAnchor, wasAway = caretAway;
+        const bool wasAway = caretAway;
         unsigned oldFontSize = shortcuts.fontSize;
         if (composition) edit(context.get(), TF_ES_READ, [&](TfEditCookie cookie) {
             Com<ITfRange> range;
@@ -1307,6 +1344,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     void switchMenuStyle(int next) {
         if (next == styleIndex) return;
         const int oldRows = visibleRows();
+        ++candidateActionRevision;
         selectStyle(next);
         if (foreground && hasAnchor && !caretAway && !input.empty() &&
             !options.empty() && IsWindowVisible(window) && oldRows == visibleRows()) {
@@ -1325,6 +1363,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             return;
         }
         if (uiLess || immersive || messageOnly) {
+            if (candidateGeneration != generation) return;
             pageSize = PageSize;
             if (publishCandidateElement() || uiLess || messageOnly) {
                 if (IsWindowVisible(window)) ShowWindow(window, SW_HIDE);
@@ -1541,7 +1580,8 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
                 else if (wparam == RefreshTimer) service->tick();
                 return 0;
             case CandidateActionMessage:
-                if (wparam == service->generation && !service->input.empty() && !service->updatingInput) {
+                if (wparam == service->candidateActionRevision && service->foreground && service->candidateElement
+                    && !service->input.empty() && !service->updatingInput) {
                     const int action = static_cast<int>(lparam);
                     if (action == -1) service->finish(service->selectedText());
                     else if (action == -2) service->finish(L"");
@@ -1621,7 +1661,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
                 separationKeys.erase(std::remove(separationKeys.begin(), separationKeys.end(), symbol), separationKeys.end());
             }
         }
-        tsfTrace = TsfTraceEnabled();
+        tsfTrace = TsfTraceEnabled() || IsDebuggerPresent();
         nextShortcutRead = now + 750;
     }
 
@@ -1793,8 +1833,10 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
                         const auto status = target->GetSelection(cookie, TF_DEFAULT_SELECTION, 1, &selected, &count);
                         Com<ITfRange> range;
                         *range.put() = selected.range;
-                        return SUCCEEDED(status) && count == 1 && range
-                            ? range->Clone(detachedSelection.put()) : E_FAIL;
+                        if (FAILED(status) || count != 1 || !range) return E_FAIL;
+                        const HRESULT cloned = range->Clone(detachedSelection.put());
+                        if (SUCCEEDED(cloned) && detachedSelection) position(cookie, detachedSelection.get());
+                        return cloned;
                     });
                     if (FAILED(captured) || !detachedSelection) { reset(); return false; }
                 }
@@ -1869,11 +1911,13 @@ public:
         try {
             auto results = std::make_shared<std::vector<std::wstring>>();
             const std::wstring_view requested(query ? query : L"", SysStringLen(query));
-            if (!input.empty() && !menu && !updatingInput && (requested == input || requested == rendered)) {
+            if (!input.empty() && !menu && candidateGeneration == generation &&
+                (requested == input || requested == rendered)) {
                 for (const auto& option : options)
                     if (!option.output.empty() && std::find(results->begin(), results->end(), option.output) == results->end())
                         results->push_back(option.output);
             }
+            traceEdit(tsfTrace, L"search host requested matching candidates", results->empty() ? S_FALSE : S_OK);
             if (results->empty()) return S_FALSE;
             *out = new SearchCandidateList(std::move(results));
             return S_OK;

@@ -1,7 +1,10 @@
 #include "search-rpc.h"
 #include "search-rpc-stub.h"
 #include <sddl.h>
+#include <shldisp.h>
+#include <shlobj.h>
 #include <userenv.h>
+#include <wrl/client.h>
 #include <cstdlib>
 #include <cstring>
 #include <cwchar>
@@ -13,6 +16,53 @@ void __RPC_USER midl_user_free(void* data) { std::free(data); }
 namespace {
 HMODULE executable = nullptr;
 std::wstring userSid, searchSid, legacySearchSid;
+
+// Use the interactive Explorer shell so the broker does not inherit installer elevation.
+HRESULT launchForDesktopUser() {
+    using Microsoft::WRL::ComPtr;
+    ComPtr<IShellWindows> windows;
+    HRESULT result = CoCreateInstance(CLSID_ShellWindows, nullptr, CLSCTX_LOCAL_SERVER,
+        IID_PPV_ARGS(windows.GetAddressOf()));
+    if (FAILED(result)) return result;
+    VARIANT empty{};
+    VARIANT desktop{};
+    desktop.vt = VT_I4;
+    desktop.lVal = CSIDL_DESKTOP;
+    long hwnd = 0;
+    ComPtr<IDispatch> dispatch;
+    result = windows->FindWindowSW(&desktop, &empty, SWC_DESKTOP, &hwnd, SWFO_NEEDDISPATCH, dispatch.GetAddressOf());
+    if (result != S_OK) return FAILED(result) ? result : E_FAIL;
+    ComPtr<IServiceProvider> services;
+    result = dispatch.As(&services);
+    if (FAILED(result)) return result;
+    ComPtr<IShellBrowser> browser;
+    result = services->QueryService(SID_STopLevelBrowser, IID_PPV_ARGS(browser.GetAddressOf()));
+    if (FAILED(result)) return result;
+    ComPtr<IShellView> view;
+    result = browser->QueryActiveShellView(view.GetAddressOf());
+    if (FAILED(result)) return result;
+    dispatch.Reset();
+    result = view->GetItemObject(SVGIO_BACKGROUND, IID_PPV_ARGS(dispatch.GetAddressOf()));
+    if (FAILED(result)) return result;
+    ComPtr<IShellFolderViewDual> folder;
+    result = dispatch.As(&folder);
+    if (FAILED(result)) return result;
+    dispatch.Reset();
+    result = folder->get_Application(dispatch.GetAddressOf());
+    if (FAILED(result)) return result;
+    ComPtr<IShellDispatch2> shell;
+    result = dispatch.As(&shell);
+    if (FAILED(result)) return result;
+    const auto path = ModuleDirectory(executable) / L"KoreanRomanSearchBroker.exe";
+    BSTR file = SysAllocString(path.c_str());
+    if (!file) return E_OUTOFMEMORY;
+    VARIANT hidden{};
+    hidden.vt = VT_I4;
+    hidden.lVal = SW_HIDE;
+    result = shell->ShellExecute(file, empty, empty, empty, hidden);
+    SysFreeString(file);
+    return result;
+}
 
 std::wstring sidString(PSID sid) {
     LPWSTR value = nullptr;
@@ -81,15 +131,31 @@ long Query(handle_t, unsigned long operation, long selection, unsigned long text
 
 int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR command, int) {
     executable = instance;
+    if (std::wcscmp(command, L"--start-for-user") == 0) {
+        const HRESULT initialized = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+        if (FAILED(initialized)) return 1;
+        HRESULT launched = E_FAIL;
+        try { launched = launchForDesktopUser(); } catch (...) {}
+        CoUninitialize();
+        return FAILED(launched) ? 1 : 0;
+    }
     const auto endpoint = search::endpoint();
     if (endpoint.empty()) return 1;
     const auto stopName = L"Local\\" + endpoint + L".Stop";
     if (std::wcscmp(command, L"--stop") == 0) {
         if (HANDLE stop = OpenEventW(EVENT_MODIFY_STATE, FALSE, stopName.c_str())) {
-            SetEvent(stop);
+            const BOOL signaled = SetEvent(stop);
             CloseHandle(stop);
+            if (!signaled) return 1;
+            for (unsigned attempt = 0; attempt < 100; ++attempt) {
+                HANDLE remaining = OpenEventW(SYNCHRONIZE, FALSE, stopName.c_str());
+                if (!remaining) return GetLastError() == ERROR_FILE_NOT_FOUND ? 0 : 1;
+                CloseHandle(remaining);
+                Sleep(100);
+            }
+            return 1;
         }
-        return 0;
+        return GetLastError() == ERROR_FILE_NOT_FOUND ? 0 : 1;
     }
     HANDLE token = nullptr;
     if (!OpenProcessToken(GetCurrentProcess(), TOKEN_QUERY, &token)) return 1;

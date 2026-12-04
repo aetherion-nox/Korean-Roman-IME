@@ -50,6 +50,11 @@ int wmain() {
     if (FAILED(integrated->FinalizeExactCompositionString()) || requested != -3) return 21;
     BOOL eaten = FALSE;
     if (FAILED(integrated->OnKeyDown(VK_DOWN, 0, &eaten)) || !eaten || requested != -5) return 27;
+    element->pauseActions();
+    if (behavior->Finalize() != E_FAIL) return 28;
+    if (FAILED(behavior->GetCount(&count)) || count != 20) return 29;
+    element->setAction([&](int value) { requested = value; });
+    if (FAILED(behavior->SetSelection(2)) || requested != 2) return 30;
     element->snapshot(nullptr, options, 10, 9, true);
     if (FAILED(behavior->GetString(10, &candidate))) return 22;
     const bool labelMatches = wcscmp(candidate, L"candidate") == 0;

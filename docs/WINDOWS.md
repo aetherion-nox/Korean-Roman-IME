@@ -37,7 +37,7 @@ cmake --install out/native --config Release --prefix out/bin
 
 输入模式仅通过 Windows 原生 TSF 状态项显示，不再添加与普通软件并列的独立通知区域图标。若系统没有采用自定义模式图标，可使用原生输入法选择器与 Shift 切换。
 
-**Windows 系统搜索：** 安装后注销再登录，使搜索词典代理以普通用户身份启动。搜索进程通过已验证调用方身份的本地 RPC 使用同一个词典引擎，候选显示由 Windows 搜索承载。任务栏的韩语模式图标与安装注册检查无法代替搜索框的端到端验证。[微软 IME 指南](https://learn.microsoft.com/en-us/windows/apps/design/input/input-method-editor-requirements)和[第三方 IME 文档](https://learn.microsoft.com/en-us/windows/apps/develop/input/input-method-editors)说明了宿主兼容性和数字签名要求。
+**Windows 系统搜索：** 安装程序通过当前登录用户的 Explorer 启动搜索词典代理。安装时没有可用的 Explorer 会话时，代理将在下次登录启动。搜索进程通过已验证调用方身份的本地 RPC 使用同一个词典引擎，候选显示由 Windows 搜索承载。任务栏的韩语模式图标与安装注册检查无法代替搜索框的端到端验证。[微软 IME 指南](https://learn.microsoft.com/en-us/windows/apps/design/input/input-method-editor-requirements)和[第三方 IME 文档](https://learn.microsoft.com/en-us/windows/apps/develop/input/input-method-editors)说明了宿主兼容性和数字签名要求。
 
 ## Windows v1.0.0
 
