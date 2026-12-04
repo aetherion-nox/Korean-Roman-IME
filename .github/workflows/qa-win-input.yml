@@ -19,10 +19,6 @@ jobs:
           run-id: 47276280702
           github-token: ${{ github.token }}
           path: out/baseline
-      - name: Build the same native code with test-only traces
-        run: |
-          cmake -S windows -B out/trace -A x64
-          cmake --build out/trace --config Release --target KoreanRomanTIP
       - name: Install and drive the Windows desktop editor and taskbar Search
         shell: pwsh
         run: |
@@ -36,15 +32,17 @@ jobs:
           $app = Start-Process $installer '/S' -PassThru
           if (!$app.WaitForExit(90000) -or $app.ExitCode -ne 0) { throw 'Baseline installation failed' }
           try {
-            $payload = (Get-ItemProperty 'HKLM:\Software\KoreanRomanIME').PayloadDir
-            Copy-Item out/trace/Release/KoreanRomanTIP.dll (Join-Path $payload 'KoreanRomanTIP.dll') -Force
-            $env:KOREAN_IME_PAGING_QA_LOG = Join-Path $env:RUNNER_TEMP 'installed-ime-paging.log'
-            powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File windows/verify-interactive-input.ps1
+            $list = Get-WinUserLanguageList
+            $ko = $list | Where-Object LanguageTag -eq 'ko-KR' | Select-Object -First 1
+            $tip = '0412:{F0303CA7-DA96-4EB2-AAE9-9AAD5B668009}{171D3698-0EB7-4A4E-BD62-CA665106AC94}'
+            if ($ko.InputMethodTips -notcontains $tip) {
+              $ko.InputMethodTips.Add($tip)
+              Set-WinUserLanguageList $list -Force
+            }
+            Write-Host "Custom TIP explicitly in test user's enabled Korean input list: $((Get-WinUserLanguageList | Where-Object LanguageTag -eq 'ko-KR').InputMethodTips -contains $tip)"
+            powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File windows/verify-search-input.ps1
             if ($LASTEXITCODE -ne 0) { throw "Interactive test exit code $LASTEXITCODE" }
           } finally {
-            if (Test-Path $env:KOREAN_IME_PAGING_QA_LOG) {
-              Get-Content $env:KOREAN_IME_PAGING_QA_LOG | Where-Object { $_ -match 'vk=(bb|bd|22|21|3d|31|e5)' }
-            }
             $app = Get-ItemProperty 'HKLM:\Software\KoreanRomanIME'
             Start-Process (Join-Path $app.InstallDir 'Uninstall.exe') '/S' -Wait
           }
