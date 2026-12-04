@@ -1293,17 +1293,23 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     int pagingDirection(WPARAM key, LPARAM lparam) const {
         if (english || !foreground || caretAway || input.empty() || menu || openingMenu || deferredMenu)
             return 0;
-        unsigned binding;
         if (key == VK_PRIOR || key == VK_NEXT) {
             if (shiftDown()) return 0;
-            binding = key == VK_PRIOR ? PageUpBinding : PageDownBinding;
-        } else {
-            if (key >= 'A' && key <= 'Z') return 0;
-            auto text = character(key, lparam);
-            if (text.size() != 1 || separationKeys.find(text.front()) != std::wstring::npos) return 0;
-            binding = text.front();
+            return panel::pagingBinding(panel::PagingKey::Other,
+                key == VK_PRIOR ? PageUpBinding : PageDownBinding, candidatePagingKeys.previous, candidatePagingKeys.next);
         }
-        return panel::pagingBinding(binding, candidatePagingKeys.previous, candidatePagingKeys.next);
+        if (key >= 'A' && key <= 'Z') return 0;
+        const auto flags = static_cast<unsigned long>(lparam);
+        const auto physical = panel::physicalPagingKey(static_cast<unsigned>(key), (flags >> 16) & 0xff,
+            (flags & (1UL << 24)) != 0);
+        // Decode text only for custom mappings/separators. A missing character
+        // must not prevent the standard top-row keys from paging.
+        const auto text = character(key, lparam);
+        const wchar_t typed = text.size() == 1 ? text.front() : L'\0';
+        const auto separator = typed ? typed : physical == panel::PagingKey::MainMinus ? L'-'
+            : physical == panel::PagingKey::MainPlus ? L'+' : L'\0';
+        if (separator && separationKeys.find(separator) != std::wstring::npos) return 0;
+        return panel::pagingBinding(physical, typed, candidatePagingKeys.previous, candidatePagingKeys.next);
     }
 
     bool wants(ITfContext* target, WPARAM key, LPARAM lparam) {

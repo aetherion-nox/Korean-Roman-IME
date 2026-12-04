@@ -20,9 +20,21 @@ constexpr int pageCount(int count, int pageSize) {
 constexpr bool canPage(int count, int pageSize, bool korean, bool ready, bool notSeparator) {
     return korean && ready && notSeparator && pageCount(count, pageSize) > 1;
 }
-constexpr int pagingBinding(unsigned binding, unsigned previous, unsigned next) {
-    if (binding == previous) return -1;
-    if (binding == next || (next == '+' && binding == '=')) return 1;
+enum class PagingKey { Other, MainMinus, MainPlus };
+constexpr PagingKey physicalPagingKey(unsigned vk, unsigned scan, bool extended) {
+    if (vk == 0xbd || (!extended && scan == 0x0c)) return PagingKey::MainMinus; // VK_OEM_MINUS
+    if (vk == 0xbb || (!extended && scan == 0x0d)) return PagingKey::MainPlus;  // VK_OEM_PLUS
+    return PagingKey::Other;
+}
+constexpr int pagingBinding(PagingKey key, unsigned text, unsigned previous, unsigned next) {
+    // An explicit custom mapping wins over the default physical-key shortcut.
+    if (previous != '-' && text == previous) return -1;
+    if (next != '+' && text == next) return 1;
+    if (key == PagingKey::MainMinus) return previous == '-' ? -1 : 0;
+    if (key == PagingKey::MainPlus) return next == '+' ? 1 : 0;
+    // Keep numpad +/- and explicitly configured characters/PageUp/PageDown.
+    if (text == previous) return -1;
+    if (text == next) return 1;
     return 0;
 }
 constexpr int movePage(int selection, int count, int pageSize, int direction) {
