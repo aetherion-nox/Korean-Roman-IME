@@ -109,6 +109,9 @@ Section "Korean Roman IME"
   WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\KoreanRomanIME" "NoModify" 1
   WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\KoreanRomanIME" "NoRepair" 1
   CreateShortCut "$SMPROGRAMS\Korean Roman IME Settings.lnk" "$Payload\KoreanRomanSettings.exe"
+  CreateShortCut "$SMSTARTUP\Korean Roman IME Search Broker.lnk" "$Payload\KoreanRomanSearchBroker.exe"
+  ExecWait '"$Payload\KoreanRomanSearchBroker.exe" --stop' $0
+  ExecWait '"$Payload\KoreanRomanSearchBroker.exe" --start-for-user' $0
   ${If} $Previous == "$INSTDIR"
     Delete /REBOOTOK "$INSTDIR\KoreanRomanTIP.dll"
     Delete /REBOOTOK "$INSTDIR\KoreanRomanSettings.exe"
@@ -130,11 +133,15 @@ Section "Uninstall"
     StrCpy $Payload $INSTDIR
   ${EndIf}
   ExecWait '"$Payload\KoreanRomanSettings.exe" --stop'
+  ${If} ${FileExists} "$Payload\KoreanRomanSearchBroker.exe"
+    ExecWait '"$Payload\KoreanRomanSearchBroker.exe" --stop'
+  ${EndIf}
   ${DisableX64FSRedirection}
   ExecWait '"$SYSDIR\regsvr32.exe" /u /s "$Payload\KoreanRomanTIP.dll"'
   ExecWait '"$WINDIR\SysWOW64\regsvr32.exe" /u /s "$Payload\x86\KoreanRomanTIP.dll"'
   ${EnableX64FSRedirection}
   Delete "$SMPROGRAMS\Korean Roman IME Settings.lnk"
+  Delete "$SMSTARTUP\Korean Roman IME Search Broker.lnk"
   DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\KoreanRomanIME"
   DeleteRegKey HKLM "Software\KoreanRomanIME"
   Delete /REBOOTOK "$INSTDIR\KoreanRomanTIP.dll"

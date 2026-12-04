@@ -42,6 +42,46 @@ if(MINGW)
 endif()
 install(TARGETS KoreanRomanTIP KoreanRomanSettings RUNTIME DESTINATION .)
 
+if(MSVC)
+    find_program(MIDL_EXECUTABLE midl REQUIRED HINTS
+        "$ENV{WindowsSdkVerBinPath}/x64"
+        "$ENV{ProgramFiles\(x86\)}/Windows Kits/10/bin/${CMAKE_VS_WINDOWS_TARGET_PLATFORM_VERSION}/x64")
+    if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+        set(MIDL_ENV x64)
+    else()
+        set(MIDL_ENV win32)
+    endif()
+    configure_file(search-rpc.idl search-rpc.idl COPYONLY)
+    add_custom_command(
+        OUTPUT search-rpc-stub.h search-rpc-client-stub.c search-rpc-server-stub.c
+        COMMAND "${MIDL_EXECUTABLE}" /nologo /env ${MIDL_ENV} /robust /no_cpp
+            /h search-rpc-stub.h /cstub search-rpc-client-stub.c /sstub search-rpc-server-stub.c
+            search-rpc.idl
+        DEPENDS "${CMAKE_CURRENT_BINARY_DIR}/search-rpc.idl" VERBATIM)
+    set_source_files_properties(search-rpc-client-stub.c search-rpc-server-stub.c PROPERTIES LANGUAGE CXX)
+    add_custom_target(KoreanRomanSearchStubs DEPENDS search-rpc-stub.h
+        search-rpc-client-stub.c search-rpc-server-stub.c)
+    foreach(target KoreanRomanTIP KoreanRomanModeTest)
+        add_dependencies(${target} KoreanRomanSearchStubs)
+        target_sources(${target} PRIVATE search-rpc-client.cpp search-rpc-wire.cpp search-rpc-client-stub.c)
+        target_include_directories(${target} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+        target_compile_definitions(${target} PRIVATE KOREAN_ROMAN_SEARCH_RPC)
+        target_link_libraries(${target} PRIVATE rpcrt4)
+    endforeach()
+    if(CMAKE_SIZEOF_VOID_P EQUAL 8)
+        add_executable(KoreanRomanSearchBroker WIN32 search-rpc-server.cpp search-rpc-wire.cpp
+            search-rpc-server-stub.c broker.cpp)
+        add_dependencies(KoreanRomanSearchBroker KoreanRomanSearchStubs)
+        target_include_directories(KoreanRomanSearchBroker PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
+        target_compile_features(KoreanRomanSearchBroker PRIVATE cxx_std_20)
+        target_compile_definitions(KoreanRomanSearchBroker PRIVATE UNICODE _UNICODE WINVER=0x0A00 _WIN32_WINNT=0x0A00 NOMINMAX)
+        target_compile_options(KoreanRomanSearchBroker PRIVATE /W4 /utf-8)
+        target_link_libraries(KoreanRomanSearchBroker PRIVATE rpcrt4 userenv ole32 oleaut32 uuid ws2_32 shell32 advapi32)
+        set_property(TARGET KoreanRomanSearchBroker PROPERTY MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
+        install(TARGETS KoreanRomanSearchBroker RUNTIME DESTINATION .)
+    endif()
+endif()
+
 add_executable(KoreanRomanKeyTest key-test.cpp)
 target_compile_features(KoreanRomanKeyTest PRIVATE cxx_std_20)
 target_link_libraries(KoreanRomanKeyTest PRIVATE ole32 user32)

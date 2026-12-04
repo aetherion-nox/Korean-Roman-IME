@@ -33,11 +33,11 @@ cmake --install out/native --config Release --prefix out/bin
 
 在原有同步路径不可用时，已建立的组合文本可以申请异步锁来显示转换后的谚文，不再只通过定时器反复尝试同步锁。旧转换、焦点变化后的请求和提交后的预编辑均不会写回。没有按照应用进程名绕开 TSF，也没有改变只读或禁用上下文的规则。
 
-**微信：** 这一改动修复已激活但同步预编辑无法写入的路径。如果编辑器没把按键交给 TSF，或受限进程连接不了本机词典进程，仍会表现不同；`tsf-trace.enabled` 可以区分第一条测试键、实际交付、拒绝编辑锁和词典进程未回应。Windows 工具链自动测试不等于微信实测。
+**微信：** 微信可能在接受预编辑后立即终止组字。微信进程使用候选面板维护组字，在选词时通过 TSF 写入当前编辑器；写入前用选区与 ACP 复核插入点，SetText 失败时再尝试选区插入。无 Win32 光标时优先按焦点控件下沿定位面板，避免落到整个会话窗口角落。移动光标或切换编辑器会取消旧的组字，词典候选、词源和活用沿用桌面引擎。
 
 输入模式仅通过 Windows 原生 TSF 状态项显示，不再添加与普通软件并列的独立通知区域图标。若系统没有采用自定义模式图标，可使用原生输入法选择器与 Shift 切换。
 
-**Windows 系统搜索：** 本版仍是桌面 TSF 配置。任务栏显示「한」只表明模式图标显示为韩语，不代表系统搜索接受该配置。[微软 IME 指南](https://learn.microsoft.com/en-us/windows/apps/design/input/input-method-editor-requirements)分别描述 Windows 应用的 AppContainer 限制，以及集成搜索的 UIless 和专用接口要求。[微软第三方 IME 文档](https://learn.microsoft.com/en-us/windows/apps/develop/input/input-method-editors)还要求数字签名。本版不声明尚未实现的沉浸式支持，也不承诺系统搜索可切换或兼容。
+**Windows 系统搜索：** 安装程序通过当前登录用户的 Explorer 启动搜索词典代理。安装时没有可用的 Explorer 会话时，代理将在下次登录启动。搜索进程通过已验证调用方身份的本地 RPC 使用同一个词典引擎；候选仍发布给宿主。SearchHost 的候选窗必须用同进程 `CreateWindowInBand` 落到搜索 Band 之上，普通置顶弹窗会被挡在搜索 UI 下面。任务栏的韩语模式图标与安装注册检查无法代替搜索框的端到端验证。[微软 IME 指南](https://learn.microsoft.com/en-us/windows/apps/design/input/input-method-editor-requirements)和[第三方 IME 文档](https://learn.microsoft.com/en-us/windows/apps/develop/input/input-method-editors)说明了宿主兼容性和数字签名要求。
 
 ## Windows v1.0.0
 
@@ -45,7 +45,7 @@ cmake --install out/native --config Release --prefix out/bin
 
 ### TSF 兼容性诊断
 
-必要时在 `%LOCALAPPDATA%\KoreanRomanIME` 建立空白文件 `tsf-trace.enabled`，使用 WinDbg 或 DebugView 捕获以 `KoreanRomanIME TSF:` 开头的调试消息。日志只包含事件和返回码，不记录输入内容；移除标记文件即可关闭。若测试微信，请在不发送消息的搜索输入框组字；先确认输入法处于韩语模式。仅完成 Windows CI 构建和注册验证不能证明微信、Chrome、Edge 或记事本中的交互兼容性。
+必要时在 `%LOCALAPPDATA%\KoreanRomanIME` 建立空白文件 `tsf-trace.enabled`，使用 WinDbg 或 DebugView 捕获以 `KoreanRomanIME TSF:` 开头的调试消息。日志只包含事件和返回码，移除标记文件即可关闭。测试微信文件传输助手时，用数字键选词并清空草稿，避免按回车触发发送。Windows CI 的构建和注册验证需配合应用内测试。
 
 ### 构建并发布
 

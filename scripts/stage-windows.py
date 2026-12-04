@@ -12,7 +12,7 @@ def main():
     args = parser.parse_args()
     source = Path(__file__).resolve().parents[1]
     args.stage.mkdir(parents=True, exist_ok=True)
-    for name in ("KoreanRomanTIP.dll", "KoreanRomanSettings.exe"):
+    for name in ("KoreanRomanTIP.dll", "KoreanRomanSettings.exe", "KoreanRomanSearchBroker.exe"):
         shutil.copy2(args.native / name, args.stage)
     (args.stage / "x86").mkdir(exist_ok=True)
     shutil.copy2(args.native32 / "KoreanRomanTIP.dll", args.stage / "x86" / "KoreanRomanTIP.dll")
