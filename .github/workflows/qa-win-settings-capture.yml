@@ -1,0 +1,125 @@
+name: Capture Windows settings UI
+on:
+  push:
+    branches: [qa/windows-settings-capture-20261204]
+permissions:
+  contents: read
+jobs:
+  capture:
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build desktop settings
+        run: .\gradlew.bat :desktop:installDist
+      - name: Render actual Windows settings and encrypt the capture
+        shell: bash
+        run: |
+          set -euo pipefail
+          cat >"$RUNNER_TEMP/qa-cert.pem" <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIDIzCCAgugAwIBAgIUBMHKpVPrgyDVieW8p2mRO9dyRnIwDQYJKoZIhvcNAQEL
+          BQAwITEfMB0GA1UEAwwWV2luZG93c1NldHRpbmdzQ2FwdHVyZTAeFw0yNjEyMDQw
+          NDExMDNaFw0yNjEyMDcwNDExMDNaMCExHzAdBgNVBAMMFldpbmRvd3NTZXR0aW5n
+          c0NhcHR1cmUwggEiMA0GCSqGSIb3DQEBAQUAA4IBDwAwggEKAoIBAQDijSDe7J7H
+          EZWTmTgHF6xybHkcoEmKnJCA80YoEnYriz5DXZsRM/PP+kOQg0SLTEUw0n5U1L/Z
+          CvKxVCk/On1e/tvlC+qe2bKUxIXqb56oWZjLqiQNRiQVfrJcztPo7rQ/TI7Ik0IQ
+          qyKeRoH5/46LTF1KuZZzNlynHB3Kr54WjVF4Z94rM36GoGqzEdFYdLojdig0k9Pa
+          IzszqALROdk+7d2ZunDAKJVheeXkV13KnbGhma3nE+BeThfOOSTK+aE1NAnNTJZN
+          416scMm/O2Gv1HGroPobojHy94opNaUO1pW/Fwne7TV2Ec5N+Ro3GvUjwONEYF6a
+          vyqXBTcUt5tdAgMBAAGjUzBRMB0GA1UdDgQWBBRREx9JazqtXvxpkum+4GKl5joB
+          gTAfBgNVHSMEGDAWgBRREx9JazqtXvxpkum+4GKl5joBgTAPBgNVHRMBAf8EBTAD
+          AQH/MA0GCSqGSIb3DQEBCwUAA4IBAQA4p7EcHqvbTx7oFmli2n5Re2jjZR27ThFG
+          eaf8OJPXVQFfD1SjqNc3ZCRq6e9L8NWmgo42BgDzxiS6uzAG6R7sMXyYihQbit5B
+          /9q5KXU8H/l742dOHCMQLJHGsEY1GodpS+Fthst8rUpbGTkp6zS1z50z2+nMiRED
+          kFpe0byTYdiv8/W/FczKjvlHzg8LsJfZVBA5YO6NQ9aornMMzoD2ewAS9Br4It0u
+          sgX3V72AIaEaajLNE4TNrYWTXgKndvDwHA1P8hfPWKQAkE4zZFrmnbpWoubpuW8J
+          3dt+mwF8rB0J8NdceZnpGiqOyB3e3pxVYdDgdL4g1myMhv2QUw5j
+          -----END CERTIFICATE-----
+          CERT
+          cat >SettingsCapture.java <<'JAVA'
+          package io.github.aetherionnox.koreanroman.desktop;
+          import java.awt.*;
+          import java.awt.image.BufferedImage;
+          import java.nio.file.*;
+          import javax.imageio.ImageIO;
+          import javax.swing.*;
+          import java.util.ArrayList;
+          class SettingsCapture {
+              static java.util.List<Component> children(Container parent) {
+                  var out = new ArrayList<Component>();
+                  for (Component c : parent.getComponents()) {
+                      out.add(c);
+                      if (c instanceof Container child) out.addAll(children(child));
+                  }
+                  return out;
+              }
+              public static void main(String[] args) throws Exception {
+                  SwingUtilities.invokeAndWait(() -> {
+                      try {
+                          Path tmp = Files.createTempDirectory("ime-ui-preview-");
+                          var engine = new Engine(tmp, Path.of("app/src/main/assets"));
+                          engine.settings.put(UiText.KEY, UiText.SIMPLIFIED.name());
+                          var settings = new Settings(engine);
+                          settings.show();
+                          var f = Settings.class.getDeclaredField("frame");
+                          f.setAccessible(true);
+                          var window = (JFrame)f.get(settings);
+                          var t = Settings.class.getDeclaredField("tabs");
+                          t.setAccessible(true);
+                          var tabs = (JTabbedPane)t.get(settings);
+                          tabs.setSelectedIndex(1);
+                          window.setLocationRelativeTo(null);
+                          window.setAlwaysOnTop(true);
+                          window.toFront();
+                          window.validate();
+                          var names = children(tabs.getSelectedComponent() instanceof Container panel ? panel : tabs);
+                          for (String name : new String[]{"annotation-action-shortcut","open-settings-shortcut","reset-input-shortcuts"}) {
+                              if (names.stream().filter(c -> name.equals(c.getName())).count() != 1) throw new IllegalStateException(name);
+                          }
+                          Timer afterPaint=new Timer(750,e->{
+                              try {
+                                  Rectangle bounds = window.getBounds();
+                                  Rectangle area = window.getGraphicsConfiguration().getBounds();
+                                  Rectangle clipped = bounds.intersection(area);
+                                  var rendered = new Robot().createScreenCapture(clipped);
+                                  long nearWhite=0, dark=0;
+                                  for (int y=0;y<rendered.getHeight();y+=6) for(int x=0;x<rendered.getWidth();x+=6) {
+                                      int channel=rendered.getRGB(x,y)&255;
+                                      if (channel>210) nearWhite++;
+                                      if (channel<90) dark++;
+                                  }
+                                  String mode="desktop-robot";
+                                  if (nearWhite<1500 || dark<60) {
+                                      var pane = window.getRootPane();
+                                      rendered = new BufferedImage(pane.getWidth(),pane.getHeight(),BufferedImage.TYPE_INT_RGB);
+                                      var graphics = rendered.createGraphics();
+                                      pane.printAll(graphics);
+                                      graphics.dispose();
+                                      mode="actual-windows-swing-component";
+                                  }
+                                  ImageIO.write(rendered, "png", Path.of(args[0]).toFile());
+                                  System.out.printf("SETTINGS_CAPTURE_MODE %s %dx%d%n",mode,rendered.getWidth(),rendered.getHeight());
+                                  System.exit(0);
+                              } catch (Exception ex) { ex.printStackTrace();System.exit(2); }
+                          });
+                          afterPaint.setRepeats(false);
+                          afterPaint.start();
+                      } catch(Exception ex) { ex.printStackTrace();System.exit(1); }
+                  });
+              }
+          }
+          JAVA
+          mkdir -p capture-classes
+          javac -encoding UTF-8 -cp 'desktop/build/install/desktop/lib/*' -d capture-classes SettingsCapture.java
+          java '-Dsun.java2d.uiScale=1' -cp 'capture-classes;desktop/build/install/desktop/lib/*' io.github.aetherionnox.koreanroman.desktop.SettingsCapture settings.png
+          openssl cms -encrypt -binary -aes-256-cbc -outform DER -in settings.png -out settings.enc "$RUNNER_TEMP/qa-cert.pem"
+          base64 -w 1600 settings.enc | sed 's/^/WIN_SETTINGS_ENCRYPTED /'
+          rm -f settings.png
