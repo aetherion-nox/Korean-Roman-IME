@@ -1,0 +1,16 @@
+[
+    uuid(019b3e46-1803-7f59-8b1c-4685275d03f9),
+    version(1.0),
+    pointer_default(unique)
+]
+interface KoreanRomanSearch {
+    typedef [range(0, 8388608)] unsigned long ReplyLength;
+    long Query([in] handle_t binding, [in, range(1, 13)] unsigned long operation,
+        [in] long selection,
+        [in, range(0, 160)] unsigned long textLength,
+        [in, size_is(textLength)] wchar_t* text,
+        [in, range(0, 1024)] unsigned long expectedLength,
+        [in, size_is(expectedLength)] wchar_t* expected,
+        [out] ReplyLength* replyLength,
+        [out, size_is(, *replyLength)] byte** reply);
+}

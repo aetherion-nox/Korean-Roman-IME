@@ -18,6 +18,9 @@
 #include "broker.h"
 #include "panel-navigation.h"
 #include "tsf-commit-policy.h"
+#ifdef KOREAN_ROMAN_SEARCH_RPC
+#include "search-rpc.h"
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -37,7 +40,7 @@ constexpr GUID ProfileId{0x171d3698, 0x0eb7, 0x4a4e, {0xbd,0x62,0xca,0x66,0x51,0
 constexpr LANGID Korean = MAKELANGID(LANG_KOREAN, SUBLANG_KOREAN);
 constexpr wchar_t DisplayName[] = L"Korean Roman IME";
 constexpr wchar_t WindowClass[] = L"KoreanRomanIME.Candidates.cffd653c";
-constexpr UINT ResponseMessage = WM_APP + 1, PanelDpiMessage = WM_APP + 3;
+constexpr UINT ResponseMessage = WM_APP + 1, PanelDpiMessage = WM_APP + 3, CandidateActionMessage = WM_APP + 4;
 constexpr UINT_PTR RefreshTimer = 1, ModeTimer = 2;
 constexpr GUID SharedModeId{0x82e8181c, 0xd36a, 0x49da, {0xaf,0x44,0x03,0xc2,0xcb,0x68,0x1d,0x9f}};
 constexpr int PageSize = 9;
@@ -111,9 +114,22 @@ struct Worker {
     std::optional<Request> pending;
     std::optional<std::pair<Request, std::optional<Reply>>> answer;
     std::jthread thread;
+#ifdef KOREAN_ROMAN_SEARCH_RPC
+    bool restrictedSearch = false;
+#endif
 
     void start(HWND window) {
+#ifdef KOREAN_ROMAN_SEARCH_RPC
+        restrictedSearch = search::isSearchPackage();
+#endif
         thread = std::jthread([this, window](std::stop_token stop) {
+            const auto query = [&](const Request& request) {
+                if (stop.stop_requested()) return std::optional<Reply>{};
+#ifdef KOREAN_ROMAN_SEARCH_RPC
+                if (restrictedSearch) return search::query(request);
+#endif
+                return AskBroker(module, request, stop);
+            };
             while (!stop.stop_requested()) {
                 Request request;
                 {
@@ -126,7 +142,7 @@ struct Worker {
                     auto immediate = request;
                     immediate.operation = 4;
                     std::optional<Reply> composed;
-                    try { composed = AskBroker(module, immediate, stop); } catch (...) { }
+                    try { composed = query(immediate); } catch (...) { }
                     if (composed && !stop.stop_requested()) {
                         {
                             std::scoped_lock lock(mutex);
@@ -138,7 +154,7 @@ struct Worker {
                     if (pending) continue;
                 }
                 std::optional<Reply> reply;
-                try { reply = AskBroker(module, request, stop); } catch (...) { }
+                try { reply = query(request); } catch (...) { }
                 if (stop.stop_requested()) return;
                 {
                     std::scoped_lock lock(mutex);
@@ -163,6 +179,9 @@ struct Worker {
     void stop() {
         if (!thread.joinable()) return;
         thread.request_stop();
+#ifdef KOREAN_ROMAN_SEARCH_RPC
+        if (restrictedSearch) RpcCancelThreadEx(thread.native_handle(), 0);
+#endif
         thread.join();
         pending.reset();
         answer.reset();
@@ -303,13 +322,283 @@ private:
     }
 };
 
+// An independent snapshot lets the host retain the element after the
+// composition ends without retaining the text service or its input context.
+class CandidateElement final : public ITfCandidateListUIElementBehavior,
+                               public ITfIntegratableCandidateListUIElement {
+    std::atomic<ULONG> refs{1};
+    Com<ITfDocumentMgr> document;
+    std::vector<std::wstring> strings;
+    UINT selection = 0;
+    UINT pageSize = PageSize;
+    BOOL shown = TRUE;
+    std::function<void(int)> action;
+    std::function<void()> hide;
+public:
+    CandidateElement(std::function<void(int)> act, std::function<void()> hideWindow)
+        : action(std::move(act)), hide(std::move(hideWindow)) { ++objects; }
+    ~CandidateElement() { --objects; }
+    void detach() { action = {}; hide = {}; document = {}; }
+    void snapshot(ITfDocumentMgr* doc, const std::vector<Option>& choices, int selected, int rows,
+                  bool menuLabels = false) {
+        document = Com<ITfDocumentMgr>(doc);
+        strings.clear();
+        for (const auto& choice : choices)
+            strings.push_back(menuLabels && !choice.label.empty() ? choice.label : choice.output);
+        pageSize = static_cast<UINT>(std::max(1, rows));
+        selection = static_cast<UINT>(std::max(0, selected));
+    }
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** out) override {
+        if (!out) return E_POINTER;
+        *out = nullptr;
+        if (iid == __uuidof(ITfIntegratableCandidateListUIElement))
+            *out = static_cast<ITfIntegratableCandidateListUIElement*>(this);
+        else if (iid == IID_IUnknown || iid == __uuidof(ITfUIElement) ||
+                 iid == __uuidof(ITfCandidateListUIElement) || iid == __uuidof(ITfCandidateListUIElementBehavior))
+            *out = static_cast<ITfCandidateListUIElementBehavior*>(this);
+        else return E_NOINTERFACE;
+        AddRef();
+        return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
+    ULONG STDMETHODCALLTYPE Release() override { ULONG n = --refs; if (!n) delete this; return n; }
+    HRESULT STDMETHODCALLTYPE GetDescription(BSTR* out) override {
+        if (!out) return E_POINTER;
+        *out = SysAllocString(L"Korean Roman IME candidates");
+        return *out ? S_OK : E_OUTOFMEMORY;
+    }
+    HRESULT STDMETHODCALLTYPE GetGUID(GUID* out) override {
+        if (!out) return E_POINTER;
+        *out = GUID{0x8261bed5, 0x8ac7, 0x4bba, {0x81,0x6f,0x68,0x07,0x1d,0x55,0xa6,0x10}};
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE Show(BOOL show) override {
+        shown = show;
+        if (!shown && hide) hide();
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE IsShown(BOOL* out) override {
+        if (!out) return E_POINTER;
+        *out = shown;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetUpdatedFlags(DWORD* out) override {
+        if (!out) return E_POINTER;
+        *out = TF_CLUIE_DOCUMENTMGR | TF_CLUIE_COUNT | TF_CLUIE_SELECTION |
+            TF_CLUIE_STRING | TF_CLUIE_PAGEINDEX | TF_CLUIE_CURRENTPAGE;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetDocumentMgr(ITfDocumentMgr** out) override {
+        if (!out) return E_POINTER;
+        *out = document.get();
+        if (*out) (*out)->AddRef();
+        return *out ? S_OK : E_FAIL;
+    }
+    HRESULT STDMETHODCALLTYPE GetCount(UINT* out) override {
+        if (!out) return E_POINTER;
+        *out = static_cast<UINT>(strings.size());
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetSelection(UINT* out) override {
+        if (!out) return E_POINTER;
+        *out = selection;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetString(UINT index, BSTR* out) override {
+        if (!out) return E_POINTER;
+        *out = nullptr;
+        if (index >= strings.size()) return E_INVALIDARG;
+        *out = SysAllocStringLen(strings[index].data(), static_cast<UINT>(strings[index].size()));
+        return *out ? S_OK : E_OUTOFMEMORY;
+    }
+    HRESULT STDMETHODCALLTYPE GetPageIndex(UINT* indexes, UINT size, UINT* count) override {
+        if (!count) return E_POINTER;
+        *count = static_cast<UINT>((strings.size() + pageSize - 1) / pageSize);
+        if (!indexes) return size ? E_POINTER : S_OK;
+        for (UINT i = 0; i < std::min(size, *count); ++i) indexes[i] = i * pageSize;
+        return size < *count ? S_FALSE : S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE SetPageIndex(UINT* indexes, UINT count) override {
+        if (!indexes && count) return E_POINTER;
+        // The shared navigation engine owns page boundaries.
+        if (count != (strings.size() + pageSize - 1) / pageSize) return E_INVALIDARG;
+        for (UINT i = 0; i < count; ++i) if (indexes[i] != i * pageSize) return E_INVALIDARG;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetCurrentPage(UINT* out) override {
+        if (!out) return E_POINTER;
+        *out = selection / pageSize;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE SetSelection(UINT index) override {
+        if (index >= strings.size()) return E_INVALIDARG;
+        if (!action) return E_FAIL;
+        action(static_cast<int>(index));
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE Finalize() override {
+        if (!action) return E_FAIL;
+        action(-1);
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE Abort() override {
+        if (!action) return E_FAIL;
+        action(-2);
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE SetIntegrationStyle(GUID style) override {
+        constexpr GUID searchBox{0xe6d1bd11, 0x82f7, 0x4903, {0xae,0x21,0x1a,0x63,0x97,0xcd,0xe2,0xeb}};
+        return style == searchBox ? S_OK : E_INVALIDARG;
+    }
+    HRESULT STDMETHODCALLTYPE GetSelectionStyle(TfIntegratableCandidateListSelectionStyle* out) override {
+        if (!out) return E_POINTER;
+        *out = STYLE_ACTIVE_SELECTION;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE OnKeyDown(WPARAM key, LPARAM, BOOL* eaten) override {
+        if (!eaten) return E_POINTER;
+        *eaten = FALSE;
+        if (!action || strings.empty() || (GetKeyState(VK_CONTROL) | GetKeyState(VK_MENU)) < 0) return S_OK;
+        if (key == VK_UP || key == VK_DOWN) {
+            action(key == VK_UP ? -4 : -5);
+            *eaten = TRUE;
+        }
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE ShowCandidateNumbers(BOOL* out) override {
+        if (!out) return E_POINTER;
+        *out = TRUE;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE FinalizeExactCompositionString() override {
+        if (!action) return E_FAIL;
+        action(-3);
+        return S_OK;
+    }
+};
+
+template<class Interface>
+class SearchCandidateObject : public Interface {
+    std::atomic<ULONG> refs{1};
+protected:
+    SearchCandidateObject() { ++objects; }
+    virtual ~SearchCandidateObject() { --objects; }
+public:
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** out) override {
+        if (!out) return E_POINTER;
+        *out = nullptr;
+        if (iid != IID_IUnknown && iid != __uuidof(Interface)) return E_NOINTERFACE;
+        *out = static_cast<Interface*>(this);
+        AddRef();
+        return S_OK;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs; }
+    ULONG STDMETHODCALLTYPE Release() override {
+        const ULONG count = --refs;
+        if (!count) delete this;
+        return count;
+    }
+};
+
+using SearchStrings = std::shared_ptr<const std::vector<std::wstring>>;
+
+class SearchCandidate final : public SearchCandidateObject<ITfCandidateString> {
+    SearchStrings strings;
+    ULONG index;
+public:
+    SearchCandidate(SearchStrings values, ULONG i) : strings(std::move(values)), index(i) {}
+    HRESULT STDMETHODCALLTYPE GetString(BSTR* out) override {
+        if (!out) return E_POINTER;
+        const auto& value = (*strings)[index];
+        *out = SysAllocStringLen(value.data(), static_cast<UINT>(value.size()));
+        return *out ? S_OK : E_OUTOFMEMORY;
+    }
+    HRESULT STDMETHODCALLTYPE GetIndex(ULONG* out) override {
+        if (!out) return E_POINTER;
+        *out = index;
+        return S_OK;
+    }
+};
+
+class SearchCandidateEnumerator final : public SearchCandidateObject<IEnumTfCandidates> {
+    SearchStrings strings;
+    ULONG position;
+public:
+    SearchCandidateEnumerator(SearchStrings values, ULONG start = 0) : strings(std::move(values)), position(start) {}
+    HRESULT STDMETHODCALLTYPE Clone(IEnumTfCandidates** out) override {
+        if (!out) return E_POINTER;
+        *out = new (std::nothrow) SearchCandidateEnumerator(strings, position);
+        return *out ? S_OK : E_OUTOFMEMORY;
+    }
+    HRESULT STDMETHODCALLTYPE Next(ULONG count, ITfCandidateString** out, ULONG* fetched) override {
+        if ((!out && count) || (!fetched && count != 1)) return E_POINTER;
+        if (fetched) *fetched = 0;
+        ULONG copied = 0;
+        while (copied < count && position < strings->size()) {
+            out[copied] = new (std::nothrow) SearchCandidate(strings, position);
+            if (!out[copied]) {
+                position -= copied;
+                for (ULONG i = 0; i < copied; ++i) {
+                    out[i]->Release();
+                    out[i] = nullptr;
+                }
+                return E_OUTOFMEMORY;
+            }
+            ++copied;
+            ++position;
+        }
+        if (fetched) *fetched = copied;
+        return copied == count ? S_OK : S_FALSE;
+    }
+    HRESULT STDMETHODCALLTYPE Reset() override { position = 0; return S_OK; }
+    HRESULT STDMETHODCALLTYPE Skip(ULONG count) override {
+        const ULONG skipped = std::min(count, static_cast<ULONG>(strings->size()) - position);
+        position += skipped;
+        return skipped == count ? S_OK : S_FALSE;
+    }
+};
+
+class SearchCandidateList final : public SearchCandidateObject<ITfCandidateList> {
+    SearchStrings strings;
+public:
+    explicit SearchCandidateList(SearchStrings values) : strings(std::move(values)) {}
+    HRESULT STDMETHODCALLTYPE EnumCandidates(IEnumTfCandidates** out) override {
+        if (!out) return E_POINTER;
+        *out = new (std::nothrow) SearchCandidateEnumerator(strings);
+        return *out ? S_OK : E_OUTOFMEMORY;
+    }
+    HRESULT STDMETHODCALLTYPE GetCandidate(ULONG index, ITfCandidateString** out) override {
+        if (!out) return E_POINTER;
+        *out = nullptr;
+        if (index >= strings->size()) return E_INVALIDARG;
+        *out = new (std::nothrow) SearchCandidate(strings, index);
+        return *out ? S_OK : E_OUTOFMEMORY;
+    }
+    HRESULT STDMETHODCALLTYPE GetCandidateNum(ULONG* out) override {
+        if (!out) return E_POINTER;
+        *out = static_cast<ULONG>(strings->size());
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE SetResult(ULONG index, TfCandidateResult) override {
+        return index < strings->size() ? S_OK : E_INVALIDARG;
+    }
+};
+
 class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
-                          public ITfThreadMgrEventSink, public ITfCompositionSink {
+                          public ITfThreadMgrEventSink, public ITfCompositionSink,
+                          public ITfFunctionProvider, public ITfFnSearchCandidateProvider {
     std::atomic<ULONG> references{1};
     Com<ITfThreadMgr> manager;
     Com<ITfLangBarItemMgr> languageBar;
     Com<ModeItem> modeItem;
     Com<ITfCompartment> sharedMode;
+    Com<ITfUIElementMgr> uiManager;
+    Com<ITfSourceSingle> functionSource;
+    Com<CandidateElement> candidateElement;
+    DWORD candidateElementId = TF_INVALID_COOKIE;
+    bool uiLess = false, immersive = false, messageOnly = false;
+    bool detachedPreedit = false;
+    Com<ITfRange> detachedSelection;
     bool modeRegistered = false;
     Com<ITfContext> context;
     Com<ITfComposition> composition;
@@ -583,9 +872,23 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             std::wstring_view(current).substr(0, read), text);
     }
 
-    static HRESULT editDetached(ITfContext* target, ITfComposition* composition,
+    static bool selectionMatches(ITfContext* target, TfEditCookie cookie, ITfRange* anchor) {
+        if (!anchor) return true;
+        TF_SELECTION selection{};
+        ULONG count = 0;
+        const auto status = target->GetSelection(cookie, TF_DEFAULT_SELECTION, 1, &selection, &count);
+        Com<ITfRange> current;
+        *current.put() = selection.range;
+        LONG start = 0, end = 0;
+        return SUCCEEDED(status) && count == 1 && current &&
+            SUCCEEDED(current->CompareStart(cookie, anchor, TF_ANCHOR_START, &start)) && start == 0 &&
+            SUCCEEDED(current->CompareEnd(cookie, anchor, TF_ANCHOR_END, &end)) && end == 0;
+    }
+
+    static HRESULT editDetached(ITfContext* target, ITfComposition* composition, ITfRange* selection,
                                 TfEditCookie cookie, const std::wstring& text, bool finish, bool trace) {
-        if (!composition) return finish ? insertAtSelection(target, cookie, text) : E_ABORT;
+        if (!composition) return finish && selectionMatches(target, cookie, selection)
+            ? insertAtSelection(target, cookie, text) : E_ABORT;
         Com<ITfRange> range;
         HRESULT result = composition->GetRange(range.put());
         if (FAILED(result) || !range) return FAILED(result) ? result : E_FAIL;
@@ -607,7 +910,11 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     }
 
     HRESULT updateText(TfEditCookie cookie, const std::wstring& text, bool finish) {
-        if (popupOnly) return finish ? insertAtSelection(context.get(), cookie, text) : S_OK;
+        if (popupOnly) {
+            if (!finish) return S_OK;
+            return selectionMatches(context.get(), cookie, detachedSelection.get())
+                ? insertAtSelection(context.get(), cookie, text) : E_ABORT;
+        }
         Com<ITfRange> range;
         if (composition) {
             HRESULT result = composition->GetRange(range.put());
@@ -691,6 +998,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         auto active = composition;
         auto owner = manager;
         auto session = new (std::nothrow) Edit([target, active, owner, text, finish, trace = tsfTrace,
+                selection = detachedSelection,
                 focus = focusEpoch, expectedFocus = focusEpoch->load(),
                 preedit = preeditEpoch, revision](TfEditCookie cookie) {
             Com<ITfDocumentMgr> focused;
@@ -702,7 +1010,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
                 traceEdit(trace, finish ? L"async commit cancelled" : L"stale async preedit cancelled", E_ABORT);
                 return E_ABORT;
             }
-            HRESULT hr = editDetached(target.get(), active.get(), cookie, text, finish, trace);
+            HRESULT hr = editDetached(target.get(), active.get(), selection.get(), cookie, text, finish, trace);
             traceEdit(trace, finish ? L"async commit" : L"async preedit", hr);
             return hr;
         });
@@ -714,7 +1022,44 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         return SUCCEEDED(requested) && accepted == TF_S_ASYNC;
     }
 
+    void endCandidateElement() {
+        if (!candidateElement) return;
+        candidateElement->detach();
+        const DWORD id = std::exchange(candidateElementId, TF_INVALID_COOKIE);
+        if (uiManager && id != TF_INVALID_COOKIE) uiManager->EndUIElement(id);
+        candidateElement = {};
+    }
+
+    bool publishCandidateElement() {
+        if (!uiManager || !context) return false;
+        Com<ITfDocumentMgr> document;
+        if (FAILED(context->GetDocumentMgr(document.put()))) return false;
+        if (!candidateElement) {
+            const unsigned revision = generation;
+            *candidateElement.put() = new (std::nothrow) CandidateElement(
+                [this, revision](int action) {
+                    if (window) PostMessageW(window, CandidateActionMessage, revision, action);
+                }, [this] { if (window) ShowWindow(window, SW_HIDE); });
+            if (!candidateElement) return false;
+            candidateElement->snapshot(document.get(), options, selection, pageSize, menu);
+            BOOL show = TRUE;
+            DWORD id = TF_INVALID_COOKIE;
+            const HRESULT hr = uiManager->BeginUIElement(candidateElement.get(), &show, &id);
+            traceEdit(tsfTrace, L"begin candidate UI element", hr);
+            if (FAILED(hr)) { endCandidateElement(); return false; }
+            candidateElementId = id;
+            if (!show || uiLess || messageOnly) candidateElement->Show(FALSE);
+        } else {
+            candidateElement->snapshot(document.get(), options, selection, pageSize, menu);
+            uiManager->UpdateUIElement(candidateElementId);
+        }
+        BOOL show = TRUE;
+        candidateElement->IsShown(&show);
+        return !show;
+    }
+
     void reset() {
+        detachedSelection = {};
         ++generation;
         ++*preeditEpoch;
         input.clear();
@@ -734,6 +1079,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         deferredDigit = -1;
         deferredMenu = 0;
         openingMenu = false;
+        endCandidateElement();
         if (window) {
             KillTimer(window, RefreshTimer);
             ShowWindow(window, SW_HIDE);
@@ -752,6 +1098,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     }
 
     void refresh() {
+        endCandidateElement();
         ++*preeditEpoch;
         if (menu) {
             options = std::move(baseOptions);
@@ -776,6 +1123,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         if (openingMenu) return;
         if (awaiting) { deferredMenu = operation; return; }
         if (options.empty()) return;
+        endCandidateElement();
         openingMenu = true;
         awaiting = true;
         worker.send({++generation, operation == 6 ? ConjugationGrid : CandidateGrid,
@@ -917,6 +1265,14 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
 
     void tick() {
         if (input.empty() || !foreground) return;
+        if (detachedSelection) {
+            bool moved = false;
+            edit(context.get(), TF_ES_READ, [&](TfEditCookie cookie) {
+                moved = !selectionMatches(context.get(), cookie, detachedSelection.get());
+                return S_OK;
+            });
+            if (moved) { reset(); return; }
+        }
         if (pendingCommit) {
             if (!awaiting) finish(selectedText() + suffix);
             return;
@@ -937,7 +1293,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         if (popupOnly && !hasAnchor) fallbackAnchor(context.get());
         refreshPreferences();
         if (wasAnchored != hasAnchor || wasAway != caretAway || !EqualRect(&oldAnchor, &anchor)
-            || oldFontSize != shortcuts.fontSize || (hasAnchor && !caretAway && !IsWindowVisible(window)))
+            || oldFontSize != shortcuts.fontSize || (hasAnchor && !caretAway && !candidateElement && !IsWindowVisible(window)))
             showCandidates();
     }
 
@@ -963,7 +1319,19 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
 
     void showCandidates(bool immediate = false) {
         refreshPreferences();
-        if (!foreground || !hasAnchor || caretAway || options.empty() || input.empty()) {
+        if (!foreground || caretAway || options.empty() || input.empty()) {
+            endCandidateElement();
+            if (IsWindowVisible(window)) ShowWindow(window, SW_HIDE);
+            return;
+        }
+        if (uiLess || immersive || messageOnly) {
+            pageSize = PageSize;
+            if (publishCandidateElement() || uiLess || messageOnly) {
+                if (IsWindowVisible(window)) ShowWindow(window, SW_HIDE);
+                return;
+            }
+        }
+        if (!hasAnchor) {
             if (IsWindowVisible(window)) ShowWindow(window, SW_HIDE);
             return;
         }
@@ -996,7 +1364,7 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
     }
 
     void redrawSelection(int previous) {
-        if (panel::firstRow(previous, pageSize) != firstRow() || !IsWindowVisible(window)) {
+        if (candidateElement || panel::firstRow(previous, pageSize) != firstRow() || !IsWindowVisible(window)) {
             showCandidates(menu);
             return;
         }
@@ -1171,6 +1539,18 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             case WM_TIMER:
                 if (wparam == ModeTimer) service->syncMode();
                 else if (wparam == RefreshTimer) service->tick();
+                return 0;
+            case CandidateActionMessage:
+                if (wparam == service->generation && !service->input.empty() && !service->updatingInput) {
+                    const int action = static_cast<int>(lparam);
+                    if (action == -1) service->finish(service->selectedText());
+                    else if (action == -2) service->finish(L"");
+                    else if (action == -3) service->finish(service->rendered);
+                    else if (action == -4 || action == -5)
+                        service->process(service->context.get(), action == -4 ? VK_UP : VK_DOWN, 0);
+                    else if (action >= 0 && action < static_cast<int>(service->options.size()))
+                        service->redrawSelection(std::exchange(service->selection, action));
+                }
                 return 0;
             case ResponseMessage: service->onReply(); return 0;
             default: return DefWindowProcW(hwnd, message, wparam, lparam);
@@ -1401,10 +1781,23 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
             else return true;
             // Establish the text store's composition once. Keep the last rendered
             // Korean text on subsequent keystrokes until the broker responds.
-            if (!composition && !popupOnly && !replace(next, false)) {
+            if (!composition && !popupOnly && (detachedPreedit || !replace(next, false))) {
                 // Some custom text stores reject synchronous preedit or QUERYONLY.
-                // Retain the keystroke in the candidate window; commit through TSF.
+                // WeChat accepts preedit but immediately terminates the composition.
+                // In either case, keep the draft in the candidate UI and commit through TSF.
                 if (!target || blocked(target, tsfTrace)) { reset(); return false; }
+                if (detachedPreedit) {
+                    const auto captured = edit(target, TF_ES_READ, [&](TfEditCookie cookie) {
+                        TF_SELECTION selected{};
+                        ULONG count = 0;
+                        const auto status = target->GetSelection(cookie, TF_DEFAULT_SELECTION, 1, &selected, &count);
+                        Com<ITfRange> range;
+                        *range.put() = selected.range;
+                        return SUCCEEDED(status) && count == 1 && range
+                            ? range->Clone(detachedSelection.put()) : E_FAIL;
+                    });
+                    if (FAILED(captured) || !detachedSelection) { reset(); return false; }
+                }
                 popupOnly = true;
                 fallbackAnchor(target);
             }
@@ -1438,6 +1831,9 @@ public:
         else if (iid == __uuidof(ITfKeyEventSink)) *result = static_cast<ITfKeyEventSink*>(this);
         else if (iid == __uuidof(ITfThreadMgrEventSink)) *result = static_cast<ITfThreadMgrEventSink*>(this);
         else if (iid == __uuidof(ITfCompositionSink)) *result = static_cast<ITfCompositionSink*>(this);
+        else if (iid == __uuidof(ITfFunctionProvider)) *result = static_cast<ITfFunctionProvider*>(this);
+        else if (iid == __uuidof(ITfFunction) || iid == __uuidof(ITfFnSearchCandidateProvider))
+            *result = static_cast<ITfFnSearchCandidateProvider*>(this);
         else return E_NOINTERFACE;
         AddRef();
         return S_OK;
@@ -1450,21 +1846,86 @@ public:
         return remaining;
     }
 
+    HRESULT STDMETHODCALLTYPE GetType(GUID* out) override {
+        if (!out) return E_POINTER;
+        *out = ServiceId;
+        return S_OK;
+    }
+    HRESULT STDMETHODCALLTYPE GetDescription(BSTR* out) override { return GetDisplayName(out); }
+    HRESULT STDMETHODCALLTYPE GetDisplayName(BSTR* out) override {
+        if (!out) return E_POINTER;
+        *out = SysAllocString(DisplayName);
+        return *out ? S_OK : E_OUTOFMEMORY;
+    }
+    HRESULT STDMETHODCALLTYPE GetFunction(REFGUID function, REFIID iid, IUnknown** out) override {
+        if (!out) return E_POINTER;
+        *out = nullptr;
+        if (function != GUID_NULL || iid != __uuidof(ITfFnSearchCandidateProvider)) return E_NOINTERFACE;
+        return QueryInterface(iid, reinterpret_cast<void**>(out));
+    }
+    HRESULT STDMETHODCALLTYPE GetSearchCandidates(BSTR query, BSTR, ITfCandidateList** out) override {
+        if (!out) return E_POINTER;
+        *out = nullptr;
+        try {
+            auto results = std::make_shared<std::vector<std::wstring>>();
+            const std::wstring_view requested(query ? query : L"", SysStringLen(query));
+            if (!input.empty() && !menu && !updatingInput && (requested == input || requested == rendered)) {
+                for (const auto& option : options)
+                    if (!option.output.empty() && std::find(results->begin(), results->end(), option.output) == results->end())
+                        results->push_back(option.output);
+            }
+            if (results->empty()) return S_FALSE;
+            *out = new SearchCandidateList(std::move(results));
+            return S_OK;
+        } catch (const std::bad_alloc&) { return E_OUTOFMEMORY; }
+    }
+    HRESULT STDMETHODCALLTYPE SetResult(BSTR, BSTR, BSTR) override { return S_OK; }
+
     HRESULT STDMETHODCALLTYPE Activate(ITfThreadMgr* owner, TfClientId id) override {
         try {
+            manager = Com<ITfThreadMgr>(owner);
+            client = id;
+            std::wstring executable(32768, L'\0');
+            const DWORD length = GetModuleFileNameW(nullptr, executable.data(), static_cast<DWORD>(executable.size()));
+            if (length && length < executable.size()) {
+                executable.resize(length);
+                const std::wstring_view name(executable);
+                detachedPreedit = ime::requiresDetachedPreedit(name.substr(name.find_last_of(L"\\/") + 1));
+            }
+            refreshPreferences();
+            Com<ITfThreadMgrEx> extended;
+            DWORD flags = 0;
+            if (SUCCEEDED(manager.as(extended)) && SUCCEEDED(extended->GetActiveFlags(&flags))) {
+                uiLess = (flags & TF_TMF_UIELEMENTENABLEDONLY) != 0;
+                immersive = (flags & TF_TMF_IMMERSIVEMODE) != 0;
+                traceEdit(tsfTrace, L"thread activation flags", static_cast<HRESULT>(flags));
+            }
+            manager.as(uiManager);
             WNDCLASSW definition{};
             definition.hInstance = module;
             definition.lpfnWndProc = windowProc;
             definition.lpszClassName = WindowClass;
             definition.hCursor = LoadCursorW(nullptr, IDC_ARROW);
-            if (!RegisterClassW(&definition) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS)
-                return HRESULT_FROM_WIN32(GetLastError());
-            window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, WindowClass, DisplayName,
-                                     WS_POPUP | WS_BORDER, 0, 0, 1, 1, nullptr, nullptr, module, this);
-            if (!window) return HRESULT_FROM_WIN32(GetLastError());
-            refreshPreferences();
-            manager = Com<ITfThreadMgr>(owner);
-            client = id;
+            if (!RegisterClassW(&definition) && GetLastError() != ERROR_CLASS_ALREADY_EXISTS) {
+                const HRESULT hr = HRESULT_FROM_WIN32(GetLastError());
+                Deactivate();
+                return hr;
+            }
+            if (!uiLess)
+                window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, WindowClass, DisplayName,
+                                         WS_POPUP | WS_BORDER, 0, 0, 1, 1, nullptr, nullptr, module, this);
+            if (!window && uiManager) {
+                // Keep async broker replies and timers independent from the popup.
+                window = CreateWindowExW(0, WindowClass, DisplayName, 0,
+                                         0, 0, 0, 0, HWND_MESSAGE, nullptr, module, this);
+                messageOnly = window != nullptr;
+            }
+            if (!window) {
+                const HRESULT hr = HRESULT_FROM_WIN32(GetLastError());
+                traceEdit(tsfTrace, L"create service window", hr);
+                Deactivate();
+                return FAILED(hr) ? hr : E_FAIL;
+            }
             Com<ITfKeystrokeMgr> keys;
             Com<ITfSource> events;
             HRESULT result = manager.as(keys);
@@ -1474,6 +1935,9 @@ public:
                     static_cast<ITfThreadMgrEventSink*>(this), &threadSink);
             traceEdit(tsfTrace, L"activate and subscribe to TSF", result);
             if (FAILED(result)) { Deactivate(); return result; }
+            if ((uiLess || immersive) && SUCCEEDED(manager.as(functionSource)) &&
+                FAILED(functionSource->AdviseSingleSink(client, __uuidof(ITfFunctionProvider),
+                    static_cast<ITfFunctionProvider*>(this)))) functionSource = {};
             installModeItem();
             worker.start(window);
             worker.send({0, 1, {}, -1, {}});
@@ -1494,6 +1958,12 @@ public:
         modeRegistered = false;
         languageBar = {};
         sharedMode = {};
+        uiManager = {};
+        if (functionSource) {
+            functionSource->UnadviseSingleSink(client, __uuidof(ITfFunctionProvider));
+            functionSource = {};
+        }
+        uiLess = immersive = messageOnly = detachedPreedit = false;
         if (window) { DestroyWindow(window); window = nullptr; }
         releasePaintBuffer();
         Com<ITfKeystrokeMgr> keys;
@@ -1561,6 +2031,7 @@ public:
         if (!this->foreground) {
             ++*focusEpoch;
             shiftTap = shiftHeld = false;
+            endCandidateElement();
             ShowWindow(window, SW_HIDE);
         } else {
             syncMode();
@@ -1679,6 +2150,8 @@ HRESULT RegisterProfiles(bool add) {
                 static_cast<ULONG>((ModuleDirectory(module) / L"KoreanRomanTIP.dll").native().size()), 0);
             if (SUCCEEDED(status)) status = categories->RegisterCategory(ServiceId, GUID_TFCAT_TIP_KEYBOARD, ServiceId);
             if (SUCCEEDED(status)) status = categories->RegisterCategory(ServiceId, GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT, ServiceId);
+            if (SUCCEEDED(status)) status = categories->RegisterCategory(ServiceId, GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT, ServiceId);
+            if (SUCCEEDED(status)) status = categories->RegisterCategory(ServiceId, GUID_TFCAT_TIPCAP_UIELEMENTENABLED, ServiceId);
             if (SUCCEEDED(status)) status = categories->RegisterCategory(
                 ServiceId, GUID_TFCAT_TIPCAP_INPUTMODECOMPARTMENT, ServiceId);
             if (SUCCEEDED(status)) status = profiles->EnableLanguageProfileByDefault(ServiceId, Korean, ProfileId, TRUE);
@@ -1686,6 +2159,8 @@ HRESULT RegisterProfiles(bool add) {
         } else if (SUCCEEDED(status)) {
             categories->UnregisterCategory(ServiceId, GUID_TFCAT_TIP_KEYBOARD, ServiceId);
             categories->UnregisterCategory(ServiceId, GUID_TFCAT_TIPCAP_SYSTRAYSUPPORT, ServiceId);
+            categories->UnregisterCategory(ServiceId, GUID_TFCAT_TIPCAP_IMMERSIVESUPPORT, ServiceId);
+            categories->UnregisterCategory(ServiceId, GUID_TFCAT_TIPCAP_UIELEMENTENABLED, ServiceId);
             categories->UnregisterCategory(ServiceId, GUID_TFCAT_TIPCAP_INPUTMODECOMPARTMENT, ServiceId);
             profiles->RemoveLanguageProfile(ServiceId, Korean, ProfileId);
             status = profiles->Unregister(ServiceId);
