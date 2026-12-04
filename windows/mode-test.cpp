@@ -3,10 +3,12 @@
 int wmain() {
     bool opened = false, toggled = false;
     ModeItem item([&] { toggled = true; }, [&] { opened = true; });
-    if (FAILED(item.OnClick(TF_LBI_CLK_RIGHT, {}, nullptr)) || !opened) return 5;
-    if (FAILED(item.OnClick(TF_LBI_CLK_LEFT, {}, nullptr)) || !toggled) return 6;
+    if (FAILED(item.OnMenuSelect(1)) || !opened) return 5;
+    if (FAILED(item.OnMenuSelect(2)) || !toggled) return 6;
     TF_LANGBARITEMINFO info{};
     if (FAILED(item.GetInfo(&info)) || info.guidItem != GUID_LBI_INPUTMODE) return 1;
+    if ((info.dwStyle & TF_LBI_STYLE_SHOWNINTRAY) != 0) return 31;
+    if ((info.dwStyle & TF_LBI_STYLE_BTN_MENU) == 0) return 32;
     constexpr const wchar_t* expected[] = {L"한", L"자모", L"a", L"A"};
     for (unsigned mode = 0; mode < std::size(expected); ++mode) {
         item.update(mode);

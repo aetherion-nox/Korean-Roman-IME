@@ -35,7 +35,7 @@ cmake --install out/native --config Release --prefix out/bin
 
 **微信：** 微信可能在接受预编辑后立即终止组字。微信进程使用候选面板维护组字，在选词时通过 TSF 写入当前编辑器；写入前用选区与 ACP 复核插入点，SetText 失败时再尝试选区插入。无 Win32 光标时优先按焦点控件下沿定位面板，避免落到整个会话窗口角落。移动光标或切换编辑器会取消旧的组字，词典候选、词源和活用沿用桌面引擎。
 
-输入模式仅通过 Windows 原生 TSF 状态项显示，不再添加与普通软件并列的独立通知区域图标。若系统没有采用自定义模式图标，可使用原生输入法选择器与 Shift 切换。
+输入模式仅通过 Windows 原生输入指示器与转换模式显示。词典引擎和 TSF 都不再向系统托盘添加图标。设置用快捷键、开始菜单的 Korean Roman IME Settings，或系统输入法配置入口打开。韩英切换仍可用 Shift。
 
 **Windows 系统搜索：** 安装程序通过当前登录用户的 Explorer 启动搜索词典代理。安装时没有可用的 Explorer 会话时，代理将在下次登录启动。搜索进程通过已验证调用方身份的本地 RPC 使用同一个词典引擎；候选仍发布给宿主。SearchHost 的候选窗必须用同进程 `CreateWindowInBand` 落到搜索 Band 之上，普通置顶弹窗会被挡在搜索 UI 下面。任务栏的韩语模式图标与安装注册检查无法代替搜索框的端到端验证。[微软 IME 指南](https://learn.microsoft.com/en-us/windows/apps/design/input/input-method-editor-requirements)和[第三方 IME 文档](https://learn.microsoft.com/en-us/windows/apps/develop/input/input-method-editors)说明了宿主兼容性和数字签名要求。
 

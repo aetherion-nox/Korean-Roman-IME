@@ -1,6 +1,5 @@
-# Korean Roman IME for Windows 1.0.3
+# Korean Roman IME for Windows 1.0.4
 
-- Fix Windows Search candidate visibility by drawing the fallback panel in the SearchHost z-band with `CreateWindowInBand`, while still publishing host UI elements.
-- Broker Search dictionary queries through the installed search agent so immersive SearchHost keeps full dictionary, origins, and conjugation results.
-- Improve WeChat detached composition: keep preedit in the candidate panel, commit Hangul through validated selection/ACP writes with insertion fallback, and prefer the focused composer for panel placement.
+- Remove the dictionary-engine system tray icon. Open settings from the saved hotkey, Start menu shortcut, or the system IME configuration entry instead.
+- Keep the language-bar mode control out of the notification area (`TF_LBI_STYLE_SHOWNINTRAY` removed) and expose settings through `ITfFnConfigure`.
 - The Windows installer is unsigned, as in prior releases; verify its SHA-256 against the attached checksum. Android is not part of this release.

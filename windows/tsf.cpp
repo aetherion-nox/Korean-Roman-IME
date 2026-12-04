@@ -288,7 +288,10 @@ public:
         *info = {};
         info->clsidService = ServiceId;
         info->guidItem = GUID_LBI_INPUTMODE;
-        info->dwStyle = TF_LBI_STYLE_BTN_BUTTON | TF_LBI_STYLE_SHOWNINTRAY;
+        // Do not set TF_LBI_STYLE_SHOWNINTRAY: that places a second IME button in the
+        // notification area. Mode stays on the native input indicator; settings open
+        // from the language-bar item menu or ITfFnConfigure.
+        info->dwStyle = TF_LBI_STYLE_BTN_MENU;
         lstrcpynW(info->szDescription, DisplayName, static_cast<int>(std::size(info->szDescription)));
         return S_OK;
     }
@@ -300,20 +303,25 @@ public:
     HRESULT STDMETHODCALLTYPE Show(BOOL) override { return S_OK; }
     HRESULT STDMETHODCALLTYPE GetTooltipString(BSTR* text) override { return copyText(text, Names[mode]); }
     HRESULT STDMETHODCALLTYPE GetText(BSTR* text) override { return copyText(text, Glyphs[mode]); }
-    HRESULT STDMETHODCALLTYPE OnClick(TfLBIClick click, POINT, const RECT*) override {
-        try {
-            if (click == TF_LBI_CLK_LEFT && toggle) toggle();
-            if (click == TF_LBI_CLK_RIGHT && settingsAction) settingsAction();
-        } catch (...) { return E_FAIL; }
+    HRESULT STDMETHODCALLTYPE OnClick(TfLBIClick, POINT, const RECT*) override {
+        // Menu-style items open through InitMenu/OnMenuSelect instead of OnClick.
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE InitMenu(ITfMenu* menu) override {
         if (!menu) return E_POINTER;
-        constexpr wchar_t label[] = L"Korean Roman IME Settings";
-        return menu->AddMenuItem(1, 0, nullptr, nullptr, label, static_cast<ULONG>(std::size(label) - 1), nullptr);
+        constexpr wchar_t settings[] = L"Korean Roman IME Settings";
+        HRESULT result = menu->AddMenuItem(1, 0, nullptr, nullptr, settings,
+            static_cast<ULONG>(std::size(settings) - 1), nullptr);
+        if (FAILED(result)) return result;
+        constexpr wchar_t toggleMode[] = L"Toggle English / Korean";
+        return menu->AddMenuItem(2, 0, nullptr, nullptr, toggleMode,
+            static_cast<ULONG>(std::size(toggleMode) - 1), nullptr);
     }
     HRESULT STDMETHODCALLTYPE OnMenuSelect(UINT id) override {
-        if (id == 1 && settingsAction) { try { settingsAction(); } catch (...) { return E_FAIL; } }
+        try {
+            if (id == 1 && settingsAction) settingsAction();
+            else if (id == 2 && toggle) toggle();
+        } catch (...) { return E_FAIL; }
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetIcon(HICON* icon) override {
@@ -643,7 +651,8 @@ public:
 
 class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink,
                           public ITfThreadMgrEventSink, public ITfCompositionSink,
-                          public ITfFunctionProvider, public ITfFnSearchCandidateProvider {
+                          public ITfFunctionProvider, public ITfFnSearchCandidateProvider,
+                          public ITfFnConfigure {
     std::atomic<ULONG> references{1};
     Com<ITfThreadMgr> manager;
     Com<ITfLangBarItemMgr> languageBar;
@@ -716,8 +725,8 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
         return FAILED(request) ? request : result;
     }
 
-    // Publish only the native TSF input-mode indicator. A notification-area
-    // icon is a separate shell application icon and must not be used as a fallback.
+    // Keep the language-bar menu item in sync for hosts that still show the
+    // desktop language bar. Never fall back to a Shell_NotifyIcon tray icon.
     void updateModeIcon() {
         if (modeItem)
             modeItem->update(english ? (GetKeyState(VK_CAPITAL) & 1 ? 3u : 2u) : jamo ? 1u : 0u);
@@ -2113,6 +2122,8 @@ public:
         else if (iid == __uuidof(ITfThreadMgrEventSink)) *result = static_cast<ITfThreadMgrEventSink*>(this);
         else if (iid == __uuidof(ITfCompositionSink)) *result = static_cast<ITfCompositionSink*>(this);
         else if (iid == __uuidof(ITfFunctionProvider)) *result = static_cast<ITfFunctionProvider*>(this);
+        else if (iid == __uuidof(ITfFnConfigure))
+            *result = static_cast<ITfFnConfigure*>(this);
         else if (iid == __uuidof(ITfFunction) || iid == __uuidof(ITfFnSearchCandidateProvider))
             *result = static_cast<ITfFnSearchCandidateProvider*>(this);
         else return E_NOINTERFACE;
@@ -2141,8 +2152,14 @@ public:
     HRESULT STDMETHODCALLTYPE GetFunction(REFGUID function, REFIID iid, IUnknown** out) override {
         if (!out) return E_POINTER;
         *out = nullptr;
-        if (function != GUID_NULL || iid != __uuidof(ITfFnSearchCandidateProvider)) return E_NOINTERFACE;
+        if (function != GUID_NULL) return E_NOINTERFACE;
+        if (iid != __uuidof(ITfFnSearchCandidateProvider) && iid != __uuidof(ITfFnConfigure))
+            return E_NOINTERFACE;
         return QueryInterface(iid, reinterpret_cast<void**>(out));
+    }
+    HRESULT STDMETHODCALLTYPE Show(HWND, LANGID, REFGUID) override {
+        try { StartSettings(module); } catch (...) { return E_FAIL; }
+        return S_OK;
     }
     HRESULT STDMETHODCALLTYPE GetSearchCandidates(BSTR query, BSTR, ITfCandidateList** out) override {
         if (!out) return E_POINTER;
@@ -2222,7 +2239,7 @@ public:
                     static_cast<ITfThreadMgrEventSink*>(this), &threadSink);
             traceEdit(tsfTrace, L"activate and subscribe to TSF", result);
             if (FAILED(result)) { Deactivate(); return result; }
-            if ((uiLess || immersive) && SUCCEEDED(manager.as(functionSource)) &&
+            if (SUCCEEDED(manager.as(functionSource)) &&
                 FAILED(functionSource->AdviseSingleSink(client, __uuidof(ITfFunctionProvider),
                     static_cast<ITfFunctionProvider*>(this)))) functionSource = {};
             installModeItem();
