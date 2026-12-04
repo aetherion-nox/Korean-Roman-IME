@@ -1,5 +1,12 @@
 # Changelog
 
+## Windows 1.0.2
+
+- Avoid rewriting identical TSF preedit text when fast and full candidate responses agree, reducing redundant redraws.
+- During composition, use minus for the previous page and equals or plus for the next page without holding Shift. At the first or last page, or with no destination, preserve composition without outputting punctuation. Configured syllable boundaries take precedence.
+- Combine conjugation, endings, candidates, and word origins under one editable shortcut (Space by default). Keep Open settings separate. Changes save automatically, and a single Reset defaults control restores input keys. Preserve compatible existing preferences.
+- Android is unchanged. Interactive behavior in WeChat and Windows Search has not been verified.
+
 ## Windows 1.0.1
 
 - Permit a focus- and revision-checked asynchronous TSF edit for existing desktop inline composition when the host refuses a synchronous edit lock.

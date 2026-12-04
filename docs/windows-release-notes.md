@@ -1,7 +1,6 @@
-# Korean Roman IME for Windows 1.0.1
+# Korean Roman IME for Windows 1.0.2
 
-- When a desktop TSF text store refuses a synchronous write lock, the IME can defer updates to an already active composition. Focus and composition checks prevent stale writes from replacing current input.
-- Windows candidate pages show up to nine results. Use the configurable minus/plus keys to go to the previous or next page; single-page lists and English typing keep their normal key behavior. Explicit boundary settings take precedence.
-- Optional TSF diagnostics now separate activation, key routing, preedit/commit failures, and broker availability. They do not capture input text.
-- Windows Search profile eligibility has not changed. The build and registration tests do not exercise interactive input in WeChat, Windows Search, or other desktop applications.
-- As with prior Windows releases, the installer is not Authenticode-signed. Its SHA-256 checksum is attached.
+- Reduce composition flicker caused by redundant writes of unchanged TSF preedit text.
+- While composing, use `-` for the previous candidate page and `=` or `+` for the next one without pressing Shift. If there is no destination page, the composition stays open without inserting punctuation. After composing, the keys type normally. Configured syllable boundary symbols still take precedence.
+- Conjugation, endings, candidates, and word origins now share one editable shortcut (Space by default). Open settings has its own shortcut. Key changes save automatically, and there is one Reset defaults control. Compatible existing shortcuts and candidate font size are preserved.
+- The Windows installer is unsigned, as in prior releases; verify its SHA-256 against the attached checksum. Android is not part of this release. Automated Windows checks do not verify interactive input in WeChat or Windows Search.
