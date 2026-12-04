@@ -1,3 +1,4 @@
+#include <cstdio>
 #ifndef UNICODE
 #define UNICODE
 #endif
@@ -1312,6 +1313,22 @@ class TextService final : public ITfTextInputProcessor, public ITfKeyEventSink,
         return panel::pagingBinding(physical, typed, candidatePagingKeys.previous, candidatePagingKeys.next);
     }
 
+    void tracePagingQA(const char* step, WPARAM key, LPARAM flags, ITfContext* target, BOOL eaten) {
+        wchar_t file[1024]{};
+        if (!GetEnvironmentVariableW(L"KOREAN_IME_PAGING_QA_LOG", file, 1024)) return;
+        FILE* out = nullptr;
+        if (_wfopen_s(&out, file, L"a") || !out) return;
+        const auto typed = character(key, flags);
+        std::fprintf(out, "%s vk=%02x flags=%08lx text=%04x settings=%04x,%04x sepMinus=%d sepEquals=%d same=%d fg=%d away=%d waiting=%d updating=%d menu=%d input=%zu options=%zu selection=%d size=%d direction=%d eaten=%d\n",
+            step, static_cast<unsigned>(key), static_cast<unsigned long>(flags),
+            typed.empty() ? 0u : static_cast<unsigned>(typed[0]),
+            candidatePagingKeys.previous, candidatePagingKeys.next,
+            separationKeys.find(L'-') != std::wstring::npos, separationKeys.find(L'=') != std::wstring::npos,
+            sameContext(target, context.get()), foreground, caretAway, awaiting, updatingInput, menu,
+            input.size(), options.size(), selection, pageSize, pagingDirection(key, flags), eaten);
+        std::fclose(out);
+    }
+
     bool wants(ITfContext* target, WPARAM key, LPARAM lparam) {
         if (shiftKey(key)) return true;
         refreshPreferences();
@@ -1545,6 +1562,7 @@ public:
         try {
             if (!shiftKey(key)) shiftTap = false;
             *eaten = wants(target, key, flags);
+            tracePagingQA("test", key, flags, target, *eaten);
             if (tsfTrace && !tracedKeyTest && !modifierKey(key)) {
                 tracedKeyTest = true;
                 traceEdit(true, english ? L"first TSF key tested in internal English mode" :
@@ -1557,11 +1575,14 @@ public:
         if (!eaten) return E_POINTER;
         *eaten = FALSE;
         try {
-            if (wants(target, key, flags)) *eaten = process(target, key, flags);
+            const bool wanted = wants(target, key, flags);
+            tracePagingQA("before", key, flags, target, wanted);
+            if (wanted) *eaten = process(target, key, flags);
             else if (!input.empty() && !modifierKey(key) && !caretAway
                     && !(menu && (key == VK_LEFT || key == VK_RIGHT || key == VK_UP || key == VK_DOWN))
                     && (commandModified() || key == VK_LEFT || key == VK_RIGHT
                         || key == VK_HOME || key == VK_END || key == VK_DELETE)) finish(rendered);
+            tracePagingQA("after", key, flags, target, *eaten);
             if (tsfTrace && !tracedKeyDown && !modifierKey(key)) {
                 tracedKeyDown = true;
                 traceEdit(true, L"first TSF key delivered to the service", *eaten ? S_OK : S_FALSE);
