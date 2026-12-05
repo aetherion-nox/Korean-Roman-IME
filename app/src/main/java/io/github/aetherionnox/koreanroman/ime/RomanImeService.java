@@ -331,9 +331,8 @@ public final class RomanImeService extends InputMethodService {
         Request request = request();
         candidateLookupPending = request != null;
         if (applyCompletedLookup(request)) return;
-        if (!prefs.flag("strict", false) && !jamo && !english && !protectedField) {
-            hits = dictionary.findFastHanja(spelling, prefs.flag("pinyin", true));
-        }
+        // Present the mechanical candidate before looking up a cold spelling.
+        // The result stages below still supply the same dictionary entries.
         display();
         scheduleLookup(request, lookupDelay);
     }

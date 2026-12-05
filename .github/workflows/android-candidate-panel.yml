@@ -7,7 +7,7 @@ permissions:
 jobs:
   emulator:
     runs-on: ubuntu-latest
-    timeout-minutes: 22
+    timeout-minutes: 28
     steps:
       - uses: actions/checkout@v4
         with:
@@ -22,7 +22,11 @@ jobs:
         run: |
           set -euo pipefail
           base="$RUNNER_TEMP/panel-baseline"
-          mkdir -p "$base" out/panel-tests
+          speed_base="$RUNNER_TEMP/touch-baseline"
+          mkdir -p "$base" "$speed_base" out/panel-tests
+          git archive 0199010bc602945ff9e14937fc6f526dc64f4ff2 | tar -x -C "$speed_base"
+          cp app/src/androidTest/java/io/github/aetherionnox/koreanroman/KeyboardOnDeviceTest.java "$speed_base/app/src/androidTest/java/io/github/aetherionnox/koreanroman/"
+          (cd "$speed_base"; python3 qa/trace-candidate-touch.py; bash gradlew :app:assembleDebug :app:assembleDebugAndroidTest)
           git archive v1.2.0 | tar -x -C "$base"
           cp qa/CandidateBatchBaselineTest.java "$base/app/src/androidTest/java/io/github/aetherionnox/koreanroman/ime/"
           (cd "$base"; bash gradlew :app:assembleDebug :app:assembleDebugAndroidTest)
@@ -67,15 +71,24 @@ jobs:
           run_tests baseline "$pkg.ime.CandidateBatchBaselineTest"
           install_pair "$PWD"
           run_tests candidate-view "$pkg.ime.RubyOnDeviceTest#expandedCandidatesWaitForOneCompleteSnapshot,$pkg.ime.RubyOnDeviceTest#onlyChangedCandidateTilesAreRebuiltAcrossLookupStages"
-          adb shell ime enable "$pkg/.ime.RomanImeService"
-          adb shell ime set "$pkg/.ime.RomanImeService"
+          run_touch() {
+            local tag="$1"
+            adb shell am start -W -n "$pkg/.SettingsActivity"
+            adb shell ime enable "$pkg/.ime.RomanImeService"
+            adb shell ime set "$pkg/.ime.RomanImeService"
+            adb logcat -c
+            run_tests "$tag" "$pkg.KeyboardOnDeviceTest#actualImeCanSelectFromTheCompletedExpandedPanel"
+            adb logcat -d -s CandidateTouchQA > "out/panel-tests/$tag-touch.log"
+          }
           adb shell cmd connectivity airplane-mode enable
           adb shell svc wifi disable
           adb shell svc data disable
-          adb logcat -c
-          run_tests actual-ime "$pkg.KeyboardOnDeviceTest#actualImeCanSelectFromTheCompletedExpandedPanel"
-          adb logcat -d -s CandidateTouchQA > out/panel-tests/touch-draw.log
-          python3 -c 'import re, statistics; s=open("out/panel-tests/touch-draw.log").read(); rows=[(float(ms),phase) for ms,phase in re.findall(r"FIRST_COMPACT_DRAW\|([0-9.Ee+-]+)\|([a-z-]+)",s)]; assert len(rows)==12, rows; ms=[r[0] for r in rows]; searching=sum(p=="still-searching" for _,p in rows); print(f"Touch-release to first visible compact candidate draw (ms): n={len(ms)}, median={statistics.median(ms):.2f}, max={max(ms):.2f}; drawn before lookup finished={searching}")' | tee out/panel-tests/touch-summary.txt
+          run_touch candidate-ime
+          adb uninstall "$pkg.test"
+          adb uninstall "$pkg"
+          install_pair "$RUNNER_TEMP/touch-baseline"
+          run_touch baseline-ime
+          python3 qa/compare-candidate-touch.py | tee out/panel-tests/touch-summary.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:

@@ -70,7 +70,7 @@ public final class KeyboardOnDeviceTest {
 
         // Touch the on-screen key, not the engine or a hardware key event.
         clear();
-        for (int i = 0; i < 12; i++) {
+        for (int i = 0; i < 18; i++) {
             tap(By.clazz(android.widget.TextView.class).desc("a"));
             expect("아");
             require(By.descStartsWith("아 · "));

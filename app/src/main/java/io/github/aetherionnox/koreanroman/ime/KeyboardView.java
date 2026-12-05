@@ -528,8 +528,7 @@ final class KeyboardView extends LinearLayout {
 
     private boolean separating() { return !englishMode && !rawInput.isEmpty(); }
 
-    private void refreshCaps() {
-        Caps state = activeCaps();
+    private void refreshCapsKey(Caps state) {
         if (capsKey != null) {
             boolean split = separating();
             boolean active = englishMode ? state != Caps.LOWER : !split && standaloneMode;
@@ -543,6 +542,11 @@ final class KeyboardView extends LinearLayout {
             } : t(split ? "插入分隔符" : "切换独立字母模式"));
             capsKey.setBackground(Ui.tile(getContext(), active ? Ui.ACTIVE : Ui.MUTED, 7));
         }
+    }
+
+    private void refreshCaps() {
+        Caps state = activeCaps();
+        refreshCapsKey(state);
         for (TextView key : letterKeys) {
             String letter = (String) key.getTag();
             if (state != Caps.LOWER) letter = letter.toUpperCase(Locale.ROOT);
@@ -588,7 +592,7 @@ final class KeyboardView extends LinearLayout {
             boolean wasSeparating = separating();
             rawInput = value;
             updateTopBand();
-            if (wasSeparating != separating()) refreshCaps();
+            if (wasSeparating != separating()) refreshCapsKey(activeCaps());
         }
     }
 
