@@ -2,7 +2,7 @@ name: Publish Android instant panel beta
 
 on:
   push:
-    branches: [qa/android-compact-candidate-stability]
+    branches: [qa/android-expanded-row-packing]
     paths: ['app/build.gradle', '.github/workflows/android-instant-panel-beta.yml']
 
 permissions:
@@ -14,7 +14,7 @@ concurrency:
 
 jobs:
   publish:
-    if: github.ref == 'refs/heads/qa/android-compact-candidate-stability' && github.event.head_commit.message == 'Publish Android v1.2.2-beta.2 stable compact candidates'
+    if: github.ref == 'refs/heads/qa/android-expanded-row-packing' && github.event.head_commit.message == 'Publish Android v1.2.2-beta.3 candidate row packing'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -53,7 +53,7 @@ jobs:
           apk=app/build/outputs/apk/release/app-release-unsigned.apk
           version=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" |
             sed -n "s/^package:.*versionName='\([^']*\)'.*/\1/p")
-          test "$version" = '1.2.2-beta.2'
+          test "$version" = '1.2.2-beta.3'
           bash scripts/package-android-release.sh "$apk" out/dictionaries "$keys" dist "$version"
           printf 'tag=v%s\n' "$version" >> "$GITHUB_OUTPUT"
       - name: Verify both signed variants and test in-place Android upgrade
