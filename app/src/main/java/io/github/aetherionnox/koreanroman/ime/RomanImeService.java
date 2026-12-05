@@ -60,6 +60,8 @@ public final class RomanImeService extends InputMethodService {
     private String mechanical = "";
     private List<DictionaryStore.Hit> hits = Collections.emptyList();
     private long hitRevision = -1;
+    private List<DictionaryStore.Hit> normalForCommit = List.of();
+    private long normalCommitRevision = -1;
     private boolean candidateLookupPending;
     private volatile long generation;
     private long panelGeneration;
@@ -355,10 +357,7 @@ public final class RomanImeService extends InputMethodService {
 
     private void scheduleLookup(Request request, int delayMillis) {
         if (request == null) return;
-        lookup = () -> search(request, false, found -> applyLookup(request, found), () -> {
-            candidateLookupPending = false;
-            display();
-        });
+        lookup = () -> search(request, false, found -> applyLookup(request, found));
         main.postDelayed(lookup, delayMillis);
     }
 
@@ -373,14 +372,14 @@ public final class RomanImeService extends InputMethodService {
                 prefs.scheme() == Romanizer.Scheme.RR2000 && prefs.codaMode() == Romanizer.CodaMode.DIRECT);
     }
 
-    private void search(Request request, boolean exactOnly, Consumer<List<DictionaryStore.Hit>> apply,
-                        Runnable settled) {
+    private void search(Request request, boolean exactOnly, Consumer<List<DictionaryStore.Hit>> apply) {
         if (searchSignal != null) searchSignal.cancel();
         CancellationSignal signal = new CancellationSignal();
         searchSignal = signal;
         reads.execute(() -> {
             if (request.generation != generation) return;
             List<DictionaryStore.Hit> fast = dictionary.findFastHanja(request.text, request.pinyin);
+            boolean usefulPreview = false;
             if (!exactOnly) {
                 try {
                     fast = dictionary.findFastHanja(request.text, request.pinyin, request.japanese, request.fuzzy, signal);
@@ -407,6 +406,9 @@ public final class RomanImeService extends InputMethodService {
                     }
                 }
                 List<DictionaryStore.Hit> preview = available;
+                usefulPreview = request.roman ? preview.stream().anyMatch(hit ->
+                        hit.channels().stream().anyMatch(channel -> channel.channel().equals("RR2000")
+                                || channel.channel().equals("MOE1959"))) : !preview.isEmpty();
                 if (!preview.isEmpty()) main.post(() -> {
                     if (request.generation != generation || signal.isCanceled()) return;
                     if (dictionary.state().revision() == request.revision && !hits.equals(preview)) {
@@ -427,45 +429,66 @@ public final class RomanImeService extends InputMethodService {
                 normalSucceeded = false;
             }
             List<DictionaryStore.Hit> normal = result;
-            postResults(request, signal, apply, normal, false);
-            if (exactOnly || signal.isCanceled() || request.generation != generation) return;
-            try {
-                if (!request.fuzzy.enabled(FuzzyConfig.MASTER)) {
-                    if (normalSucceeded) rememberComplete(request, signal, normal);
-                    return;
-                }
-                List<DictionaryStore.Hit> combined = dictionary.findFuzzy(request.text, request.scheme, request.roman,
-                        request.pinyin, request.loan, request.japanese, request.revision, request.fuzzy, normal, signal);
-                if (signal.isCanceled()) return;
-                boolean changed = !combined.isEmpty() && !combined.equals(normal);
-                if (changed) postResults(request, signal, apply, combined, true);
-                if (normalSucceeded) rememberComplete(request, signal, changed ? combined : normal);
-            } catch (RuntimeException unavailable) {
-                // A cancelled or unavailable fuzzy query leaves the normal results in place.
-            } finally {
+            if (signal.isCanceled() || request.generation != generation) return;
+            if (exactOnly) {
                 main.post(() -> {
-                    if (request.generation == generation && !signal.isCanceled()
-                            && dictionary.state().revision() == request.revision) settled.run();
+                    if (signal.isCanceled() || request.generation != generation) return;
+                    apply.accept(dictionary.state().revision() == request.revision ? normal : List.of());
+                });
+                return;
+            }
+            boolean fuzzyEnabled = request.fuzzy.enabled(FuzzyConfig.MASTER);
+            var finalReady = new java.util.concurrent.atomic.AtomicBoolean();
+            if (fuzzyEnabled) {
+                boolean deferNormal = usefulPreview;
+                main.post(() -> {
+                    if (!currentLookup(request, signal)) return;
+                    // Space/Enter may use the ordinary matches immediately,
+                    // even while the final list has not been shown.
+                    normalForCommit = normal;
+                    normalCommitRevision = request.revision;
+                    if (!deferNormal && !normal.isEmpty() && !finalReady.get()) {
+                        // Without a relevant preview, never make the first
+                        // usable ordinary matches wait for fuzzy lookup.
+                        apply.accept(normal);
+                    }
                 });
             }
+
+            List<DictionaryStore.Hit> full = normal;
+            boolean completedWithoutError = normalSucceeded;
+            if (fuzzyEnabled) {
+                try {
+                    List<DictionaryStore.Hit> combined = dictionary.findFuzzy(request.text, request.scheme, request.roman,
+                            request.pinyin, request.loan, request.japanese, request.revision, request.fuzzy, normal, signal);
+                    if (!combined.isEmpty() && !combined.equals(normal)) full = combined;
+                } catch (RuntimeException unavailable) {
+                    // Keep ordinary results available even when fuzzy results can't be produced.
+                    completedWithoutError = false;
+                }
+            }
+            finalReady.set(true);
+            if (signal.isCanceled() || request.generation != generation) return;
+            List<DictionaryStore.Hit> completed = full;
+            boolean cacheable = completedWithoutError;
+            main.post(() -> {
+                if (signal.isCanceled() || request.generation != generation) return;
+                candidateLookupPending = false;
+                if (dictionary.state().revision() != request.revision) {
+                    apply.accept(List.of());
+                    return;
+                }
+                if (cacheable)
+                    completedLookups.put(request.cacheKey(), request.revision, dictionary.state(), dictionary.isBusy(), completed);
+                // Normal + fuzzy are one final visual update.
+                apply.accept(completed);
+            });
         });
     }
 
-    private void rememberComplete(Request request, CancellationSignal signal, List<DictionaryStore.Hit> result) {
-        main.post(() -> {
-            if (request.generation != generation || signal.isCanceled()) return;
-            completedLookups.put(request.cacheKey(), request.revision, dictionary.state(), dictionary.isBusy(), result);
-        });
-    }
-
-    private void postResults(Request request, CancellationSignal signal,
-                             Consumer<List<DictionaryStore.Hit>> apply, List<DictionaryStore.Hit> result,
-                             boolean incremental) {
-        main.post(() -> {
-            if (request.generation != generation || signal.isCanceled()) return;
-            if (dictionary.state().revision() == request.revision) apply.accept(result);
-            else if (!incremental) apply.accept(Collections.emptyList());
-        });
+    private boolean currentLookup(Request request, CancellationSignal signal) {
+        return !signal.isCanceled() && request.generation == generation
+                && dictionary.state().revision() == request.revision;
     }
 
     private void display() {
@@ -506,13 +529,17 @@ public final class RomanImeService extends InputMethodService {
             consume.accept(best(hits));
             return;
         }
+        if (request.revision == normalCommitRevision) {
+            consume.accept(best(normalForCommit));
+            return;
+        }
         if (lookup != null) main.removeCallbacks(lookup);
         finishing = true;
         search(request, true, found -> {
             finishing = false;
             consume.accept(best(found));
             while (!finishing && !deferred.isEmpty()) action(deferred.removeFirst());
-        }, () -> {});
+        });
     }
 
     private String best(List<DictionaryStore.Hit> candidates) {
@@ -581,6 +608,8 @@ public final class RomanImeService extends InputMethodService {
         if (lookup != null) main.removeCallbacks(lookup);
         hits = Collections.emptyList();
         hitRevision = -1;
+        normalForCommit = List.of();
+        normalCommitRevision = -1;
         candidateLookupPending = false;
     }
 

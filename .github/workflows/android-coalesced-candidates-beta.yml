@@ -1,0 +1,85 @@
+name: Publish Android candidate refresh beta
+
+on:
+  push:
+    branches: [release/android-v1.2.3-beta.1]
+    paths: ['app/build.gradle', '.github/workflows/android-coalesced-candidates-beta.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: android-coalesced-candidates-beta
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/release/android-v1.2.3-beta.1' && github.event.head_commit.message == 'Publish Android v1.2.3-beta.1 coalesced candidates'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build and test Android
+        run: bash gradlew :app:testDebugUnitTest :app:assembleRelease
+      - name: Fetch pinned dictionary data
+        run: bash scripts/fetch-release-dictionaries.sh out/dictionaries
+      - name: Verify version and sign both APKs
+        id: sign
+        env:
+          ANDROID_SIGNING_BUNDLE_B64: ${{ secrets.ANDROID_SIGNING_BUNDLE_B64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if [ -z "$ANDROID_SIGNING_BUNDLE_B64" ]; then
+            echo "::error::ANDROID_SIGNING_BUNDLE_B64 is not configured"
+            exit 1
+          fi
+          keys=$(mktemp -d)
+          trap 'rm -rf "$keys"' EXIT
+          printf '%s' "$ANDROID_SIGNING_BUNDLE_B64" | base64 --decode |
+            tar -xz -C "$keys" --no-same-owner --no-same-permissions keystore.p12 password.txt alias.txt
+          unset ANDROID_SIGNING_BUNDLE_B64
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          version=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" |
+            sed -n "s/^package:.*versionName='\([^']*\)'.*/\1/p")
+          test "$version" = '1.2.3-beta.1'
+          bash scripts/package-android-release.sh "$apk" out/dictionaries "$keys" dist "$version"
+          printf 'tag=v%s\n' "$version" >> "$GITHUB_OUTPUT"
+      - name: Verify both signed variants and test in-place Android upgrade
+        env:
+          RELEASE_TAG: ${{ steps.sign.outputs.tag }}
+        run: bash scripts/verify-android-upgrade.sh
+      - name: Record APK checksums
+        run: (cd dist && sha256sum -- *.apk > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signed-android-${{ steps.sign.outputs.tag }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
+      - name: Publish verified APKs
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.sign.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ -n "$(git ls-remote --tags origin "refs/tags/$RELEASE_TAG")" ]; then
+            echo "::error::Release tag already exists: $RELEASE_TAG"
+            exit 1
+          fi
+          notes="docs/android-release-notes/$RELEASE_TAG.md"
+          args=(--generate-notes)
+          if [ -f "$notes" ]; then args=(--notes-file "$notes"); fi
+          gh release create "$RELEASE_TAG" dist/*.apk dist/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --prerelease --latest=false --title "Android $RELEASE_TAG" "${args[@]}"
