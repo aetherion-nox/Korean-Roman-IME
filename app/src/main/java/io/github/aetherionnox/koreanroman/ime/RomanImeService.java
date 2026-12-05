@@ -359,8 +359,6 @@ public final class RomanImeService extends InputMethodService {
             candidateLookupPending = false;
             display();
         });
-        // Coalesce fast sequences rather than spending the worker on
-        // obsolete prefixes while the final syllable is already typed.
         main.postDelayed(lookup, delayMillis);
     }
 
@@ -382,12 +380,15 @@ public final class RomanImeService extends InputMethodService {
         searchSignal = signal;
         reads.execute(() -> {
             if (request.generation != generation) return;
-            // Only the in-memory single-Hanja preview precedes normal
-            // ranking. The normal path already queries Japanese readings;
-            // a separate database preview makes those lookups compete.
-            List<DictionaryStore.Hit> preview = exactOnly ? List.of()
-                    : dictionary.findFastHanja(request.text, request.pinyin);
+            List<DictionaryStore.Hit> fast = dictionary.findFastHanja(request.text, request.pinyin);
             if (!exactOnly) {
+                try {
+                    fast = dictionary.findFastHanja(request.text, request.pinyin, request.japanese, request.fuzzy, signal);
+                } catch (RuntimeException unavailable) {
+                    if (signal.isCanceled()) return;
+                    android.util.Log.w("RomanIME", "Fast Japanese lookup failed", unavailable);
+                }
+                List<DictionaryStore.Hit> preview = fast;
                 if (!preview.isEmpty()) main.post(() -> {
                     if (request.generation != generation || signal.isCanceled()) return;
                     if (dictionary.state().revision() == request.revision && !hits.equals(preview)) {
@@ -404,13 +405,7 @@ public final class RomanImeService extends InputMethodService {
             } catch (RuntimeException unavailable) {
                 if (signal.isCanceled()) return;
                 android.util.Log.w("RomanIME", "Normal dictionary lookup failed", unavailable);
-                try {
-                    result = dictionary.findFastHanja(request.text, request.pinyin,
-                            request.japanese, request.fuzzy, signal);
-                } catch (RuntimeException previewUnavailable) {
-                    if (signal.isCanceled()) return;
-                    result = dictionary.findFastHanja(request.text, request.pinyin);
-                }
+                result = fast;
                 normalSucceeded = false;
             }
             List<DictionaryStore.Hit> normal = result;
