@@ -2,6 +2,8 @@ package io.github.aetherionnox.koreanroman;
 
 import android.app.Activity;
 import android.content.Context;
+import android.content.Intent;
+import io.github.aetherionnox.koreanroman.ime.RomanImeService;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -23,6 +25,7 @@ public final class PerfEditorActivity extends Activity {
 
     @Override public void onCreate(Bundle state) {
         super.onCreate(state);
+        configure(getIntent());
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         DictionaryStore dictionary = DictionaryStore.get(this);
         FrameLayout frame = new FrameLayout(this);
@@ -46,6 +49,16 @@ public final class PerfEditorActivity extends Activity {
                 if (!ready) main.postDelayed(this, 1000);
             }
         });
+    }
+
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent);
+        configure(intent);
+    }
+
+    private void configure(Intent intent) {
+        RomanImeService.perfPreviewEnabled = intent.getBooleanExtra("romanPreview", false);
+        Log.i("RomanLatency", "MODE|" + RomanImeService.perfPreviewEnabled);
     }
 
     @Override public void onWindowFocusChanged(boolean focused) {

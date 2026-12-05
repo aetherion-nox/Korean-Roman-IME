@@ -396,9 +396,10 @@ public final class RomanImeService extends InputMethodService {
                         if (!romanPreview.isEmpty()) {
                             // This snapshot is for early display only. The combined
                             // normal and fuzzy searches below still decide full order.
-                            var early = new java.util.LinkedHashSet<>(fast);
-                            early.addAll(romanPreview);
-                            available = new ArrayList<>(early);
+                            var early = new java.util.LinkedHashMap<Candidate, DictionaryStore.Hit>();
+                            for (var hit : fast) early.put(hit.candidate(), hit);
+                            for (var hit : romanPreview) early.putIfAbsent(hit.candidate(), hit);
+                            available = new ArrayList<>(early.values());
                         }
                     } catch (RuntimeException unavailable) {
                         if (signal.isCanceled()) return;

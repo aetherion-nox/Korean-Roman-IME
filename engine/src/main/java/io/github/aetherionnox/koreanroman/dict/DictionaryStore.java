@@ -69,6 +69,8 @@ public final class DictionaryStore implements AutoCloseable {
     private volatile State status = new State("", 0, "读取索引", 0, "", 0);
     private volatile File version;
     private DictionaryIndex index;
+    private record RomanPreview(long revision, Map<String, List<Hit>> keys) {}
+    private volatile RomanPreview shortRomanPreview = new RomanPreview(-1, Map.of());
     private volatile CustomDictionary custom;
     private volatile long customRevision;
     private final Object customStartup = new Object();
@@ -286,9 +288,29 @@ public final class DictionaryStore implements AutoCloseable {
     }
 
     public List<Hit> previewRomanExact(String raw, long revision, CancellationSignal signal) {
-        synchronized (access) {
-            if (status.revision + customRevision != revision) return List.of();
-            return hits(DictionaryIndex.previewRomanExact(raw, signal, index, personalIndex()));
+        State current = status;
+        RomanPreview preview = shortRomanPreview;
+        if (signal.isCanceled() || raw.length() > 3 || current.basicOnly()
+                || current.revision() != preview.revision() || current.revision() + customRevision != revision)
+            return List.of();
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (!(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z')) return List.of();
+        }
+        return preview.keys().getOrDefault(raw.toLowerCase(java.util.Locale.ROOT), List.of());
+    }
+
+    private static Map<String, List<Hit>> prepareShortRomanPreview(DictionaryIndex dictionary) {
+        long started = android.os.SystemClock.elapsedRealtime();
+        try {
+            Map<String, List<Hit>> data = new java.util.HashMap<>();
+            dictionary.prepareShortRomanPreview().forEach((key, rows) -> data.put(key, List.copyOf(hits(rows))));
+            android.util.Log.i("RomanIME", "Short Roman preview ready: " + data.size() + " keys in "
+                    + (android.os.SystemClock.elapsedRealtime() - started) + "ms");
+            return Map.copyOf(data);
+        } catch (RuntimeException unavailable) {
+            android.util.Log.w("RomanIME", "Short Roman preview unavailable; using the normal index", unavailable);
+            return Map.of();
         }
     }
 
@@ -501,11 +523,13 @@ public final class DictionaryStore implements AutoCloseable {
                 throw e;
             }
             boolean incomplete = loaded.spellingPending() || loaded.inflectionsPending();
+            Map<String, List<Hit>> preview = incomplete ? Map.of() : prepareShortRomanPreview(loaded);
             synchronized (access) {
                 index = loaded;
                 version = active;
                 status = new State(info.name(), info.words(), incomplete ? "检查索引进度" : "",
                         0, "", status.revision + 1, incomplete ? -1 : 100, incomplete);
+                shortRomanPreview = new RomanPreview(status.revision(), preview);
             }
             notifySearchable();
         } else {
@@ -676,10 +700,12 @@ public final class DictionaryStore implements AutoCloseable {
         stage("正在启用新索引", 0, -1);
         DictionaryIndex.reclaimWal(database);
         DictionaryIndex ready = new DictionaryIndex(database, pinyinReadings());
+        Map<String, List<Hit>> preview = prepareShortRomanPreview(ready);
         synchronized (access) {
             index.close();
             index = ready;
             status = new State(name, count, "", 0, "", status.revision + 1);
+            shortRomanPreview = new RomanPreview(status.revision(), preview);
         }
         notifySearchable();
     }

@@ -1,20 +1,17 @@
 from pathlib import Path
-import json
-import statistics
+import json,statistics
 
-a,b = [json.loads(Path(f'out/latency/{name}.json').read_text()) for name in ('before','after')]
-assert a.keys() == b.keys()
+a,b=[json.loads(Path(f'out/latency/{mode}.json').read_text()) for mode in ('before','after')]
+assert a.keys()==b.keys()
 for word in a:
-    fingerprints={x['fingerprint'] for revision in (a,b) for x in revision[word]['samples']}
-    assert len(fingerprints)==1, (word, fingerprints)
-    print(f"RANK {word}: equal final order for cold and cached searches")
-for phase in ('COMPOSE','QUERY','NORMAL','SETTLED'):
-    both=[[row['samples'][0][phase] for row in revision.values()] for revision in (a,b)]
-    print(f"RANK TIMING {phase}: {statistics.median(both[0]):.2f}ms -> {statistics.median(both[1]):.2f}ms median across {len(both[0])} cold spellings")
-for word in a:
-    before=a[word]['samples'][0]['SETTLED']; after=b[word]['samples'][0]['SETTLED']
-    print(f"RANK FULL {word}: {before:.2f}ms -> {after:.2f}ms")
-
-for word in a:
-    before=a[word]['samples'][0].get('FIRST_ROMAN'); after=b[word]['samples'][0].get('FIRST_ROMAN')
-    print(f"FIRST ROMAN {word}: {before}ms -> {after}ms (None means no Roman-origin match)")
+    paired=[x[word]['samples'] for x in (a,b)]
+    assert all(len(samples)==4 for samples in paired)
+    assert len({sample['fingerprint'] for arm in paired for sample in arm})==1, word
+    print(f"RANK {word}: final order unchanged in all 8 cold lookups")
+    def median(phase):
+        return tuple(round(statistics.median(values),2) if values else None
+                     for arm in paired if (values:=[s[phase] for s in arm if phase in s]) is not None)
+    print(f"ROMAN READINESS {word}: first {median('FIRST_ROMAN')}, full {median('SETTLED')}")
+for phase in ('COMPOSE','QUERY','NORMAL','SETTLED','FIRST_ROMAN'):
+    both=[[s[phase] for row in variant.values() for s in row['samples'] if phase in s] for variant in (a,b)]
+    print(f"ROMAN POOLED {phase}: {[round(statistics.median(values),2) if values else None for values in both]} ms, n={[len(v) for v in both]}")

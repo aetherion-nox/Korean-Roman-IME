@@ -1,7 +1,7 @@
-name: Android Korean Roman exact preview
+name: Android precomputed Korean Roman preview
 on:
   push:
-    branches: [qa/android-korean-roman-fast-preview]
+    branches: [qa/android-korean-roman-memory-preview]
 permissions:
   contents: read
 jobs:
@@ -18,24 +18,20 @@ jobs:
           distribution: temurin
           java-version: '17'
       - uses: gradle/actions/setup-gradle@v4
-      - name: Build two instrumented-only APKs with identical dictionaries
+      - name: Build a QA-only APK with the official dictionary and both modes
         shell: bash
         run: |
           set -euo pipefail
-          mkdir -p out/latency "$RUNNER_TEMP/ime-baseline"
-          git archive ef992c123af3764d54d93a2e6520932077a75337 | tar -x -C "$RUNNER_TEMP/ime-baseline"
+          mkdir -p out/latency
           curl -fLsS --retry 3 'https://github.com/aetherion-nox/Korean-Roman-IME/releases/download/v1.2.1/Korean-Roman-IME-v1.2.1-with-dictionary.apk' -o "$RUNNER_TEMP/reference.apk"
-          for checkout in "$RUNNER_TEMP/ime-baseline" "$PWD"; do
-            python3 qa/trace-final-candidates.py "$checkout"
-            cp qa/PerfEditorActivity.java "$checkout/app/src/main/java/io/github/aetherionnox/koreanroman/"
-            sed -i '/<activity android:name=".SettingsActivity"/i\        <activity android:name=".PerfEditorActivity" android:exported="true" android:windowSoftInputMode="adjustResize|stateAlwaysVisible" />' "$checkout/app/src/main/AndroidManifest.xml"
-            for asset in builtin-hanja.zip dictionary-release.version japanese-exact.tsv japanese-folded.tsv; do
-              unzip -p "$RUNNER_TEMP/reference.apk" "assets/$asset" > "$checkout/app/src/main/assets/$asset"
-            done
-            echo "d41b9ac1fb9119d9fe5cd2db7c7e6bf77a4563240e75c2f5ea0ccf85c490fb6d  $checkout/app/src/main/assets/builtin-hanja.zip" | sha256sum -c -
-            (cd "$checkout"; bash gradlew --no-daemon :app:assembleDebug)
+          python3 qa/trace-final-candidates.py "$PWD"
+          cp qa/PerfEditorActivity.java app/src/main/java/io/github/aetherionnox/koreanroman/
+          sed -i '/<activity android:name=".SettingsActivity"/i\        <activity android:name=".PerfEditorActivity" android:exported="true" android:windowSoftInputMode="adjustResize|stateAlwaysVisible" />' app/src/main/AndroidManifest.xml
+          for asset in builtin-hanja.zip dictionary-release.version japanese-exact.tsv japanese-folded.tsv; do
+            unzip -p "$RUNNER_TEMP/reference.apk" "assets/$asset" > "app/src/main/assets/$asset"
           done
-          bash gradlew --no-daemon :app:assembleDebugAndroidTest
+          sha256sum -c <<<"d41b9ac1fb9119d9fe5cd2db7c7e6bf77a4563240e75c2f5ea0ccf85c490fb6d  app/src/main/assets/builtin-hanja.zip"
+          bash gradlew --no-daemon :app:assembleDebug
       - name: Measure actual keyboard callbacks before and after
         shell: bash
         run: |
@@ -58,11 +54,9 @@ jobs:
           done
           test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
           adb shell input keyevent 82
-          adb install "$RUNNER_TEMP/ime-baseline/app/build/outputs/apk/debug/app-debug.apk"
-          python3 qa/measure-final-candidates.py out/latency/before.json
-          adb logcat -d -s RomanLatency RomanIME AndroidRuntime > out/latency/baseline-device.log
-          adb install -r app/build/outputs/apk/debug/app-debug.apk
-          python3 qa/measure-final-candidates.py out/latency/after.json
+          adb install app/build/outputs/apk/debug/app-debug.apk
+          python3 qa/measure-final-candidates.py out/latency
+          cat out/latency/preview-build.txt
           python3 qa/compare-final-candidates.py | tee out/latency/summary.txt
       - uses: actions/upload-artifact@v4
         if: always()

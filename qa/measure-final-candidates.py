@@ -8,7 +8,7 @@ from pathlib import Path
 
 pkg = 'io.github.aetherionnox.koreanroman'
 service = pkg + '/.ime.RomanImeService'
-cases = ('a','eu','de','hanguk','jingji','computer','hana','applation')
+cases = ('a','eu','de','han','hak','na','hanguk','computer')
 
 def adb(*args, limit=40):
     return subprocess.check_output(['adb',*args],timeout=limit).decode('utf-8','replace').strip()
@@ -79,37 +79,38 @@ for _ in range(5):
         break
 else:
     raise RuntimeError('The focused editor did not deliver an IME key event')
+preview_log=[line for line in adb('logcat','-d','-s','RomanIME:I','*:S').splitlines() if 'Short Roman preview ready:' in line]
+if not preview_log:
+    raise RuntimeError('No ROMAN preview map was prepared')
+Path(sys.argv[1], 'preview-build.txt').write_text('\n'.join(preview_log)+'\n')
 adb('logcat','-c')
-measured={word:[] for word in cases}
-for _ in range(3):
-    for word in cases:
-        previous=max((seq for seq,_,_ in logs().keys()), default=-1)
-        type_word(word)
-        deadline = time.monotonic()+8
-        while time.monotonic()<deadline:
-            ordered = [(seq,row) for (seq,w,ready),row in logs().items()
-                       if seq > previous and w==word and ready=='true']
-            if ordered:
-                row=max(ordered,key=lambda t:t[0])[1]
-                if any(k in row for k in ('SETTLED','CACHE')):
-                    measured[word].append(row)
+results={mode:{word:[] for word in cases} for mode in ('before','after')}
+for trial in range(4):
+    for i,word in enumerate(cases):
+        for enabled in ((False,True) if (trial+i)%2==0 else (True,False)):
+            mode='after' if enabled else 'before'
+            expect=str(enabled).lower()
+            switch=shell('am','start','-W','--activity-single-top','--ez','romanPreview',expect,
+                         '-n',pkg+'/.PerfEditorActivity')
+            if 'Error:' in switch:
+                raise RuntimeError(switch)
+            modes=[line for line in adb('logcat','-d','-s','RomanLatency:I','*:S').splitlines()
+                   if ': MODE|' in line]
+            if not modes or not modes[-1].endswith('MODE|'+expect):
+                raise RuntimeError('Benchmark flag did not switch: '+str(modes[-3:]))
+            previous=max((seq for seq,_,_ in logs().keys()), default=-1)
+            type_word(word)
+            deadline=time.monotonic()+8
+            while time.monotonic()<deadline:
+                ordered=[(seq,row) for (seq,w,ready),row in logs().items()
+                         if seq>previous and w==word and ready=='true']
+                if ordered and 'SETTLED' in max(ordered,key=lambda t:t[0])[1]:
+                    results[mode][word].append(max(ordered,key=lambda t:t[0])[1])
                     break
-            time.sleep(.06)
-        else:
-            raise RuntimeError(f'No completed ranked candidates for {word}')
+                time.sleep(.06)
+            else:
+                raise RuntimeError(f'No completed ranked candidates for {mode} {word}: '+str(ordered))
 key('KEYCODE_ESCAPE')
-samples = logs()
-out={}
-for word in cases:
-    matched=measured[word]
-    if len(matched) != 3 or 'SETTLED' not in matched[0] or any('fingerprint' not in q for q in matched):
-        state = [(w, ready, list(phases)) for (_,w,ready),phases in samples.items()]
-        print(f'Observed phases: {state}', flush=True)
-        print(shell('dumpsys','input_method')[-7000:], flush=True)
-        raise RuntimeError(f'Missing real keyboard samples for {word}: {matched}')
-    out[word]={'samples':matched}
-    for phase in ('COMPOSE','QUERY','NORMAL','SETTLED','CACHE','FIRST_ROMAN'):
-        times=[s[phase] for s in matched if phase in s]
-        out[word][phase]={'n':len(times),'median_ms':round(statistics.median(times),3) if times else None}
-    print(word,out[word],flush=True)
-Path(sys.argv[1]).write_text(json.dumps(out,indent=2))
+for mode,data in results.items():
+    report={word:{'samples':rows} for word,rows in data.items()}
+    Path(sys.argv[1], mode+'.json').write_text(json.dumps(report,indent=2))

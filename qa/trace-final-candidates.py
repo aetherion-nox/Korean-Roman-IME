@@ -11,6 +11,8 @@ def inject(anchor, change):
 
 anchor = '    private long panelGeneration;'
 inject(anchor, anchor+'''
+    public static volatile boolean perfPreviewEnabled;
+    private static volatile boolean perfDisableCompletedCache = true;
     private long perfStart, perfGeneration = -1, perfNormalGeneration = -1, perfRomanGeneration = -1;
     private String perfInput = "";
     private void perfCandidate(String stage, boolean fingerprint) {
@@ -31,7 +33,7 @@ inject('''    private void refresh(int lookupDelay) {
         long tapNanos = android.os.SystemClock.elapsedRealtimeNanos();
         invalidate();
         String spelling = raw.toString();
-        if (Set.of("a","han","eu","de","hanguk","jingji","computer","hana","applation").contains(spelling)) {
+        if (Set.of("a","han","eu","de","hak","na","hanguk","computer").contains(spelling)) {
             perfStart = tapNanos;
             perfInput = spelling;
             perfGeneration = generation;
@@ -70,4 +72,7 @@ inject("""    private void display() {
             perfRomanGeneration = generation;
             perfCandidate("FIRST_ROMAN", false);
         }""")
+inject("if (request.roman && !signal.isCanceled())", "if (perfPreviewEnabled && request.roman && !signal.isCanceled())")
+inject("private boolean applyCompletedLookup(Request request) {",
+       "private boolean applyCompletedLookup(Request request) {\n        if (perfDisableCompletedCache) return false;")
 p.write_text(s)
