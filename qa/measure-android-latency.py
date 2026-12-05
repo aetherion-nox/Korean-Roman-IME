@@ -30,8 +30,6 @@ def launch():
     shell('settings','put','global','window_animation_scale','0')
     shell('settings','put','global','transition_animation_scale','0')
     shell('settings','put','global','animator_duration_scale','0')
-    shell('am','force-stop',pkg)
-    shell('am','start','-W','-n',pkg+'/.SettingsActivity')
     user = shell('am','get-current-user')
     for _ in range(45):
         if service in shell('ime','list','-a','-s','--user',user).splitlines(): break
@@ -41,10 +39,13 @@ def launch():
     shell('ime','set','--user',user,service)
     if shell('settings','get','secure','default_input_method') != service:
         raise RuntimeError('The benchmark IME is not selected after installation')
+    result = shell('am','start','-W','-n',pkg+'/.PerfEditorActivity')
+    if 'Error:' in result:
+        raise RuntimeError(result)
     focus_editor()
 
 def focus_editor():
-    shell('input','tap','365','650')
+    shell('input','tap','320','120')
     time.sleep(1)
 
 def type_word(word):
@@ -54,25 +55,26 @@ def type_word(word):
 # Never accept a ready marker from the previously installed APK.
 adb('logcat','-c')
 launch()
-# Building all spelling and inflection indices from the official release
-# dictionary on an emulator takes longer than opening an existing index.
-deadline=time.monotonic()+1000
-wait_iteration=0
+# Wait for the index without hammering the IME while it is building.
+deadline=time.monotonic()+650
 while time.monotonic()<deadline:
-    type_word('han')
-    time.sleep(.7)
-    observed = logs()
-    if any(w=='han' and ready=='true' and 'COMPOSE' in s for (_,w,ready),s in observed.items()):break
-    if not observed:
-        focus_editor()
-    wait_iteration += 1
-    if wait_iteration % 4 == 1:
-        status = [line.strip() for line in adb('logcat','-d','-s','RomanLatency:I','*:S').splitlines()
-                  if ' DICTIONARY|' in line or ': DICTIONARY|' in line]
-        print(f'Waiting for full index: {status[-1] if status else "IME callback not observed"}',flush=True)
-    time.sleep(7)
+    editor_state=[line.strip() for line in adb('logcat','-d','-s','RomanLatency:I','*:S').splitlines()
+                  if ': EDITOR|' in line]
+    if editor_state and 'EDITOR|READY|' in editor_state[-1]:
+        print(editor_state[-1], flush=True)
+        break
+    print(editor_state[-1] if editor_state else 'Waiting for editor', flush=True)
+    time.sleep(12)
 else:
-    raise RuntimeError('Full dictionary or editable field never ready')
+    raise RuntimeError('The official dictionary index did not become ready')
+for _ in range(5):
+    focus_editor()
+    type_word('han')
+    time.sleep(.5)
+    if any(w=='han' and ready=='true' and 'COMPOSE' in s for (_,w,ready),s in logs().items()):
+        break
+else:
+    raise RuntimeError('The focused editor did not deliver an IME key event')
 adb('logcat','-c')
 for _ in range(4):
     for word in cases:

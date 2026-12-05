@@ -27,6 +27,8 @@ jobs:
           curl -fLsS --retry 3 'https://github.com/aetherion-nox/Korean-Roman-IME/releases/download/v1.2.0/Korean-Roman-IME-v1.2.0-with-dictionary.apk' -o "$RUNNER_TEMP/reference.apk"
           for checkout in "$RUNNER_TEMP/ime-baseline" "$PWD"; do
             python3 qa/trace-android-latency.py "$checkout"
+            cp qa/PerfEditorActivity.java "$checkout/app/src/main/java/io/github/aetherionnox/koreanroman/"
+            sed -i '/<activity android:name=".SettingsActivity"/i\        <activity android:name=".PerfEditorActivity" android:exported="true" android:windowSoftInputMode="adjustResize|stateAlwaysVisible" />' "$checkout/app/src/main/AndroidManifest.xml"
             for asset in builtin-hanja.zip dictionary-release.version japanese-exact.tsv japanese-folded.tsv; do
               unzip -p "$RUNNER_TEMP/reference.apk" "assets/$asset" > "$checkout/app/src/main/assets/$asset"
             done
