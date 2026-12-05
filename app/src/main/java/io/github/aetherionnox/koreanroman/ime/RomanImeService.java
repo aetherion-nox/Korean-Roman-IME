@@ -109,7 +109,7 @@ public final class RomanImeService extends InputMethodService {
         prefs = new Prefs(this);
         fuzzyConfig = prefs.fuzzyConfig();
         prefs.observe(keyboardPositionChanged);
-        dictionary = DictionaryStore.get(this);
+        dictionary = DictionaryStore.getForAndroidIme(this);
         dictionary.observeSearchable(dictionaryChanged);
     }
 
@@ -388,7 +388,25 @@ public final class RomanImeService extends InputMethodService {
                     if (signal.isCanceled()) return;
                     android.util.Log.w("RomanIME", "Fast Japanese lookup failed", unavailable);
                 }
-                List<DictionaryStore.Hit> preview = fast;
+                List<DictionaryStore.Hit> available = fast;
+                if (request.roman && !signal.isCanceled()) {
+                    try {
+                        List<DictionaryStore.Hit> romanPreview = dictionary.previewRomanExact(
+                                request.text, request.revision, signal);
+                        if (!romanPreview.isEmpty()) {
+                            // This snapshot is for early display only. The combined
+                            // normal and fuzzy searches below still decide full order.
+                            var early = new java.util.LinkedHashMap<Candidate, DictionaryStore.Hit>();
+                            for (var hit : fast) early.put(hit.candidate(), hit);
+                            for (var hit : romanPreview) early.putIfAbsent(hit.candidate(), hit);
+                            available = new ArrayList<>(early.values());
+                        }
+                    } catch (RuntimeException unavailable) {
+                        if (signal.isCanceled()) return;
+                        android.util.Log.w("RomanIME", "Fast Roman lookup unavailable", unavailable);
+                    }
+                }
+                List<DictionaryStore.Hit> preview = available;
                 if (!preview.isEmpty()) main.post(() -> {
                     if (request.generation != generation || signal.isCanceled()) return;
                     if (dictionary.state().revision() == request.revision && !hits.equals(preview)) {

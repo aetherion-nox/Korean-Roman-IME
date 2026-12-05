@@ -41,7 +41,7 @@ public final class CustomDictionaryActivity extends Activity {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         setTitle(t("自建词典"));
-        dictionary = DictionaryStore.get(this);
+        dictionary = DictionaryStore.getForAndroidIme(this);
         LinearLayout body = column();
         setContentView(body);
         body.setOnApplyWindowInsetsListener((view, insets) -> {

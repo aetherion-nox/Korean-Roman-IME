@@ -53,13 +53,26 @@ public final class DictionaryStore implements AutoCloseable {
     private static final Pattern GENERATION = Pattern.compile("dictionary-[a-f0-9-]{36}");
     private static DictionaryStore instance;
 
-    public static synchronized DictionaryStore get(Context context) {
-        if (instance == null) instance = new DictionaryStore((Application) context.getApplicationContext());
+    public static DictionaryStore get(Context context) {
+        return get(context, false);
+    }
+
+    public static DictionaryStore getForAndroidIme(Context context) {
+        return get(context, true);
+    }
+
+    private static synchronized DictionaryStore get(Context context, boolean prepareRomanPreview) {
+        if (instance == null) {
+            var app = (Application) context.getApplicationContext();
+            instance = new DictionaryStore(app, new File(app.getNoBackupFilesDir(), "dictionaries"),
+                    prepareRomanPreview);
+        }
         return instance;
     }
 
     private final Application context;
     private final File root;
+    private final boolean prepareRomanPreview;
     private final AtomicFile pointer;
     private final AtomicFile pending;
     private final AtomicBoolean busy = new AtomicBoolean(true);
@@ -69,6 +82,8 @@ public final class DictionaryStore implements AutoCloseable {
     private volatile State status = new State("", 0, "读取索引", 0, "", 0);
     private volatile File version;
     private DictionaryIndex index;
+    private record RomanPreview(long revision, Map<String, List<Hit>> keys) {}
+    private volatile RomanPreview shortRomanPreview = new RomanPreview(-1, Map.of());
     private volatile CustomDictionary custom;
     private volatile long customRevision;
     private final Object customStartup = new Object();
@@ -108,12 +123,13 @@ public final class DictionaryStore implements AutoCloseable {
     public record ImportIssue(int row, String message, boolean warning) {}
     public record CustomImport(int added, int duplicates, List<ImportIssue> issues) {}
 
-    private DictionaryStore(Application context) {
-        this(context, new File(context.getNoBackupFilesDir(), "dictionaries"));
+    DictionaryStore(Application context, File root) {
+        this(context, root, false);
     }
 
-    DictionaryStore(Application context, File root) {
+    private DictionaryStore(Application context, File root, boolean prepareRomanPreview) {
         this.context = context;
+        this.prepareRomanPreview = prepareRomanPreview;
         this.root = root;
         pointer = new AtomicFile(new File(root, "active"));
         pending = new AtomicFile(new File(root, "pending"));
@@ -283,6 +299,34 @@ public final class DictionaryStore implements AutoCloseable {
         Map<String, Integer> readings = useJapanese && jp != null
                 ? jp.find(raw, false, true, options, signal) : Collections.emptyMap();
         return hits(DictionaryIndex.singleHanjaMatches(table, pinyin ? Pinyin.key(raw) : "", readings));
+    }
+
+    public List<Hit> previewRomanExact(String raw, long revision, CancellationSignal signal) {
+        State current = status;
+        RomanPreview preview = shortRomanPreview;
+        if (signal.isCanceled() || raw.length() > 3 || current.basicOnly()
+                || current.revision() != preview.revision() || current.revision() + customRevision != revision)
+            return List.of();
+        for (int i = 0; i < raw.length(); i++) {
+            char c = raw.charAt(i);
+            if (!(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z')) return List.of();
+        }
+        return preview.keys().getOrDefault(raw.toLowerCase(java.util.Locale.ROOT), List.of());
+    }
+
+    private Map<String, List<Hit>> prepareShortRomanPreview(DictionaryIndex dictionary) {
+        if (!prepareRomanPreview) return Map.of();
+        long started = System.nanoTime();
+        try {
+            Map<String, List<Hit>> data = new java.util.HashMap<>();
+            dictionary.prepareShortRomanPreview().forEach((key, rows) -> data.put(key, List.copyOf(hits(rows))));
+            android.util.Log.i("RomanIME", "Short Roman preview ready: " + data.size() + " keys in "
+                    + ((System.nanoTime() - started) / 1_000_000L) + "ms");
+            return Map.copyOf(data);
+        } catch (RuntimeException unavailable) {
+            android.util.Log.w("RomanIME", "Short Roman preview unavailable; using the normal index", unavailable);
+            return Map.of();
+        }
     }
 
     public boolean hasFastHanja() { return singleHanja != null; }
@@ -494,11 +538,13 @@ public final class DictionaryStore implements AutoCloseable {
                 throw e;
             }
             boolean incomplete = loaded.spellingPending() || loaded.inflectionsPending();
+            Map<String, List<Hit>> preview = incomplete ? Map.of() : prepareShortRomanPreview(loaded);
             synchronized (access) {
                 index = loaded;
                 version = active;
                 status = new State(info.name(), info.words(), incomplete ? "检查索引进度" : "",
                         0, "", status.revision + 1, incomplete ? -1 : 100, incomplete);
+                shortRomanPreview = new RomanPreview(status.revision(), preview);
             }
             notifySearchable();
         } else {
@@ -669,10 +715,12 @@ public final class DictionaryStore implements AutoCloseable {
         stage("正在启用新索引", 0, -1);
         DictionaryIndex.reclaimWal(database);
         DictionaryIndex ready = new DictionaryIndex(database, pinyinReadings());
+        Map<String, List<Hit>> preview = prepareShortRomanPreview(ready);
         synchronized (access) {
             index.close();
             index = ready;
             status = new State(name, count, "", 0, "", status.revision + 1);
+            shortRomanPreview = new RomanPreview(status.revision(), preview);
         }
         notifySearchable();
     }
