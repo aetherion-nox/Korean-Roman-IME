@@ -1,5 +1,11 @@
 # Changelog
 
+## Android 1.1.0
+
+- Match short Roman input with the current shared engine, without changing ranking priorities or standalone Jamo mode.
+- Reuse completed candidate searches and retain unchanged tiles during candidate updates.
+- [Android 1.1.0 release notes](docs/android-release-notes/v1.1.0.md). Windows is unchanged.
+
 ## Windows 1.0.5
 
 - Keep bare Hangul jamo out of ordinary Korean-mode candidates for short roman input such as `a` / `eu`.

@@ -1,6 +1,8 @@
 package io.github.aetherionnox.koreanroman.ime;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNotSame;
+import static org.junit.Assert.assertSame;
 import static org.junit.Assert.assertTrue;
 
 import android.content.Context;
@@ -72,6 +74,37 @@ public final class RubyOnDeviceTest {
             layoutStrip(strip, context);
             assertEquals(0, strip.getScrollX());
             assertDashes(strip, row.getChildAt(0).getRight() + Ui.dp(context, 7) / 2);
+        });
+    }
+
+    @Test public void onlyChangedCandidateTilesAreRebuiltAcrossLookupStages() {
+        android.app.Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
+        instrumentation.runOnMainSync(() -> {
+            KeyboardView keyboard = new KeyboardView(instrumentation.getTargetContext(), action -> {}, offset -> {});
+            keyboard.setRawInput("a");
+            LinearLayout bar = (LinearLayout) ((FrameLayout) keyboard.getChildAt(0)).getChildAt(0);
+            LinearLayout row = (LinearLayout) ((HorizontalScrollView) bar.getChildAt(0)).getChildAt(0);
+            Candidate first = Candidate.plain("아"), raw = Candidate.plain("a");
+            Candidate atlas = candidate("아틀라스", "atlas");
+            List<Candidate> chosen = new ArrayList<>();
+            keyboard.setCandidates(List.of(first, raw), chosen::add, chosen::add);
+            View firstTile = row.getChildAt(0), rawTile = row.getChildAt(1);
+            keyboard.setCandidates(List.of(first, raw, atlas), chosen::add, chosen::add);
+            assertEquals(3, row.getChildCount());
+            assertSame(firstTile, row.getChildAt(0));
+            assertSame(rawTile, row.getChildAt(1));
+            View atlasTile = row.getChildAt(2);
+            keyboard.setCandidates(List.of(first, raw, atlas), chosen::add, chosen::add);
+            assertSame(atlasTile, row.getChildAt(2));
+            keyboard.setCandidates(List.of(first, raw, atlas), chosen::add, chosen::add,
+                    item -> item.equals(atlas) ? DictionaryStore.LOAN_BADGE : 0);
+            assertSame(firstTile, row.getChildAt(0));
+            assertNotSame(atlasTile, row.getChildAt(2));
+            assertTrue(row.getChildAt(2).performClick());
+            assertEquals(List.of(atlas), chosen);
+            keyboard.setMode(false, false, false, false);
+            keyboard.setCandidates(List.of(first, raw, atlas), chosen::add, chosen::add);
+            assertNotSame(firstTile, row.getChildAt(0));
         });
     }
 

@@ -71,6 +71,8 @@ final class KeyboardView extends LinearLayout {
     private View panel;
     private ToIntFunction<Candidate> candidateBadges = item -> 0;
     private List<Candidate> candidateItems = Collections.emptyList();
+    private Romanizer.Scheme drawnCandidateScheme;
+    private String drawnCandidateInput = "";
     private Consumer<Candidate> selectCandidate, holdCandidate;
     private boolean candidatesExpanded;
     private boolean candidateGesture;
@@ -607,19 +609,30 @@ final class KeyboardView extends LinearLayout {
             return;
         }
         pendingCandidateUpdate = null;
-        boolean appended = !candidateItems.isEmpty() && items.size() > candidateItems.size()
-                && items.subList(0, candidateItems.size()).equals(candidateItems);
-        int existing = appended ? candidateItems.size() : 0;
+        boolean sameInput = drawnCandidateScheme == romanScheme && drawnCandidateInput.equals(rawInput);
+        int oldSize = candidateItems.size();
+        int common = 0;
+        if (sameInput) {
+            int shared = Math.min(items.size(), oldSize);
+            while (common < shared) {
+                Candidate prior = candidateItems.get(common), next = items.get(common);
+                if (!prior.equals(next) || candidateBadges.applyAsInt(prior) != badges.applyAsInt(next)) break;
+                common++;
+            }
+        }
         candidateItems = items;
         candidateBadges = badges;
         selectCandidate = click;
         holdCandidate = longPress;
-        if (!appended) candidates.removeAllViews();
-        for (int i = existing; i < items.size(); i++) {
+        drawnCandidateScheme = romanScheme;
+        drawnCandidateInput = rawInput;
+        if (sameInput && common == oldSize && common == items.size()) return;
+        if (common < oldSize) candidates.removeViews(common, oldSize - common);
+        for (int i = common; i < items.size(); i++) {
             RubyView view = candidateTile(items.get(i), i == 0, true);
             candidates.addView(view, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT));
         }
-        if (!appended) strip.scrollTo(0, 0);
+        if (!sameInput || common < oldSize) strip.scrollTo(0, 0);
         if (candidatesExpanded) {
             if (items.size() < 2) closePanel();
             else showCandidatePanel();
