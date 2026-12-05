@@ -161,7 +161,7 @@ try {
         $value = Cdp 'value'
         if ($value -ne [string][char]0xC544) { throw "Unexpected preedit <$value>" }
         $first = Save-Panel 'candidate-warmup.png'
-        Tap 34
+        Tap 187 13
         Pump 300
         $next = Save-Panel 'candidate-warmup-next.png'
         Write-Host "WARMUP trial=$trial first=$first next=$next"
@@ -178,7 +178,7 @@ try {
     Save-Desktop 'Windows-a-Chrome-first-screen.png'
     $hashes = @($first)
     for ($page=2; $page -le 12; $page++) {
-        Tap 34
+        Tap 187 13
         Pump 420
         $name = "Windows-a-page-$page.png"
         $current = Save-Panel $name
@@ -190,11 +190,11 @@ try {
         $hashes += $current
     }
     if ($hashes.Count -lt 2) { throw 'The official build did not show multiple pages in this environment' }
-    Tap 33
+    Tap 189 12
     Pump 250
     $previous = Save-Panel 'candidate-page-up.png'
-    if ($previous -ne $hashes[-2]) { throw 'Page Up did not return to the previous observed candidate page' }
-    for ($i=0;$i -lt $hashes.Count;$i++) { Tap 33 }
+    if ($previous -ne $hashes[-2]) { throw 'Unshifted minus did not return to the previous observed candidate page' }
+    for ($i=0;$i -lt $hashes.Count;$i++) { Tap 189 12 }
     Pump 250
     $again = Save-Panel 'candidate-back-first.png'
     if ($again -ne $hashes[0]) { throw 'Could not return to the first page' }
