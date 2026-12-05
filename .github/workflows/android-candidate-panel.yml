@@ -1,0 +1,80 @@
+name: Android candidate panel reproduction
+on:
+  push:
+    branches: [qa/android-candidate-panel-batches]
+permissions:
+  contents: read
+jobs:
+  emulator:
+    runs-on: ubuntu-latest
+    timeout-minutes: 22
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build baseline and candidate Android packages
+        run: |
+          set -euo pipefail
+          base="$RUNNER_TEMP/panel-baseline"
+          mkdir -p "$base" out/panel-tests
+          git archive v1.2.0 | tar -x -C "$base"
+          cp qa/CandidateBatchBaselineTest.java "$base/app/src/androidTest/java/io/github/aetherionnox/koreanroman/ime/"
+          (cd "$base"; bash gradlew :app:assembleDebug :app:assembleDebugAndroidTest)
+          bash gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
+      - name: Reproduce baseline and check the new panel in Android
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo chmod a+rw /dev/kvm
+          export ANDROID_USER_HOME="$RUNNER_TEMP/panel-android"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME" ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          sdkmanager="$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' | sort -V | tail -1)"
+          "$sdkmanager" 'system-images;android-34;google_apis;x86_64' 'platform-tools' 'emulator'
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | "$(dirname "$sdkmanager")/avdmanager" create avd --force --name ime-panel --package 'system-images;android-34;google_apis;x86_64'
+          "$ANDROID_HOME/emulator/emulator" -avd ime-panel -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on > out/panel-tests/emulator.log 2>&1 &
+          emu=$!
+          trap 'adb logcat -d -s RomanIME AndroidRuntime > out/panel-tests/device.log || true; kill "$emu" 2>/dev/null || true' EXIT
+          for i in $(seq 1 100); do
+            kill -0 "$emu"
+            if [[ "$(timeout 3 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]]; then break; fi
+            sleep 2
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+          adb shell input keyevent 82
+          adb shell wm size 900x1600
+          adb shell wm density 360
+          pkg=io.github.aetherionnox.koreanroman
+          run_tests() {
+            local result="$1" classes="$2"
+            adb shell am instrument -w -e class "$classes" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "out/panel-tests/$result.txt"
+            grep -E '^OK \([0-9]+ tests?\)' "out/panel-tests/$result.txt"
+          }
+          install_pair() {
+            local apk="$1/app/build/outputs/apk"
+            adb install -r "$apk/debug/app-debug.apk"
+            adb install -r -t "$apk/androidTest/debug/app-debug-androidTest.apk"
+          }
+          install_pair "$RUNNER_TEMP/panel-baseline"
+          run_tests baseline "$pkg.ime.CandidateBatchBaselineTest"
+          install_pair "$PWD"
+          run_tests candidate-view "$pkg.ime.RubyOnDeviceTest#expandedCandidatesWaitForOneCompleteSnapshot,$pkg.ime.RubyOnDeviceTest#onlyChangedCandidateTilesAreRebuiltAcrossLookupStages"
+          adb shell ime enable "$pkg/.ime.RomanImeService"
+          adb shell ime set "$pkg/.ime.RomanImeService"
+          adb shell cmd connectivity airplane-mode enable
+          adb shell svc wifi disable
+          adb shell svc data disable
+          run_tests actual-ime "$pkg.KeyboardOnDeviceTest#actualInputMethodAndCandidateMenusInAirplaneMode"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: candidate-panel-test-results
+          path: out/panel-tests/
+          retention-days: 7

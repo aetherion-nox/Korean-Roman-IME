@@ -60,6 +60,7 @@ public final class RomanImeService extends InputMethodService {
     private String mechanical = "";
     private List<DictionaryStore.Hit> hits = Collections.emptyList();
     private long hitRevision = -1;
+    private boolean candidateLookupPending;
     private volatile long generation;
     private long panelGeneration;
     private Runnable lookup;
@@ -68,8 +69,11 @@ public final class RomanImeService extends InputMethodService {
         if (keyboard == null || keyboard.hasActionPanel() || finishing
                 || raw.length() == 0 || !isInputViewShown()) return;
         invalidate();
+        Request request = request();
+        candidateLookupPending = request != null;
+        if (applyCompletedLookup(request)) return;
         display();
-        scheduleLookup();
+        scheduleLookup(request, TYPE_LOOKUP_MS);
     };
 
     private final Runnable dictionaryChanged = () -> {
@@ -325,6 +329,7 @@ public final class RomanImeService extends InputMethodService {
         InputConnection input = getCurrentInputConnection();
         if (input != null) input.setComposingText(mechanical.isEmpty() ? spelling : mechanical, 1);
         Request request = request();
+        candidateLookupPending = request != null;
         if (applyCompletedLookup(request)) return;
         if (!prefs.flag("strict", false) && !jamo && !english && !protectedField) {
             hits = dictionary.findFastHanja(spelling, prefs.flag("pinyin", true));
@@ -333,16 +338,12 @@ public final class RomanImeService extends InputMethodService {
         scheduleLookup(request, lookupDelay);
     }
 
-    private void scheduleLookup() {
-        Request request = request();
-        if (!applyCompletedLookup(request)) scheduleLookup(request, TYPE_LOOKUP_MS);
-    }
-
     private boolean applyCompletedLookup(Request request) {
         if (request == null) return false;
         List<DictionaryStore.Hit> cached = completedLookups.get(request.cacheKey(), request.revision,
                 dictionary.state(), dictionary.isBusy());
         if (cached == null) return false;
+        candidateLookupPending = false;
         applyLookup(request, cached);
         return true;
     }
@@ -355,7 +356,10 @@ public final class RomanImeService extends InputMethodService {
 
     private void scheduleLookup(Request request, int delayMillis) {
         if (request == null) return;
-        lookup = () -> search(request, false, found -> applyLookup(request, found));
+        lookup = () -> search(request, false, found -> applyLookup(request, found), () -> {
+            candidateLookupPending = false;
+            display();
+        });
         main.postDelayed(lookup, delayMillis);
     }
 
@@ -370,7 +374,8 @@ public final class RomanImeService extends InputMethodService {
                 prefs.scheme() == Romanizer.Scheme.RR2000 && prefs.codaMode() == Romanizer.CodaMode.DIRECT);
     }
 
-    private void search(Request request, boolean exactOnly, Consumer<List<DictionaryStore.Hit>> apply) {
+    private void search(Request request, boolean exactOnly, Consumer<List<DictionaryStore.Hit>> apply,
+                        Runnable settled) {
         if (searchSignal != null) searchSignal.cancel();
         CancellationSignal signal = new CancellationSignal();
         searchSignal = signal;
@@ -407,11 +412,11 @@ public final class RomanImeService extends InputMethodService {
             List<DictionaryStore.Hit> normal = result;
             postResults(request, signal, apply, normal, false);
             if (exactOnly || signal.isCanceled() || request.generation != generation) return;
-            if (!request.fuzzy.enabled(FuzzyConfig.MASTER)) {
-                if (normalSucceeded) rememberComplete(request, signal, normal);
-                return;
-            }
             try {
+                if (!request.fuzzy.enabled(FuzzyConfig.MASTER)) {
+                    if (normalSucceeded) rememberComplete(request, signal, normal);
+                    return;
+                }
                 List<DictionaryStore.Hit> combined = dictionary.findFuzzy(request.text, request.scheme, request.roman,
                         request.pinyin, request.loan, request.japanese, request.revision, request.fuzzy, normal, signal);
                 if (signal.isCanceled()) return;
@@ -420,6 +425,11 @@ public final class RomanImeService extends InputMethodService {
                 if (normalSucceeded) rememberComplete(request, signal, changed ? combined : normal);
             } catch (RuntimeException unavailable) {
                 // A cancelled or unavailable fuzzy query leaves the normal results in place.
+            } finally {
+                main.post(() -> {
+                    if (request.generation == generation && !signal.isCanceled()
+                            && dictionary.state().revision() == request.revision) settled.run();
+                });
             }
         });
     }
@@ -462,7 +472,7 @@ public final class RomanImeService extends InputMethodService {
             badges.put(row.candidate(), row.badges() & mask);
         }
         keyboard.setCandidates(list, c -> commit(c.output(prefs.output()), ""), this::candidateMenu,
-                item -> badges.getOrDefault(item, 0));
+                item -> badges.getOrDefault(item, 0), !candidateLookupPending);
     }
 
     private void finishWord(String suffix) { finishWith(value -> commit(value, suffix)); }
@@ -485,7 +495,7 @@ public final class RomanImeService extends InputMethodService {
             finishing = false;
             consume.accept(best(found));
             while (!finishing && !deferred.isEmpty()) action(deferred.removeFirst());
-        });
+        }, () -> {});
     }
 
     private String best(List<DictionaryStore.Hit> candidates) {
@@ -554,6 +564,7 @@ public final class RomanImeService extends InputMethodService {
         if (lookup != null) main.removeCallbacks(lookup);
         hits = Collections.emptyList();
         hitRevision = -1;
+        candidateLookupPending = false;
     }
 
     private void clearWord() {

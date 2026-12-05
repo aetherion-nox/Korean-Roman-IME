@@ -75,6 +75,7 @@ final class KeyboardView extends LinearLayout {
     private String drawnCandidateInput = "";
     private Consumer<Candidate> selectCandidate, holdCandidate;
     private boolean candidatesExpanded;
+    private boolean candidateResultsComplete = true;
     private boolean candidateGesture;
     private Runnable pendingCandidateUpdate;
 
@@ -603,13 +604,20 @@ final class KeyboardView extends LinearLayout {
 
     void setCandidates(List<Candidate> items, Consumer<Candidate> click, Consumer<Candidate> longPress,
                        ToIntFunction<Candidate> badges) {
+        setCandidates(items, click, longPress, badges, true);
+    }
+
+    void setCandidates(List<Candidate> items, Consumer<Candidate> click, Consumer<Candidate> longPress,
+                       ToIntFunction<Candidate> badges, boolean complete) {
         if (candidateGesture && !items.isEmpty() && !candidateItems.isEmpty()
                 && items.get(0).word().equals(candidateItems.get(0).word())) {
-            pendingCandidateUpdate = () -> setCandidates(items, click, longPress, badges);
+            pendingCandidateUpdate = () -> setCandidates(items, click, longPress, badges, complete);
             return;
         }
         pendingCandidateUpdate = null;
         boolean sameInput = drawnCandidateScheme == romanScheme && drawnCandidateInput.equals(rawInput);
+        boolean wasComplete = candidateResultsComplete;
+        candidateResultsComplete = complete;
         int oldSize = candidateItems.size();
         int common = 0;
         if (sameInput) {
@@ -626,7 +634,7 @@ final class KeyboardView extends LinearLayout {
         holdCandidate = longPress;
         drawnCandidateScheme = romanScheme;
         drawnCandidateInput = rawInput;
-        if (sameInput && common == oldSize && common == items.size()) return;
+        boolean contentChanged = !sameInput || common != oldSize || common != items.size();
         if (common < oldSize) candidates.removeViews(common, oldSize - common);
         for (int i = common; i < items.size(); i++) {
             RubyView view = candidateTile(items.get(i), i == 0, true);
@@ -634,8 +642,11 @@ final class KeyboardView extends LinearLayout {
         }
         if (!sameInput || common < oldSize) strip.scrollTo(0, 0);
         if (candidatesExpanded) {
-            if (items.size() < 2) closePanel();
-            else showCandidatePanel();
+            if (complete && items.size() < 2) closePanel();
+            // A full grid is a snapshot. Do not replace it for fast/normal
+            // partial results while the same lookup is still in flight.
+            else if (complete != wasComplete || (complete && contentChanged) || !sameInput)
+                showCandidatePanel();
         }
         updateExpandButton();
     }
@@ -646,13 +657,21 @@ final class KeyboardView extends LinearLayout {
     }
 
     private void updateExpandButton() {
-        expandCandidates.setVisibility(candidateItems.size() > 1 ? VISIBLE : GONE);
-        expandCandidates.setText(candidatesExpanded ? "⌃" : "⌄");
-        expandCandidates.setContentDescription(t(candidatesExpanded ? "收起候选" : "展开候选"));
+        int visibility = candidateItems.size() > 1 || candidatesExpanded ? VISIBLE : GONE;
+        if (expandCandidates.getVisibility() != visibility) expandCandidates.setVisibility(visibility);
+        String glyph = candidatesExpanded ? "⌃" : "⌄";
+        if (!glyph.contentEquals(expandCandidates.getText())) expandCandidates.setText(glyph);
+        String label = t(candidatesExpanded ? "收起候选" : "展开候选");
+        if (!label.contentEquals(expandCandidates.getContentDescription() == null ? "" : expandCandidates.getContentDescription()))
+            expandCandidates.setContentDescription(label);
     }
 
     private void showCandidatePanel() {
         showPanel("候选", stack -> {
+            if (!candidateResultsComplete) {
+                note(stack, t("正在查找候选…"));
+                return;
+            }
             int available = Math.max(1, keys.getWidth() - 2 * dp(6) - dp(7));
             LinearLayout line = candidateRow();
             int used = 0;

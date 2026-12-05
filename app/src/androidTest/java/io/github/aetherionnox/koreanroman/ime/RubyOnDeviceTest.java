@@ -39,6 +39,56 @@ import java.util.List;
 
 @RunWith(AndroidJUnit4.class)
 public final class RubyOnDeviceTest {
+    @Test public void expandedCandidatesWaitForOneCompleteSnapshot() {
+        var instrumentation = InstrumentationRegistry.getInstrumentation();
+        instrumentation.runOnMainSync(() -> {
+            KeyboardView keyboard = new KeyboardView(instrumentation.getTargetContext(), action -> {}, offset -> {});
+            FrameLayout keys = (FrameLayout) keyboard.getChildAt(1);
+            keyboard.setRawInput("a");
+            keyboard.measure(View.MeasureSpec.makeMeasureSpec(900, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+            keyboard.layout(0, 0, 900, keyboard.getMeasuredHeight());
+
+            Candidate first = Candidate.plain("아"), raw = Candidate.plain("a");
+            Candidate normal = candidate("암", "癌"), fuzzy = candidate("아틀라스", "atlas");
+            List<Candidate> chosen = new ArrayList<>();
+            keyboard.setCandidates(List.of(first, raw), chosen::add, chosen::add, c -> 0, false);
+            keyboard.toggleCandidatePanel();
+            View waiting = keys.getChildAt(1);
+            assertTrue(waiting instanceof LinearLayout);
+            ScrollView waitingScroll = (ScrollView) ((LinearLayout) waiting).getChildAt(1);
+            LinearLayout waitingRows = (LinearLayout) waitingScroll.getChildAt(0);
+            assertTrue(waitingRows.getChildAt(0) instanceof TextView);
+
+            keyboard.setCandidates(List.of(first, raw, normal), chosen::add, chosen::add, c -> 0, false);
+            assertSame(waiting, keys.getChildAt(1));
+            List<Candidate> all = List.of(first, raw, normal, fuzzy);
+            keyboard.setCandidates(all, chosen::add, chosen::add, c -> 0, false);
+            assertSame(waiting, keys.getChildAt(1));
+
+            // Settlement must repaint even when its list equals the latest compact result.
+            keyboard.setCandidates(all, chosen::add, chosen::add, c -> 0, true);
+            LinearLayout finalPanel = (LinearLayout) keys.getChildAt(1);
+            assertNotSame(waiting, finalPanel);
+            LinearLayout finalRows = (LinearLayout) ((ScrollView) finalPanel.getChildAt(1)).getChildAt(0);
+            int cells = 0;
+            for (int i = 0; i < finalRows.getChildCount(); i++)
+                cells += ((LinearLayout) finalRows.getChildAt(i)).getChildCount();
+            assertEquals(4, cells);
+            keyboard.setCandidates(all, chosen::add, chosen::add, c -> 0, true);
+            assertSame(finalPanel, keys.getChildAt(1));
+
+            keyboard.closePanel();
+            keyboard.setRawInput("da");
+            var next = List.of(Candidate.plain("다"), Candidate.plain("da"));
+            keyboard.setCandidates(next, chosen::add, chosen::add, c -> 0, false);
+            keyboard.toggleCandidatePanel();
+            keyboard.closePanel();
+            keyboard.setCandidates(next, chosen::add, chosen::add, c -> 0, true);
+            assertEquals(1, keys.getChildCount());
+        });
+    }
+
     @Test public void dashedDividersOnlySeparateCandidatesAndFollowScroll() {
         android.app.Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
         instrumentation.runOnMainSync(() -> {
