@@ -38,8 +38,67 @@ public final class KeyboardOnDeviceTest {
     private final Instrumentation instr = InstrumentationRegistry.getInstrumentation();
     private final UiDevice device = UiDevice.getInstance(instr);
     private final Context context = instr.getTargetContext();
-    private final DictionaryStore store = DictionaryStore.get(context);
+    private final DictionaryStore store = DictionaryStore.getForAndroidIme(context);
     private EditText editor;
+
+    @Test public void androidFactoryPrecomputesShortRomanKeys() throws Exception {
+        Fixtures.await("dictionary initialization finished", 15_000,
+                () -> !store.isBusy() && store.state().phase().isEmpty());
+        java.io.File fixture = new java.io.File(context.getCacheDir(), "short-roman-preview.zip");
+        try (var zip = new java.util.zip.ZipOutputStream(new java.io.FileOutputStream(fixture))) {
+            zip.putNextEntry(new java.util.zip.ZipEntry("dictionary.json"));
+            String json = """
+                    {"LexicalResource":{"Lexicon":{"LexicalEntry":[
+                      {"val":"1","Lemma":{"feat":{"att":"writtenForm","val":"한"}},
+                       "feat":[{"att":"origin","val":"韓"}]}
+                    ]}}}
+                    """;
+            zip.write(json.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+        }
+        long revision = Fixtures.install(store, fixture, 1).revision();
+        assertTrue(store.previewRomanExact("han", revision).stream()
+                .anyMatch(hit -> hit.candidate().word().equals("한") && hit.exact()));
+        assertTrue(store.previewRomanExact("han", revision - 1).isEmpty());
+        assertTrue(store.previewRomanExact("hanguk", revision).isEmpty());
+    }
+
+    @Test public void actualImeOffersAnImmediateChoiceInExpandedPanel() throws Exception {
+        String service = context.getPackageName() + "/.ime.RomanImeService";
+        assertEquals(service, Settings.Secure.getString(context.getContentResolver(), Settings.Secure.DEFAULT_INPUT_METHOD));
+        Fixtures.await("dictionary initialization finished", 15_000,
+                () -> !store.isBusy() && store.state().phase().isEmpty());
+        Fixtures.install(store, Fixtures.asset("dictionary-test.zip"), 24);
+        Prefs prefs = new Prefs(context);
+        prefs.set("scheme", Romanizer.Scheme.RR2000);
+        prefs.set("strict", false);
+        prefs.set("roman", true);
+        prefs.set("jamo", false);
+        prefs.set("pinyin", true);
+        prefs.set("origins", true);
+        InputMethodManager imm = (InputMethodManager) context.getSystemService(Context.INPUT_METHOD_SERVICE);
+        SettingsActivity activity = (SettingsActivity) instr.startActivitySync(new Intent(context, SettingsActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+        editor = activity.findViewById(SettingsActivity.TEST_EDITOR_ID);
+        instr.runOnMainSync(() -> {
+            editor.requestFocus();
+            imm.showSoftInput(editor, InputMethodManager.SHOW_IMPLICIT);
+        });
+        androidx.test.uiautomator.Configurator.getInstance().setWaitForIdleTimeout(300);
+        require(By.desc("回车"));
+        long pressedAt = android.os.SystemClock.uptimeMillis();
+        tap(By.clazz(android.widget.TextView.class).desc("a"));
+        tap(By.desc("展开候选"));
+        int headerBottom = require(By.text("候选")).getVisibleBounds().bottom;
+        // The CI-only build delays lookup; real visible tiles must still be selectable.
+        assertFalse(device.hasObject(By.text("正在查找候选…")));
+        UiObject2 available = device.findObjects(By.descStartsWith("아 · ")).stream()
+                .filter(view -> view.getVisibleBounds().top >= headerBottom).findFirst().orElse(null);
+        assertNotNull("The expanded grid must offer the initial choice immediately", available);
+        assertTrue("Provisional choice appears before the CI-only 8s lookup",
+                android.os.SystemClock.uptimeMillis() - pressedAt < 7500);
+        available.click();
+        expect("아");
+    }
 
     @Test public void actualImeCanSelectFromTheCompletedExpandedPanel() throws Exception {
         String service = context.getPackageName() + "/.ime.RomanImeService";

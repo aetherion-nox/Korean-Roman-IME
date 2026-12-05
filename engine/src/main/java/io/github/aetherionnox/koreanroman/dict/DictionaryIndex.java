@@ -721,6 +721,36 @@ final class DictionaryIndex implements AutoCloseable {
         return searchFuzzyAll(raw, scheme, roman, pinyin, loan, options, normal, japanese, signal, this);
     }
 
+    Map<String, List<Match>> prepareShortRomanPreview() {
+        Map<String, List<Match>> preview = new LinkedHashMap<>();
+        String sql = MATCH_FIELDS + ",m.key" + MATCH_JOIN.replace("FROM matched m",
+                "FROM (SELECT entry,variant,kind,key,0 AS quality FROM lookup"
+                + " WHERE kind IN (0,1) AND length(key) BETWEEN 1 AND 3"
+                + " AND key NOT GLOB '*[^a-z]*') m")
+                + " ORDER BY length(m.key),m.key,m.entry,m.variant,m.kind";
+        try (Cursor c = db.rawQuery(sql, null)) {
+            String key = "";
+            RankedMatches group = new RankedMatches(8, Set.of());
+            while (c.moveToNext()) {
+                String next = c.getString(13);
+                if (!next.equals(key)) {
+                    if (!key.isEmpty()) preview.put(key, group.matches());
+                    if (preview.size() == 1024) return preview;
+                    key = next;
+                    group = new RankedMatches(8, Set.of());
+                }
+                String word = c.getString(2);
+                Candidate item = new Candidate(c.getLong(0), c.getInt(1), word, c.getString(3),
+                        c.getString(4), c.getString(5), c.getString(6), c.getString(7),
+                        c.getString(8), decodeSegments(c.getString(9)),
+                        BuiltinPredicates.find(word) == null ? List.of() : decodeForms(c.getString(12)));
+                group.add(item, syllables(word), new Quality(0, 0), Source.values()[c.getInt(11)]);
+            }
+            if (!key.isEmpty()) preview.put(key, group.matches());
+        }
+        return preview;
+    }
+
     static List<Match> searchFuzzyAll(String raw, Romanizer.Scheme scheme, boolean roman, boolean pinyin,
                                       boolean loan, FuzzyConfig options, List<DictionaryStore.Hit> normal,
                                       JapaneseReadings japanese, CancellationSignal signal, DictionaryIndex... indexes) {

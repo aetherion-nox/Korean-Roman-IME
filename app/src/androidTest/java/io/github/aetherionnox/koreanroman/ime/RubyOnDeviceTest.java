@@ -39,45 +39,94 @@ import java.util.List;
 
 @RunWith(AndroidJUnit4.class)
 public final class RubyOnDeviceTest {
-    @Test public void expandedCandidatesWaitForOneCompleteSnapshot() {
+    @Test public void compactCandidatesKeepTheirSlotsWhileTheFinalGridUsesCanonicalOrder() {
+        var instrumentation = InstrumentationRegistry.getInstrumentation();
+        instrumentation.runOnMainSync(() -> {
+            KeyboardView keyboard = new KeyboardView(instrumentation.getTargetContext(), action -> {}, offset -> {});
+            keyboard.setRawInput("a");
+            keyboard.measure(View.MeasureSpec.makeMeasureSpec(1050, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+            keyboard.layout(0, 0, 1050, keyboard.getMeasuredHeight());
+            LinearLayout bar = (LinearLayout) ((FrameLayout) keyboard.getChildAt(0)).getChildAt(0);
+            LinearLayout strip = (LinearLayout) ((HorizontalScrollView) bar.getChildAt(0)).getChildAt(0);
+            Candidate text = Candidate.plain("아"), latin = Candidate.plain("a");
+            Candidate early = candidate("암", "癌"), better = candidate("암", "巖"), fuzzy = candidate("아틀라스", "atlas");
+            List<Candidate> tapped = new ArrayList<>();
+            keyboard.setCandidates(List.of(text, latin, early), tapped::add, tapped::add, c -> 0, false);
+            View earlyTile = strip.getChildAt(2);
+            keyboard.setCandidates(List.of(text, latin, better, early), tapped::add, tapped::add, c -> 0, false);
+            assertSame(earlyTile, strip.getChildAt(2));
+            keyboard.setCandidates(List.of(text, latin, better, early, fuzzy), tapped::add, tapped::add, c -> 0, true);
+            assertSame(earlyTile, strip.getChildAt(2));
+            assertEquals(5, strip.getChildCount());
+            assertTrue(strip.getChildAt(2).performClick());
+            assertTrue(strip.getChildAt(3).performClick());
+            assertEquals(List.of(early, better), tapped);
+
+            keyboard.toggleCandidatePanel();
+            FrameLayout keys = (FrameLayout) keyboard.getChildAt(1);
+            LinearLayout panel = (LinearLayout) keys.getChildAt(1);
+            LinearLayout rows = (LinearLayout) ((ScrollView) panel.getChildAt(1)).getChildAt(0);
+            assertTrue(((LinearLayout) rows.getChildAt(0)).getChildAt(2).performClick());
+            assertEquals(better, tapped.get(2));
+            keyboard.closePanel();
+
+            keyboard.setRawInput("han");
+            keyboard.setCandidates(List.of(Candidate.plain("한"), Candidate.plain("han")),
+                    tapped::add, tapped::add, c -> 0, false);
+            assertEquals(2, strip.getChildCount());
+        });
+    }
+
+    @Test public void expandedCandidatesStartSelectableAndOnlyAppendSettledRows() {
         var instrumentation = InstrumentationRegistry.getInstrumentation();
         instrumentation.runOnMainSync(() -> {
             KeyboardView keyboard = new KeyboardView(instrumentation.getTargetContext(), action -> {}, offset -> {});
             FrameLayout keys = (FrameLayout) keyboard.getChildAt(1);
             keyboard.setRawInput("a");
-            keyboard.measure(View.MeasureSpec.makeMeasureSpec(900, View.MeasureSpec.EXACTLY),
+            keyboard.measure(View.MeasureSpec.makeMeasureSpec(1800, View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-            keyboard.layout(0, 0, 900, keyboard.getMeasuredHeight());
+            keyboard.layout(0, 0, 1800, keyboard.getMeasuredHeight());
 
             Candidate first = Candidate.plain("아"), raw = Candidate.plain("a");
-            Candidate normal = candidate("암", "癌"), fuzzy = candidate("아틀라스", "atlas");
+            Candidate early = candidate("암", "癌"), normal = candidate("암", "巖");
+            Candidate fuzzy = candidate("아틀라스", "atlas");
             List<Candidate> chosen = new ArrayList<>();
-            keyboard.setCandidates(List.of(first, raw), chosen::add, chosen::add, c -> 0, false);
+            keyboard.setCandidates(List.of(first, raw, early), chosen::add, chosen::add, c -> 0, false);
             keyboard.toggleCandidatePanel();
-            View waiting = keys.getChildAt(1);
-            assertTrue(waiting instanceof LinearLayout);
-            ScrollView waitingScroll = (ScrollView) ((LinearLayout) waiting).getChildAt(1);
-            LinearLayout waitingRows = (LinearLayout) waitingScroll.getChildAt(0);
-            assertTrue(waitingRows.getChildAt(0) instanceof TextView);
+            LinearLayout opened = (LinearLayout) keys.getChildAt(1);
+            ScrollView scroll = (ScrollView) opened.getChildAt(1);
+            LinearLayout rows = (LinearLayout) scroll.getChildAt(0);
+            LinearLayout firstRow = (LinearLayout) rows.getChildAt(0);
+            View firstTile = firstRow.getChildAt(0);
+            assertTrue(firstTile instanceof RubyView);
+            assertTrue(firstTile.performClick());
+            assertEquals(List.of(first), chosen);
+            assertEquals(1, rows.getChildCount());
 
-            keyboard.setCandidates(List.of(first, raw, normal), chosen::add, chosen::add, c -> 0, false);
-            assertSame(waiting, keys.getChildAt(1));
-            List<Candidate> all = List.of(first, raw, normal, fuzzy);
-            keyboard.setCandidates(all, chosen::add, chosen::add, c -> 0, false);
-            assertSame(waiting, keys.getChildAt(1));
+            // New intermediate results cannot replace the grid or move the visible prefix.
+            keyboard.setCandidates(List.of(first, raw, normal, early), chosen::add, chosen::add, c -> 0, false);
+            assertSame(opened, keys.getChildAt(1));
+            assertSame(firstTile, firstRow.getChildAt(0));
+            assertEquals(1, rows.getChildCount());
 
-            // Settlement must repaint even when its list equals the latest compact result.
+            var enriched = new Candidate(123, early.variant(), early.word(), early.pos(), early.homonym(),
+                    early.targetCode(), early.language(), "Full entry metadata", early.nativeStatus(), early.segments());
+            Candidate wide = Candidate.plain("가".repeat(180));
+            List<Candidate> all = List.of(first, raw, normal, enriched, fuzzy, wide);
             keyboard.setCandidates(all, chosen::add, chosen::add, c -> 0, true);
-            LinearLayout finalPanel = (LinearLayout) keys.getChildAt(1);
-            assertNotSame(waiting, finalPanel);
-            LinearLayout finalRows = (LinearLayout) ((ScrollView) finalPanel.getChildAt(1)).getChildAt(0);
-            int cells = 0;
-            for (int i = 0; i < finalRows.getChildCount(); i++)
-                cells += ((LinearLayout) finalRows.getChildAt(i)).getChildCount();
-            assertEquals(4, cells);
-            keyboard.setCandidates(all, chosen::add, chosen::add, c -> 0, true);
-            assertSame(finalPanel, keys.getChildAt(1));
+            assertSame(opened, keys.getChildAt(1));
+            assertSame(firstRow, rows.getChildAt(0));
+            assertSame(firstTile, firstRow.getChildAt(0));
+            assertEquals(5, firstRow.getChildCount());
+            assertEquals(2, rows.getChildCount());
+            assertTrue(firstRow.getChildAt(3).performClick());
+            assertTrue(firstRow.getChildAt(4).performClick());
+            assertEquals(List.of(first, normal, fuzzy), chosen);
+            assertEquals(1, ((LinearLayout) rows.getChildAt(1)).getChildCount());
 
+            keyboard.setCandidates(all, chosen::add, chosen::add, c -> 0, true);
+            assertEquals(2, rows.getChildCount());
             keyboard.closePanel();
             keyboard.setRawInput("da");
             var next = List.of(Candidate.plain("다"), Candidate.plain("da"));

@@ -72,7 +72,7 @@ public final class SettingsActivity extends Activity {
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
         prefs = new Prefs(this);
-        dictionary = DictionaryStore.get(this);
+        dictionary = DictionaryStore.getForAndroidIme(this);
         ScrollView scroll = new ScrollView(this);
         scroll.setBackgroundColor(Color.rgb(246, 248, 252));
         scroll.setClipToPadding(false);

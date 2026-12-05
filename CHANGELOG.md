@@ -1,5 +1,12 @@
 # Changelog
 
+## Android 1.2.2
+
+- Precompute short exact Korean romanization previews when opening or building the Android dictionary. Complete searches keep the existing ranking.
+- Keep visible compact candidates from changing positions while new matches arrive.
+- Open the expanded panel immediately and fill remaining space in its last row before wrapping newly received candidates.
+- Windows does not enable preview preparation and is not updated.
+
 ## Android 1.2.1
 
 - Show the expanded candidate panel as one complete list while keeping the compact strip responsive.
