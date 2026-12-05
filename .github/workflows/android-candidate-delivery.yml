@@ -1,0 +1,66 @@
+name: Android candidate delivery comparison
+on:
+  push:
+    branches: [qa/android-coalesced-candidate-delivery]
+permissions:
+  contents: read
+jobs:
+  actual-typing:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build a QA-only APK with the official dictionary and both modes
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out/latency
+          curl -fLsS --retry 3 'https://github.com/aetherion-nox/Korean-Roman-IME/releases/download/v1.2.1/Korean-Roman-IME-v1.2.1-with-dictionary.apk' -o "$RUNNER_TEMP/reference.apk"
+          python3 qa/trace-final-candidates.py "$PWD"
+          cp qa/PerfEditorActivity.java app/src/main/java/io/github/aetherionnox/koreanroman/
+          sed -i '/<activity android:name=".SettingsActivity"/i\        <activity android:name=".PerfEditorActivity" android:exported="true" android:windowSoftInputMode="adjustResize|stateAlwaysVisible" />' app/src/main/AndroidManifest.xml
+          for asset in builtin-hanja.zip dictionary-release.version japanese-exact.tsv japanese-folded.tsv; do
+            unzip -p "$RUNNER_TEMP/reference.apk" "assets/$asset" > "app/src/main/assets/$asset"
+          done
+          sha256sum -c <<<"d41b9ac1fb9119d9fe5cd2db7c7e6bf77a4563240e75c2f5ea0ccf85c490fb6d  app/src/main/assets/builtin-hanja.zip"
+          bash gradlew --no-daemon :app:assembleDebug
+      - name: Measure actual keyboard callbacks before and after
+        shell: bash
+        run: |
+          set -euo pipefail
+          sudo chmod a+rw /dev/kvm
+          export ANDROID_USER_HOME="$RUNNER_TEMP/latency-android"
+          export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME" ANDROID_AVD_HOME="$ANDROID_USER_HOME/avd"
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          tools="$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' | sort -V | tail -n 1)"
+          "$tools" 'system-images;android-34;google_apis;x86_64' 'platform-tools' 'emulator'
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | "$(dirname "$tools")/avdmanager" create avd --force --name ime-perf --path "$ANDROID_AVD_HOME/ime-perf.avd" --package 'system-images;android-34;google_apis;x86_64'
+          "$ANDROID_HOME/emulator/emulator" -avd ime-perf -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on > out/latency/emulator.log 2>&1 &
+          emu=$!
+          trap 'adb logcat -d -s RomanLatency RomanIME AndroidRuntime > out/latency/device.log || true; kill "$emu" 2>/dev/null || true' EXIT
+          for i in $(seq 1 100); do
+            kill -0 "$emu"
+            if [[ "$(timeout 3 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]]; then break; fi
+            sleep 2
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+          adb shell input keyevent 82
+          adb install app/build/outputs/apk/debug/app-debug.apk
+          python3 qa/measure-final-candidates.py out/latency
+          python3 qa/compare-final-candidates.py | tee out/latency/summary.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-candidate-delivery-latency
+          path: out/latency/
+          if-no-files-found: warn
+          retention-days: 7
