@@ -41,6 +41,34 @@ public final class KeyboardOnDeviceTest {
     private final DictionaryStore store = DictionaryStore.get(context);
     private EditText editor;
 
+    @Test public void actualImeCanSelectFromTheCompletedExpandedPanel() throws Exception {
+        String service = context.getPackageName() + "/.ime.RomanImeService";
+        assertEquals(service, Settings.Secure.getString(context.getContentResolver(), Settings.Secure.DEFAULT_INPUT_METHOD));
+        Fixtures.install(store, Fixtures.asset("dictionary-test.zip"), 24);
+        Prefs prefs = new Prefs(context);
+        prefs.set("scheme", Romanizer.Scheme.RR2000);
+        prefs.set("strict", false);
+        prefs.set("roman", true);
+        prefs.set("jamo", false);
+        prefs.set("pinyin", true);
+        prefs.set("origins", true);
+        InputMethodManager imm = (InputMethodManager) context.getSystemService(Context.INPUT_METHOD_SERVICE);
+        SettingsActivity activity = (SettingsActivity) instr.startActivitySync(new Intent(context, SettingsActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_CLEAR_TASK));
+        editor = activity.findViewById(SettingsActivity.TEST_EDITOR_ID);
+        instr.runOnMainSync(() -> {
+            editor.requestFocus();
+            imm.showSoftInput(editor, InputMethodManager.SHOW_IMPLICIT);
+        });
+        androidx.test.uiautomator.Configurator.getInstance().setWaitForIdleTimeout(300);
+        require(By.desc("回车"));
+        keys("jingji");
+        selectExpandedEconomyCandidate();
+        expect("경제");
+        require(By.desc("回车"));
+        assertFalse(device.hasObject(By.desc("收起候选")));
+    }
+
     @Test public void actualInputMethodAndCandidateMenusInAirplaneMode() throws Exception {
         String service = context.getPackageName() + "/.ime.RomanImeService";
         InputMethodManager imm = (InputMethodManager) context.getSystemService(Context.INPUT_METHOD_SERVICE);
@@ -198,16 +226,7 @@ public final class KeyboardOnDeviceTest {
 
         clear();
         keys("jingji");
-        require(By.descStartsWith("jingji"));
-        tap(By.desc("展开候选"));
-        int panelHeaderBottom = require(By.text("候选")).getVisibleBounds().bottom;
-        AtomicReference<UiObject2> expandedEconomy = new AtomicReference<>();
-        Fixtures.await("complete economy candidate in expanded panel", 15_000, () -> {
-            expandedEconomy.set(device.findObjects(By.descStartsWith("경제 · 經濟")).stream()
-                    .filter(view -> view.getVisibleBounds().top >= panelHeaderBottom).findFirst().orElse(null));
-            return expandedEconomy.get() != null;
-        });
-        expandedEconomy.get().click();
+        selectExpandedEconomyCandidate();
         expect("경제");
         clear();
         keys("jingji");
@@ -345,6 +364,19 @@ public final class KeyboardOnDeviceTest {
         require(By.text("하누"));
         tap(By.clazz(android.widget.TextView.class).text("한우"));
         expect("한우");
+    }
+
+    private void selectExpandedEconomyCandidate() {
+        require(By.descStartsWith("jingji"));
+        tap(By.desc("展开候选"));
+        int panelHeaderBottom = require(By.text("候选")).getVisibleBounds().bottom;
+        AtomicReference<UiObject2> expandedEconomy = new AtomicReference<>();
+        Fixtures.await("complete economy candidate in expanded panel", 15_000, () -> {
+            expandedEconomy.set(device.findObjects(By.descStartsWith("경제 · 經濟")).stream()
+                    .filter(view -> view.getVisibleBounds().top >= panelHeaderBottom).findFirst().orElse(null));
+            return expandedEconomy.get() != null;
+        });
+        expandedEconomy.get().click();
     }
 
     private UiObject2 dictionaryCandidate(String description) {

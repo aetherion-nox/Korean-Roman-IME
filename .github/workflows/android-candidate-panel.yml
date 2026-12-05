@@ -71,7 +71,7 @@ jobs:
           adb shell cmd connectivity airplane-mode enable
           adb shell svc wifi disable
           adb shell svc data disable
-          run_tests actual-ime "$pkg.KeyboardOnDeviceTest#actualInputMethodAndCandidateMenusInAirplaneMode"
+          run_tests actual-ime "$pkg.KeyboardOnDeviceTest#actualImeCanSelectFromTheCompletedExpandedPanel"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
