@@ -30,6 +30,7 @@ def launch():
     shell('settings','put','global','window_animation_scale','0')
     shell('settings','put','global','transition_animation_scale','0')
     shell('settings','put','global','animator_duration_scale','0')
+    shell('am','force-stop',pkg)
     shell('am','start','-W','-n',pkg+'/.SettingsActivity')
     user = shell('am','get-current-user')
     for _ in range(45):
@@ -38,6 +39,11 @@ def launch():
     else: raise RuntimeError('Test IME did not register')
     shell('ime','enable','--user',user,service)
     shell('ime','set','--user',user,service)
+    if shell('settings','get','secure','default_input_method') != service:
+        raise RuntimeError('The benchmark IME is not selected after installation')
+    focus_editor()
+
+def focus_editor():
     shell('input','tap','365','650')
     time.sleep(1)
 
@@ -45,6 +51,8 @@ def type_word(word):
     key('KEYCODE_ESCAPE')
     key(*('KEYCODE_'+c.upper() for c in word))
 
+# Never accept a ready marker from the previously installed APK.
+adb('logcat','-c')
 launch()
 # Building all spelling and inflection indices from the official release
 # dictionary on an emulator takes longer than opening an existing index.
@@ -53,7 +61,10 @@ wait_iteration=0
 while time.monotonic()<deadline:
     type_word('han')
     time.sleep(.7)
-    if any(w=='han' and ready=='true' and 'COMPOSE' in s for (_,w,ready),s in logs().items()):break
+    observed = logs()
+    if any(w=='han' and ready=='true' and 'COMPOSE' in s for (_,w,ready),s in observed.items()):break
+    if not observed:
+        focus_editor()
     wait_iteration += 1
     if wait_iteration % 4 == 1:
         status = [line.strip() for line in adb('logcat','-d','-s','RomanLatency:I','*:S').splitlines()
@@ -73,6 +84,9 @@ out={}
 for word in cases:
     matched=[s for (_,w,ready),s in samples.items() if w==word and ready=='true']
     if sum('COMPOSE' in sample and 'FIRST_DICTIONARY' in sample for sample in matched)<3:
+        state = [(w, ready, list(phases)) for (_,w,ready),phases in samples.items()]
+        print(f'Observed phases: {state}', flush=True)
+        print(shell('dumpsys','input_method')[-7000:], flush=True)
         raise RuntimeError(f'Missing real keyboard samples for {word}: {matched}')
     out[word]={'samples':matched}
     for phase in ('COMPOSE','INITIAL_VIEW','QUERY','FIRST_DICTIONARY'):

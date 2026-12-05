@@ -58,6 +58,7 @@ jobs:
           adb shell input keyevent 82
           adb install "$RUNNER_TEMP/ime-baseline/app/build/outputs/apk/debug/app-debug.apk"
           python3 qa/measure-android-latency.py out/latency/before.json
+          adb logcat -d -s RomanLatency RomanIME AndroidRuntime > out/latency/baseline-device.log
           adb install -r app/build/outputs/apk/debug/app-debug.apk
           python3 qa/measure-android-latency.py out/latency/after.json
           adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
