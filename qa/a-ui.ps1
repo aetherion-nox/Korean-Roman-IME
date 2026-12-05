@@ -21,6 +21,16 @@ public static class NativeQA {
     [DllImport("user32")] public static extern bool SetForegroundWindow(IntPtr hwnd);
     [DllImport("user32", CharSet=CharSet.Unicode)] public static extern int GetWindowText(IntPtr hwnd, StringBuilder buffer, int count);
     [DllImport("user32", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindow(string cls, string title);
+    [DllImport("user32", CharSet=CharSet.Unicode)] public static extern IntPtr FindWindowEx(IntPtr parent, IntPtr after, string cls, string title);
+    public static IntPtr VisibleCandidate() {
+        IntPtr h = IntPtr.Zero;
+        IntPtr foreground = GetForegroundWindow();
+        uint pid = GetPid(foreground);
+        while ((h=FindWindowEx(IntPtr.Zero,h,"KoreanRomanIME.Candidates.cffd653c","Korean Roman IME")) != IntPtr.Zero) {
+            if (IsWindowVisible(h) && GetPid(h) == pid) return h;
+        }
+        return IntPtr.Zero;
+    }
     [DllImport("user32")] public static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32", CharSet=CharSet.Unicode)] public static extern IntPtr LoadKeyboardLayout(string layout, uint flags);
     [DllImport("user32")] public static extern IntPtr GetKeyboardLayout(uint thread);
@@ -122,7 +132,7 @@ function Save-Desktop([string]$name) {
     Save-Rect $name 0 0 ([NativeQA]::GetSystemMetrics(0)) ([NativeQA]::GetSystemMetrics(1))
 }
 function Save-Panel([string]$name) {
-    $handle = [NativeQA]::FindWindow('KoreanRomanIME.Candidates.cffd653c','Korean Roman IME')
+    $handle = [NativeQA]::VisibleCandidate()
     if ($handle -eq [IntPtr]::Zero -or ![NativeQA]::IsWindowVisible($handle)) { throw 'Native candidate window not visible' }
     $rect = New-Object 'NativeQA+Rect'
     if (![NativeQA]::GetWindowRect($handle,[ref]$rect)) { throw 'Candidate bounds unavailable' }
@@ -160,7 +170,13 @@ try {
         Pump 1600
         $value = Cdp 'value'
         if ($value -ne [string][char]0xC544) { throw "Unexpected preedit <$value>" }
-        $first = Save-Panel 'candidate-warmup.png'
+        if ([NativeQA]::VisibleCandidate() -eq [IntPtr]::Zero) {
+            Write-Host "WARMUP trial=$trial preedit=<$value> panel=pending"
+            if ($trial -in @(0, 8, 20)) { Save-Desktop "Windows-a-pending-$trial.png" }
+            Pump 2000
+            continue
+        }
+        $first = Save-Panel 'candidate-warmup.png' 
         Tap 187 13
         Pump 300
         $next = Save-Panel 'candidate-warmup-next.png'
@@ -201,12 +217,12 @@ try {
     Tap 49
     Pump 350
     $committed = Cdp 'value'
-    $candidate = [NativeQA]::FindWindow('KoreanRomanIME.Candidates.cffd653c','Korean Roman IME')
+    $candidate = [NativeQA]::VisibleCandidate()
     if ($committed -ne [string][char]0xC544 -or [NativeQA]::IsWindowVisible($candidate)) { throw "Selection did not commit expected Hangul: <$committed>" }
     Write-Host "WINDOWS UI PASS pages=$($hashes.Count) committed=<$committed>"
     [ordered]@{ version='1.0.5'; browser=(Get-Item $chrome).VersionInfo.ProductVersion; key='a'; committed=$committed; pages=$hashes.Count; panelHashes=$hashes } |
         ConvertTo-Json | Set-Content (Join-Path $script:out 'Windows-a-result.json') -Encoding UTF8
-    Remove-Item (Join-Path $script:out 'candidate-*.png')
+    Remove-Item (Join-Path $script:out 'candidate-*.png') -ErrorAction SilentlyContinue
 } catch {
     Save-Desktop 'Windows-a-diagnostic.png'
     throw
