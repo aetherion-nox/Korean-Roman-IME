@@ -39,6 +39,45 @@ import java.util.List;
 
 @RunWith(AndroidJUnit4.class)
 public final class RubyOnDeviceTest {
+    @Test public void compactCandidatesKeepTheirSlotsWhileTheFinalGridUsesCanonicalOrder() {
+        var instrumentation = InstrumentationRegistry.getInstrumentation();
+        instrumentation.runOnMainSync(() -> {
+            KeyboardView keyboard = new KeyboardView(instrumentation.getTargetContext(), action -> {}, offset -> {});
+            keyboard.setRawInput("a");
+            keyboard.measure(View.MeasureSpec.makeMeasureSpec(1050, View.MeasureSpec.EXACTLY),
+                    View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
+            keyboard.layout(0, 0, 1050, keyboard.getMeasuredHeight());
+            LinearLayout bar = (LinearLayout) ((FrameLayout) keyboard.getChildAt(0)).getChildAt(0);
+            LinearLayout strip = (LinearLayout) ((HorizontalScrollView) bar.getChildAt(0)).getChildAt(0);
+            Candidate text = Candidate.plain("아"), latin = Candidate.plain("a");
+            Candidate early = candidate("암", "癌"), better = candidate("암", "巖"), fuzzy = candidate("아틀라스", "atlas");
+            List<Candidate> tapped = new ArrayList<>();
+            keyboard.setCandidates(List.of(text, latin, early), tapped::add, tapped::add, c -> 0, false);
+            View earlyTile = strip.getChildAt(2);
+            keyboard.setCandidates(List.of(text, latin, better, early), tapped::add, tapped::add, c -> 0, false);
+            assertSame(earlyTile, strip.getChildAt(2));
+            keyboard.setCandidates(List.of(text, latin, better, early, fuzzy), tapped::add, tapped::add, c -> 0, true);
+            assertSame(earlyTile, strip.getChildAt(2));
+            assertEquals(5, strip.getChildCount());
+            assertTrue(strip.getChildAt(2).performClick());
+            assertTrue(strip.getChildAt(3).performClick());
+            assertEquals(List.of(early, better), tapped);
+
+            keyboard.toggleCandidatePanel();
+            FrameLayout keys = (FrameLayout) keyboard.getChildAt(1);
+            LinearLayout panel = (LinearLayout) keys.getChildAt(1);
+            LinearLayout rows = (LinearLayout) ((ScrollView) panel.getChildAt(1)).getChildAt(0);
+            assertTrue(((LinearLayout) rows.getChildAt(0)).getChildAt(2).performClick());
+            assertEquals(better, tapped.get(2));
+            keyboard.closePanel();
+
+            keyboard.setRawInput("han");
+            keyboard.setCandidates(List.of(Candidate.plain("한"), Candidate.plain("han")),
+                    tapped::add, tapped::add, c -> 0, false);
+            assertEquals(2, strip.getChildCount());
+        });
+    }
+
     @Test public void expandedCandidatesStartSelectableAndOnlyAppendSettledRows() {
         var instrumentation = InstrumentationRegistry.getInstrumentation();
         instrumentation.runOnMainSync(() -> {

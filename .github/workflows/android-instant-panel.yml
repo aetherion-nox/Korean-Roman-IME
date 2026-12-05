@@ -1,7 +1,7 @@
 name: Android instant expanded candidates
 on:
   push:
-    branches: [qa/android-instant-expanded-candidates]
+    branches: [qa/android-compact-candidate-stability]
 permissions:
   contents: read
 jobs:
@@ -51,14 +51,21 @@ jobs:
           adb install -r -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
           pkg=io.github.aetherionnox.koreanroman
           adb shell am start -W -n "$pkg/.SettingsActivity"
-          adb shell ime enable "$pkg/.ime.RomanImeService"
-          adb shell ime set "$pkg/.ime.RomanImeService"
+          service="$pkg/.ime.RomanImeService"
+          user_id=$(adb shell am get-current-user | tr -d '\r')
+          for _ in $(seq 1 40); do
+            if adb shell ime list -a -s --user "$user_id" | tr -d '\r' | grep -Fxq "$service"; then break; fi
+            sleep 1
+          done
+          adb shell ime list -a -s --user "$user_id" | tr -d '\r' | grep -Fx "$service"
+          adb shell ime enable --user "$user_id" "$service"
+          adb shell ime set --user "$user_id" "$service"
           run_tests() {
             local result="$1" classes="$2"
             adb shell am instrument -w -e class "$classes" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "out/instant/$result.txt"
             grep -E '^OK \([0-9]+ tests?\)' "out/instant/$result.txt"
           }
-          run_tests panel "$pkg.ime.RubyOnDeviceTest#expandedCandidatesStartSelectableAndOnlyAppendSettledRows,$pkg.ime.RubyOnDeviceTest#onlyChangedCandidateTilesAreRebuiltAcrossLookupStages"
+          run_tests panel "$pkg.ime.RubyOnDeviceTest#compactCandidatesKeepTheirSlotsWhileTheFinalGridUsesCanonicalOrder,$pkg.ime.RubyOnDeviceTest#expandedCandidatesStartSelectableAndOnlyAppendSettledRows,$pkg.ime.RubyOnDeviceTest#onlyChangedCandidateTilesAreRebuiltAcrossLookupStages"
           run_tests immediate-ime "$pkg.KeyboardOnDeviceTest#actualImeOffersAnImmediateChoiceInExpandedPanel"
           run_tests completed-ime "$pkg.KeyboardOnDeviceTest#actualImeCanSelectFromTheCompletedExpandedPanel"
       - uses: actions/upload-artifact@v4

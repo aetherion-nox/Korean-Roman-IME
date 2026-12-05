@@ -30,6 +30,10 @@ import io.github.aetherionnox.koreanroman.core.Candidate;
 import io.github.aetherionnox.koreanroman.core.Romanizer;
 
 import java.util.ArrayList;
+import java.util.ArrayDeque;
+import java.util.HashMap;
+import java.util.IdentityHashMap;
+import java.util.Map;
 import java.util.Collections;
 import java.util.List;
 import java.util.HashSet;
@@ -73,6 +77,7 @@ final class KeyboardView extends LinearLayout {
     private View panel;
     private ToIntFunction<Candidate> candidateBadges = item -> 0;
     private List<Candidate> candidateItems = Collections.emptyList();
+    private List<Candidate> rankedCandidateItems = Collections.emptyList();
     private Romanizer.Scheme drawnCandidateScheme;
     private String drawnCandidateInput = "";
     private Consumer<Candidate> selectCandidate, holdCandidate;
@@ -633,29 +638,40 @@ final class KeyboardView extends LinearLayout {
         }
         pendingCandidateUpdate = null;
         boolean sameInput = drawnCandidateScheme == romanScheme && drawnCandidateInput.equals(rawInput);
+        boolean sameLookup = sameInput && (!candidateResultsComplete
+                || complete && rankedCandidateItems.equals(items));
         candidateResultsComplete = complete;
+        rankedCandidateItems = items;
+        // The expanded view can use the canonical ranking if it opens after
+        // lookup finishes. The already-visible compact strip stays in place.
         int oldSize = candidateItems.size();
+        List<Candidate> displayed = sameLookup && !items.isEmpty()
+                ? appendToVisibleCandidates(candidateItems, items) : items;
+        Map<Candidate, Integer> compactBadges = new IdentityHashMap<>();
+        for (Candidate item : candidateItems) compactBadges.put(item, candidateBadges.applyAsInt(item));
+        for (Candidate item : items) compactBadges.put(item, badges.applyAsInt(item));
         int common = 0;
         if (sameInput) {
-            int shared = Math.min(items.size(), oldSize);
+            int shared = Math.min(displayed.size(), oldSize);
             while (common < shared) {
-                Candidate prior = candidateItems.get(common), next = items.get(common);
-                if (!prior.equals(next) || candidateBadges.applyAsInt(prior) != badges.applyAsInt(next)) break;
+                Candidate prior = candidateItems.get(common), next = displayed.get(common);
+                if (!prior.equals(next) || candidateBadges.applyAsInt(prior)
+                        != compactBadges.getOrDefault(next, 0)) break;
                 common++;
             }
         }
-        candidateItems = items;
-        candidateBadges = badges;
+        candidateItems = displayed;
+        candidateBadges = item -> compactBadges.getOrDefault(item, 0);
         selectCandidate = click;
         holdCandidate = longPress;
         drawnCandidateScheme = romanScheme;
         drawnCandidateInput = rawInput;
         if (common < oldSize) candidates.removeViews(common, oldSize - common);
-        for (int i = common; i < items.size(); i++) {
-            RubyView view = candidateTile(items.get(i), i == 0, true);
+        for (int i = common; i < displayed.size(); i++) {
+            RubyView view = candidateTile(displayed.get(i), i == 0, true);
             candidates.addView(view, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT));
         }
-        if (!sameInput || common < oldSize) strip.scrollTo(0, 0);
+        if (!sameInput) strip.scrollTo(0, 0);
         if (candidatesExpanded) {
             if (!sameInput || items.isEmpty()) closePanel();
             else if (complete && expandedResultsPending) {
@@ -671,6 +687,23 @@ final class KeyboardView extends LinearLayout {
             }
         }
         updateExpandButton();
+    }
+
+    private static List<Candidate> appendToVisibleCandidates(List<Candidate> visible, List<Candidate> ranked) {
+        Map<PanelCandidateKey, ArrayDeque<Candidate>> slots = new HashMap<>();
+        for (Candidate item : ranked) slots.computeIfAbsent(PanelCandidateKey.of(item),
+                ignored -> new ArrayDeque<>()).addLast(item);
+        Set<Candidate> placed = Collections.newSetFromMap(new IdentityHashMap<>());
+        List<Candidate> ordered = new ArrayList<>(Math.max(visible.size(), ranked.size()));
+        for (Candidate prior : visible) {
+            var slot = slots.get(PanelCandidateKey.of(prior));
+            Candidate next = slot == null || slot.isEmpty() ? null : slot.removeFirst();
+            // Update entry details in place without moving a displayed choice.
+            ordered.add(next == null ? prior : next);
+            if (next != null) placed.add(next);
+        }
+        for (Candidate item : ranked) if (placed.add(item)) ordered.add(item);
+        return ordered;
     }
 
     void toggleCandidatePanel() {
@@ -691,7 +724,7 @@ final class KeyboardView extends LinearLayout {
     private void showCandidatePanel() {
         showPanel("候选", stack -> {
             expandedCandidateRows = stack;
-            appendCandidateRows(stack, candidateItems, true);
+            appendCandidateRows(stack, candidateResultsComplete ? rankedCandidateItems : candidateItems, true);
         });
         candidatesExpanded = true;
         expandedResultsPending = !candidateResultsComplete;
