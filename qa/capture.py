@@ -138,9 +138,14 @@ find(lambda n:n.get('class')=='android.widget.EditText' and '한국' in txt(n),'
 def clear_editor():
     # Ordinary input event sent through the editor, not directly to the IME.
     shell('input','keyevent','KEYCODE_DEL','KEYCODE_DEL')
+observed=[]
 def shot_a(name):
-    type_keys('a')
-    find(lambda n:desc(n).startswith('앱 · app') or '案' in desc(n),'a with main dictionary',90)
+    key=button('a')
+    sent=time.monotonic()
+    tap(key)
+    find(lambda n:desc(n).startswith('앱 · app') or desc(n).startswith('안 · 案'),'a with main dictionary',90)
+    observed.append({'sequence':name, 'adb_and_uiautomator_upper_bound_ms':round((time.monotonic()-sent)*1000)})
+    print('VISIBLE',observed[-1],flush=True)
     screenshot(name)
     expander=button('展开候选')
     tap(expander)
@@ -152,4 +157,5 @@ clear_editor()
 shot_a('Android-optimized-a-first-query')
 shot_a('Android-optimized-a-repeat')
 shot_a('Android-optimized-a-repeat-again')
+(out/'capture-timing.json').write_text(json.dumps(observed,ensure_ascii=False,indent=2))
 (out/'device-version.txt').write_text(shell('getprop','ro.build.version.release')+'\n'+shell('dumpsys','package',pkg))
