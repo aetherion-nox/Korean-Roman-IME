@@ -81,18 +81,25 @@ else:
     raise RuntimeError('The focused editor did not deliver an IME key event')
 adb('logcat','-c')
 results={mode:{word:[] for word in cases} for mode in ('before','after')}
+mode_trial=0
 for trial in range(4):
     for i,word in enumerate(cases):
         for enabled in ((False,True) if (trial+i)%2==0 else (True,False)):
             mode='after' if enabled else 'before'
             expect=str(enabled).lower()
-            switch=shell('am','start','-W','--activity-single-top','--ez','combineBatches',expect,
-                         '-n',pkg+'/.PerfEditorActivity')
+            mode_trial+=1
+            switch=shell('am','start','-W','-n',pkg+'/.PerfEditorActivity',
+                         '--activity-single-top','--ez','combineBatches',expect,'--ei','modeTrial',str(mode_trial))
             if 'Error:' in switch:
                 raise RuntimeError(switch)
-            modes=[line for line in adb('logcat','-d','-s','RomanLatency:I','*:S').splitlines()
-                   if ': MODE|' in line]
-            if not modes or not modes[-1].endswith('MODE|'+expect):
+            expected=f'MODE|{expect}|{mode_trial}'
+            wait_mode=time.monotonic()+5
+            while time.monotonic()<wait_mode:
+                modes=[line for line in adb('logcat','-d','-s','RomanLatency:I','*:S').splitlines()
+                       if ': MODE|' in line]
+                if modes and modes[-1].endswith(expected): break
+                time.sleep(.07)
+            else:
                 raise RuntimeError('Benchmark flag did not switch: '+str(modes[-3:]))
             previous=max((seq for seq,_,_ in logs().keys()), default=-1)
             type_word(word)

@@ -58,7 +58,7 @@ public final class PerfEditorActivity extends Activity {
 
     private void configure(Intent intent) {
         RomanImeService.perfCombine = intent.getBooleanExtra("combineBatches", false);
-        Log.i("RomanLatency", "MODE|" + RomanImeService.perfCombine);
+        Log.i("RomanLatency", "MODE|" + RomanImeService.perfCombine + "|" + intent.getIntExtra("modeTrial", 0));
     }
 
     @Override public void onWindowFocusChanged(boolean focused) {
