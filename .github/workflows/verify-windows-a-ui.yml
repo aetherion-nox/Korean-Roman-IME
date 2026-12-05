@@ -1,0 +1,51 @@
+name: Verify Windows IME candidate UI for a
+on:
+  push:
+    branches: [qa/windows-a-ui-20261205]
+permissions:
+  contents: read
+jobs:
+  candidate-ui:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Download and verify the unmodified Windows release installer
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          $asset = 'Korean-Roman-IME-Windows-v1.0.5-x64-Setup.exe'
+          $url = 'https://github.com/aetherion-nox/Korean-Roman-IME/releases/download/windows-v1.0.5/'
+          curl.exe -fLsS --retry 3 -o "out/$asset" "$url$asset"
+          if ($LASTEXITCODE) { throw 'Installer download failed' }
+          curl.exe -fLsS --retry 3 -o "out/$asset.sha256" "$url$asset.sha256"
+          if ($LASTEXITCODE) { throw 'Checksum download failed' }
+          $expected = [regex]::Match((Get-Content "out/$asset.sha256" -Raw),'(?i)[a-f0-9]{64}').Value
+          $actual = (Get-FileHash "out/$asset" -Algorithm SHA256).Hash
+          if (!$expected -or $actual -ne $expected) { throw 'Installer hash mismatch' }
+          Write-Host "VERIFIED Windows v1.0.5 release SHA256=$actual"
+          $langs = Get-WinUserLanguageList
+          if ($langs.LanguageTag -notcontains 'ko-KR') {
+            $langs.Add('ko-KR')
+            Set-WinUserLanguageList $langs -Force
+          }
+          Start-Process "$env:windir/System32/ctfmon.exe"
+          $p = Start-Process (Resolve-Path "out/$asset").Path '/S' -PassThru
+          if (!$p.WaitForExit(120000) -or $p.ExitCode -ne 0) { throw 'Installer failed' }
+      - name: Type using the installed IME in an ordinary Chrome field
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out/screens | Out-Null
+          powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File qa/a-ui.ps1
+          if ($LASTEXITCODE -ne 0) { throw "Interactive test exit code $LASTEXITCODE" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: Windows-v1.0.5-a-candidates
+          path: out/screens
+          if-no-files-found: ignore
