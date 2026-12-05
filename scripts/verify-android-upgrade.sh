@@ -2,7 +2,17 @@
 set -euo pipefail
 
 version=${RELEASE_TAG:?}
-[[ "$version" == v1.1.0 ]]
+case "$version" in
+  v1.2.0)
+    previous_version=v1.1.0
+    previous_hash=ee6bec1d925154547c4d264c1d25d9d56827ffd6fb4f06f059dbfcb263b5aa3a
+    version_code=44 ;;
+  v1.1.0)
+    previous_version=v1.0.27
+    previous_hash=545859f5b59247093b3263e0aa8d89f6872619be6ab14adab25aed3916a44ed5
+    version_code=43 ;;
+  *) echo "No upgrade fixture configured for $version" >&2; exit 2 ;;
+esac
 sdk=${ANDROID_HOME:-${ANDROID_SDK_ROOT:?}}
 pkg=io.github.aetherionnox.koreanroman
 build_tools="$sdk/build-tools/35.0.0"
@@ -12,7 +22,7 @@ for apk in "$with" "$small"; do
   "$build_tools/apksigner" verify --print-certs "$apk" |
     grep -F 'certificate SHA-256 digest: 0688922a2916214cf5808430fa15182c0105ab6c2b053f21fa82319aea585337'
   "$build_tools/aapt" dump badging "$apk" | sed -n '1p' |
-    grep -F "package: name='$pkg' versionCode='43' versionName='1.1.0'"
+    grep -F "package: name='$pkg' versionCode='$version_code' versionName='${version#v}'"
 done
 python3 - "$with" "$small" <<'PY'
 import hashlib, sys
@@ -26,10 +36,10 @@ with ZipFile(sys.argv[1]) as bundled, ZipFile(sys.argv[2]) as small:
         assert bundled.read("assets/" + asset) == small.read("assets/" + asset)
 PY
 
-old="$RUNNER_TEMP/android-upgrade-v1.0.27.apk"
+old="$RUNNER_TEMP/android-upgrade-$previous_version.apk"
 curl -fsSL --retry 3 -o "$old" \
-  'https://github.com/aetherion-nox/Korean-Roman-IME/releases/download/v1.0.27/Korean-Roman-IME-v1.0.27-with-dictionary.apk'
-echo "545859f5b59247093b3263e0aa8d89f6872619be6ab14adab25aed3916a44ed5  $old" | sha256sum -c -
+  "https://github.com/aetherion-nox/Korean-Roman-IME/releases/download/$previous_version/Korean-Roman-IME-$previous_version-with-dictionary.apk"
+echo "$previous_hash  $old" | sha256sum -c -
 tools=$(find "$sdk/cmdline-tools" -path '*/bin/sdkmanager' | sort -V | tail -n 1)
 export ANDROID_USER_HOME="$RUNNER_TEMP/ime-release-avd-user"
 export ANDROID_EMULATOR_HOME="$ANDROID_USER_HOME"
@@ -64,7 +74,7 @@ for _ in $(seq 1 40); do
 done
 if [[ "$registered" != 1 ]]; then
   adb shell ime list -a -s --user "$user_id"
-  echo "Installed v1.0.27 IME did not register for Android user $user_id" >&2
+  echo "Installed $previous_version IME did not register for Android user $user_id" >&2
   exit 1
 fi
 adb shell ime enable --user "$user_id" "$service"
@@ -74,7 +84,7 @@ selected() {
 }
 [[ "$(selected)" == "$service" ]]
 adb install -r "$with"
-adb shell dumpsys package "$pkg" | grep -F 'versionName=1.1.0'
+adb shell dumpsys package "$pkg" | grep -F "versionName=${version#v}"
 # Give Android's package-added broadcast time to finish handling the upgrade.
 for _ in $(seq 1 15); do
   if [[ "$(selected)" == "$service" ]]; then break; fi
@@ -82,5 +92,5 @@ for _ in $(seq 1 15); do
 done
 [[ "$(selected)" == "$service" ]]
 adb install -r "$small"
-adb shell dumpsys package "$pkg" | grep -F 'versionName=1.1.0'
-echo 'ANDROID UPGRADE PASS: signed v1.0.27 -> signed v1.1.0, both flavors; IME selection retained'
+adb shell dumpsys package "$pkg" | grep -F "versionName=${version#v}"
+echo "ANDROID UPGRADE PASS: signed $previous_version -> signed $version, both flavors; IME selection retained"

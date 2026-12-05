@@ -66,7 +66,7 @@ jobs:
       - name: Fetch the same dictionary sources used by Android
         shell: bash
         env:
-          KOREAN_IME_CI_APK_DICTIONARY_FALLBACK: ${{ (github.event_name != 'workflow_dispatch' || !inputs.publish_windows) && '1' || '0' }}
+          KOREAN_IME_CI_APK_DICTIONARY_FALLBACK: ${{ (github.event_name == 'workflow_dispatch' && inputs.publish_windows || github.event_name == 'push' && github.ref == 'refs/heads/main' && github.event.head_commit.message == 'Publish Korean Roman IME v1.2.0') && '0' || '1' }}
         run: bash scripts/fetch-release-dictionaries.sh out/dictionaries
       - name: Package an offline installer
         run: |
@@ -91,7 +91,7 @@ jobs:
           name: windows-x64-installer
           path: out/Korean-Roman-IME-Windows-x64-Setup.exe
   publish-windows:
-    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && inputs.publish_windows
+    if: github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.publish_windows) || (github.event_name == 'push' && github.event.head_commit.message == 'Publish Korean Roman IME v1.2.0'))
     needs: [windows]
     runs-on: ubuntu-latest
     permissions:
@@ -110,6 +110,7 @@ jobs:
           WINDOWS_VERSION: ${{ needs.windows.outputs.version }}
         run: |
           set -euo pipefail
+          if [ "$GITHUB_EVENT_NAME" = push ]; then test "$WINDOWS_VERSION" = 1.2.0; fi
           tag="windows-v$WINDOWS_VERSION"
           cd dist
           file="Korean-Roman-IME-Windows-v$WINDOWS_VERSION-x64-Setup.exe"

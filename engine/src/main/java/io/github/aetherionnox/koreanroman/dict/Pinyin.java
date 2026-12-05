@@ -124,6 +124,44 @@ final class Pinyin {
         return scoped;
     }
 
+    // A cheap conservative test for an exact match. The real ranked spelling
+    // expansion below is still authoritative, including its existing variant cap.
+    boolean couldReadExactly(String origin, String roman) {
+        if (origin.startsWith("\uE000") || origin.endsWith("\uE000")) return false;
+        int syllables = origin.codePointCount(0, origin.length());
+        if (syllables > roman.length()) return false;
+        // Bound the exploratory recursion on unusual long/polyphonic origins.
+        if (syllables > 4) return true;
+        if (origin.length() == 1) {
+            String[] options = readingOptions(origin.charAt(0));
+            if (options != null) for (String option : options) if (roman.equals(option)) return true;
+            return false;
+        }
+        return couldReadExactly(origin, 0, roman, 0);
+    }
+
+    private boolean couldReadExactly(String origin, int hanja, String roman, int offset) {
+        if (hanja == origin.length()) return offset == roman.length();
+        if (offset >= roman.length()) return false;
+        int cp = origin.codePointAt(hanja), next = hanja + Character.charCount(cp);
+        String[] options = readingOptions(cp);
+        if (options != null) for (String option : options)
+            if (roman.startsWith(option, offset) && couldReadExactly(origin, next, roman, offset + option.length()))
+                return true;
+        return false;
+    }
+
+    private String[] readingOptions(int cp) {
+        String[] options = readings.get(cp);
+        if (options != null) return options;
+        String[] alternates = hanVariants.get(cp);
+        if (alternates != null) for (String alternate : alternates) {
+            options = readings.get(alternate.codePointAt(0));
+            if (options != null) break;
+        }
+        return options;
+    }
+
     List<String> readings(String hanja) {
         List<String> cached = readingsCache.get(hanja);
         if (cached != null) return cached;
@@ -131,20 +169,11 @@ final class Pinyin {
         variants.put("", 0);
         for (int cp : hanja.codePoints().toArray()) {
             if (Character.isWhitespace(cp)) continue;
-            String[] options = readings.get(cp);
-            if (options == null && !Origin.isHanja(cp)) continue;
+            if (!Origin.isHanja(cp) && readings.get(cp) == null) continue;
+            String[] options = readingOptions(cp);
             if (options == null) {
-                String[] alternates = hanVariants.get(cp);
-                if (alternates != null) {
-                    for (String alternate : alternates) {
-                        options = readings.get(alternate.codePointAt(0));
-                        if (options != null) break;
-                    }
-                }
-                if (options == null) {
-                    readingsCache.put(hanja, Collections.emptyList());
-                    return Collections.emptyList();
-                }
+                readingsCache.put(hanja, Collections.emptyList());
+                return Collections.emptyList();
             }
             variants = extend(variants, options, MAX_READINGS);
         }

@@ -1,5 +1,11 @@
 # Changelog
 
+## Android and Windows 1.2.0
+
+- Prioritize full dictionary-key matches over partial matches in the same tier, regardless of input channel.
+- Group candidates with the same Hangul reading inside each ranking band, while retaining the original source badges.
+- Keep literal input, direct transcription and existing mode-specific alternatives pinned.
+
 ## Android 1.1.0
 
 - Match short Roman input with the current shared engine, without changing ranking priorities or standalone Jamo mode.

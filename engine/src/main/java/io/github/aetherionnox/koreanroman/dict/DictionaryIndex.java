@@ -797,12 +797,17 @@ final class DictionaryIndex implements AutoCloseable {
         if (!needle.isEmpty()) inputs.add(new Key(source, needle));
     }
 
-    private record Ranked(Match match, int length, String spelling) {
+    private record Ranked(Match match, int length, String reading, String spelling) {
         private Candidate candidate() { return match.candidate(); }
     }
 
+    // Quality is channel-neutral. Group equal Hangul readings inside each quality
+    // band before resorting to origin script, which need not be the input script.
     private static final Comparator<Ranked> RANK = Comparator.comparingInt((Ranked r) -> r.match().quality().tier())
-            .thenComparingInt(Ranked::length).thenComparingInt(r -> r.match().quality().position())
+            .thenComparing(r -> r.match().quality().position() != 0)
+            .thenComparingInt(Ranked::length)
+            .thenComparingInt(r -> r.match().quality().position())
+            .thenComparing(Ranked::reading)
             .thenComparing(r -> r.candidate().entryId() == 0)
             .thenComparing(Ranked::spelling)
             .thenComparing(r -> r.candidate().entryId() >= 0).thenComparing(r -> r.candidate().word())
@@ -810,7 +815,7 @@ final class DictionaryIndex implements AutoCloseable {
             .thenComparingInt(r -> r.candidate().variant());
 
     /** A bounded top-K over the merged stream. An alias never consumes a second visible slot. */
-    private static final class RankedMatches {
+    static final class RankedMatches {
         private final TreeSet<Ranked> ordered = new TreeSet<>(RANK);
         private final Map<Appearance, Ranked> visible = new LinkedHashMap<>();
 
@@ -822,11 +827,15 @@ final class DictionaryIndex implements AutoCloseable {
             this.normalWords = normalWords;
         }
 
-        boolean canPlace(String word, int length, int tier) {
+        boolean canPlace(String word, int length, int tier, int position) {
             if (ordered.size() < limit || normalWords.contains(word)) return true;
             Ranked last = ordered.last();
-            return tier < last.match().quality().tier()
-                    || tier == last.match().quality().tier() && length <= last.length();
+            Quality cutoff = last.match().quality();
+            if (tier != cutoff.tier()) return tier < cutoff.tier();
+            boolean exact = position == 0, cutoffExact = cutoff.position() == 0;
+            if (exact != cutoffExact) return exact;
+            if (length != last.length()) return length < last.length();
+            return position <= cutoff.position();
         }
 
         void addSingleHanja(Candidate candidate, Source source) {
@@ -837,11 +846,12 @@ final class DictionaryIndex implements AutoCloseable {
         void add(Candidate candidate, int length, Quality quality, Source source) {
             Appearance appearance = new Appearance(candidate.word(), candidate.segments());
             Ranked previous = visible.get(appearance);
+            String reading = Pinyin.koreanKey(candidate.word()).toLowerCase(Locale.ROOT);
             String origin = candidate.origin();
-            String spelling = Pinyin.koreanKey(origin.isEmpty() ? candidate.word() : origin).toLowerCase(Locale.ROOT);
+            String spelling = origin.isEmpty() ? reading : Pinyin.koreanKey(origin).toLowerCase(Locale.ROOT);
             Map<Source, Quality> channels = new java.util.EnumMap<>(Source.class);
             if (source != null) channels.put(source, quality);
-            Ranked incoming = new Ranked(new Match(candidate, quality, channels), length, spelling);
+            Ranked incoming = new Ranked(new Match(candidate, quality, channels), length, reading, spelling);
             if (previous != null) {
                 Ranked first = RANK.compare(previous, incoming) <= 0 ? previous : incoming;
                 Ranked other = first == previous ? incoming : previous;
@@ -852,7 +862,7 @@ final class DictionaryIndex implements AutoCloseable {
                     representative = other.candidate();
                 previous.match().channels().forEach((key, value) ->
                         channels.merge(key, value, (a, b) -> a.compareTo(b) <= 0 ? a : b));
-                incoming = new Ranked(new Match(representative, first.match().quality(), channels), length, spelling);
+                incoming = new Ranked(new Match(representative, first.match().quality(), channels), length, reading, spelling);
                 ordered.remove(previous);
             }
             ordered.add(incoming);
@@ -895,7 +905,7 @@ final class DictionaryIndex implements AutoCloseable {
             while (c.moveToNext()) {
                 String surface = c.getString(2);
                 int length = syllables(surface);
-                if (!out.canPlace(surface, length, 0)) continue;
+                if (!out.canPlace(surface, length, 0, 0)) continue;
                 String definition = "来源词条：" + c.getString(4) + " · 词义属于完整词条：" + c.getString(8);
                 Candidate candidate = new Candidate(c.getLong(0), -c.getInt(1), surface, "",
                         c.getString(5), c.getString(6), c.getString(7), definition, c.getString(9),
@@ -982,10 +992,18 @@ final class DictionaryIndex implements AutoCloseable {
                     queryHanja(out, batch, Source.PINYIN, true, signal);
                     batch.clear();
                 }
-                // Every stored ideograph occupies one Hangul syllable in these aligned origins.
-                if (needle.edits() == 0 && !out.canPlace("", minimumSyllables, 0)) break;
+                // Every aligned ideograph contributes at least one pinyin letter.
+                // Longer origins cannot be exact and may use the prefix cutoff.
+                // We traverse nondecreasing origin length, so this bound is monotonic.
+                int bestPosition = minimumSyllables > text.length() ? 1 : 0;
+                if (needle.edits() == 0 && !out.canPlace("", minimumSyllables, 0, bestPosition)) break;
                 previousLength = minimumSyllables;
                 String key = c.getString(0);
+                boolean needExact = exactOnly || needle.edits() == 0
+                        && !out.canPlace("", minimumSyllables, 0, 1);
+                // Skip costly transcription permutations for keys that could
+                // only improve the list via an exact match but cannot form one.
+                if (needExact && !pinyinData.couldReadExactly(key, text)) continue;
                 int best = 4;
                 for (String spelling : pinyinData.scopedReadings(key)) {
                     int offset = spelling.indexOf(text);
@@ -1067,7 +1085,7 @@ final class DictionaryIndex implements AutoCloseable {
                 if (signal != null) signal.throwIfCanceled();
                 String word = c.getString(2);
                 int length = syllables(word), quality = c.getInt(10);
-                if (!out.canPlace(word, length, quality / 4)) continue;
+                if (!out.canPlace(word, length, quality / 4, quality % 4)) continue;
                 if (inflectionKey != null && !PackedInflections.matches(c.getBlob(13), inflectionKey)) continue;
                 List<Origin.Segment> segments = decodeSegments(c.getString(9));
                 if (verifyPinyinOrigin && !matchesPinyinOrigin(word, segments, c.getString(13))) continue;
