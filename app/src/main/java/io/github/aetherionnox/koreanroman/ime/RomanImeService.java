@@ -46,7 +46,6 @@ public final class RomanImeService extends InputMethodService {
     private static final int MAX_PENDING = 160;
     private static final int TYPE_LOOKUP_MS = 32;
     private static final int DELETE_LOOKUP_MS = 90;
-    private static final int NORMAL_FALLBACK_MS = 24;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService reads = Executors.newSingleThreadExecutor();
     private final ArrayDeque<String> deferred = new ArrayDeque<>();
@@ -441,7 +440,6 @@ public final class RomanImeService extends InputMethodService {
             boolean fuzzyEnabled = request.fuzzy.enabled(FuzzyConfig.MASTER);
             var finalReady = new java.util.concurrent.atomic.AtomicBoolean();
             if (fuzzyEnabled) {
-                long deadline = android.os.SystemClock.uptimeMillis() + NORMAL_FALLBACK_MS;
                 boolean deferNormal = usefulPreview;
                 main.post(() -> {
                     if (!currentLookup(request, signal)) return;
@@ -450,9 +448,9 @@ public final class RomanImeService extends InputMethodService {
                     normalForCommit = normal;
                     normalCommitRevision = request.revision;
                     if (!deferNormal && !normal.isEmpty() && !finalReady.get()) {
-                        main.postAtTime(() -> {
-                            if (!finalReady.get() && currentLookup(request, signal)) apply.accept(normal);
-                        }, deadline);
+                        // Without a relevant preview, never make the first
+                        // usable ordinary matches wait for fuzzy lookup.
+                        apply.accept(normal);
                     }
                 });
             }
