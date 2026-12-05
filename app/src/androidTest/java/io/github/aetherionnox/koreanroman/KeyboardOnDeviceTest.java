@@ -201,10 +201,13 @@ public final class KeyboardOnDeviceTest {
         require(By.descStartsWith("jingji"));
         tap(By.desc("展开候选"));
         int panelHeaderBottom = require(By.text("候选")).getVisibleBounds().bottom;
-        UiObject2 expandedEconomy = device.findObjects(By.descStartsWith("경제 · 經濟")).stream()
-                .filter(view -> view.getVisibleBounds().top >= panelHeaderBottom).findFirst().orElse(null);
-        assertNotNull(expandedEconomy);
-        expandedEconomy.click();
+        AtomicReference<UiObject2> expandedEconomy = new AtomicReference<>();
+        Fixtures.await("complete economy candidate in expanded panel", 15_000, () -> {
+            expandedEconomy.set(device.findObjects(By.descStartsWith("경제 · 經濟")).stream()
+                    .filter(view -> view.getVisibleBounds().top >= panelHeaderBottom).findFirst().orElse(null));
+            return expandedEconomy.get() != null;
+        });
+        expandedEconomy.get().click();
         expect("경제");
         clear();
         keys("jingji");
