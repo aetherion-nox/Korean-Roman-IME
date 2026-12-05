@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   publish:
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Publish Korean Roman IME v1.2.0')
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'workflow_dispatch' || github.event.head_commit.message == 'Publish Korean Roman IME Android v1.2.1')
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -60,11 +60,11 @@ jobs:
           version=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" |
             sed -n "s/^package:.*versionName='\([^']*\)'.*/\1/p")
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
-          if [ "$GITHUB_EVENT_NAME" = push ]; then test "$version" = 1.2.0; fi
+          if [ "$GITHUB_EVENT_NAME" = push ]; then test "$version" = 1.2.1; fi
           bash scripts/package-android-release.sh "$apk" out/dictionaries "$keys" dist "$version"
           printf 'tag=v%s\n' "$version" >> "$GITHUB_OUTPUT"
       - name: Verify both signed variants and test in-place Android upgrade
-        if: steps.sign.outputs.tag == 'v1.2.0' || steps.sign.outputs.tag == 'v1.1.0'
+        if: steps.sign.outputs.tag == 'v1.2.1' || steps.sign.outputs.tag == 'v1.2.0' || steps.sign.outputs.tag == 'v1.1.0'
         env:
           RELEASE_TAG: ${{ steps.sign.outputs.tag }}
         run: bash scripts/verify-android-upgrade.sh

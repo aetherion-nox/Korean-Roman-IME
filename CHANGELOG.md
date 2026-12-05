@@ -1,5 +1,11 @@
 # Changelog
 
+## Android 1.2.1
+
+- Show the expanded candidate panel as one complete list while keeping the compact strip responsive.
+- Show direct input feedback before a cold dictionary lookup and avoid refreshing every letter key when composition starts or ends.
+- Candidate ranking, dictionary formats and Windows are unchanged.
+
 ## Android and Windows 1.2.0
 
 - Prioritize full dictionary-key matches over partial matches in the same tier, regardless of input channel.
