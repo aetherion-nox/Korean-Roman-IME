@@ -50,6 +50,7 @@ public final class RomanImeService extends InputMethodService {
     private final ExecutorService reads = Executors.newSingleThreadExecutor();
     private final ArrayDeque<String> deferred = new ArrayDeque<>();
     private final StringBuilder raw = new StringBuilder();
+    private final CompletedCandidateLookups completedLookups = new CompletedCandidateLookups();
     private Prefs prefs;
     private FuzzyConfig fuzzyConfig;
     private DictionaryStore dictionary;
@@ -93,7 +94,11 @@ public final class RomanImeService extends InputMethodService {
             };
 
     private record Request(String text, Romanizer.Scheme scheme, boolean roman, boolean pinyin,
-                           boolean loan, boolean japanese, long revision, long generation, FuzzyConfig fuzzy, boolean directCodas) {}
+                           boolean loan, boolean japanese, long revision, long generation, FuzzyConfig fuzzy, boolean directCodas) {
+        CompletedCandidateLookups.Key cacheKey() {
+            return new CompletedCandidateLookups.Key(text, scheme, roman, pinyin, loan, japanese, fuzzy, directCodas);
+        }
+    }
 
     @Override public void onCreate() {
         super.onCreate();
@@ -319,25 +324,38 @@ public final class RomanImeService extends InputMethodService {
                 : roman ? Romanizer.compose(spelling, prefs.scheme(), prefs.codaMode()) : "";
         InputConnection input = getCurrentInputConnection();
         if (input != null) input.setComposingText(mechanical.isEmpty() ? spelling : mechanical, 1);
+        Request request = request();
+        if (applyCompletedLookup(request)) return;
         if (!prefs.flag("strict", false) && !jamo && !english && !protectedField) {
             hits = dictionary.findFastHanja(spelling, prefs.flag("pinyin", true));
         }
         display();
-        scheduleLookup(lookupDelay);
+        scheduleLookup(request, lookupDelay);
     }
 
     private void scheduleLookup() {
-        scheduleLookup(TYPE_LOOKUP_MS);
+        Request request = request();
+        if (!applyCompletedLookup(request)) scheduleLookup(request, TYPE_LOOKUP_MS);
     }
 
-    private void scheduleLookup(int delayMillis) {
-        Request request = request();
+    private boolean applyCompletedLookup(Request request) {
+        if (request == null) return false;
+        List<DictionaryStore.Hit> cached = completedLookups.get(request.cacheKey(), request.revision,
+                dictionary.state(), dictionary.isBusy());
+        if (cached == null) return false;
+        applyLookup(request, cached);
+        return true;
+    }
+
+    private void applyLookup(Request request, List<DictionaryStore.Hit> found) {
+        hits = found;
+        hitRevision = request.revision;
+        display();
+    }
+
+    private void scheduleLookup(Request request, int delayMillis) {
         if (request == null) return;
-        lookup = () -> search(request, false, found -> {
-            hits = found;
-            hitRevision = request.revision;
-            display();
-        });
+        lookup = () -> search(request, false, found -> applyLookup(request, found));
         main.postDelayed(lookup, delayMillis);
     }
 
@@ -376,25 +394,40 @@ public final class RomanImeService extends InputMethodService {
                 });
             }
             List<DictionaryStore.Hit> result;
+            boolean normalSucceeded = true;
             try {
                 result = dictionary.find(request.text, request.scheme, request.roman, request.pinyin,
                         request.loan, request.japanese, exactOnly, request.revision, request.fuzzy, signal, request.directCodas);
             } catch (RuntimeException unavailable) {
+                if (signal.isCanceled()) return;
                 android.util.Log.w("RomanIME", "Normal dictionary lookup failed", unavailable);
                 result = fast;
+                normalSucceeded = false;
             }
             List<DictionaryStore.Hit> normal = result;
             postResults(request, signal, apply, normal, false);
-            if (exactOnly || signal.isCanceled() || !request.fuzzy.enabled(FuzzyConfig.MASTER)
-                    || request.generation != generation) return;
+            if (exactOnly || signal.isCanceled() || request.generation != generation) return;
+            if (!request.fuzzy.enabled(FuzzyConfig.MASTER)) {
+                if (normalSucceeded) rememberComplete(request, signal, normal);
+                return;
+            }
             try {
                 List<DictionaryStore.Hit> combined = dictionary.findFuzzy(request.text, request.scheme, request.roman,
                         request.pinyin, request.loan, request.japanese, request.revision, request.fuzzy, normal, signal);
-                if (combined.isEmpty() || combined.equals(normal) || signal.isCanceled()) return;
-                postResults(request, signal, apply, combined, true);
+                if (signal.isCanceled()) return;
+                boolean changed = !combined.isEmpty() && !combined.equals(normal);
+                if (changed) postResults(request, signal, apply, combined, true);
+                if (normalSucceeded) rememberComplete(request, signal, changed ? combined : normal);
             } catch (RuntimeException unavailable) {
                 // A cancelled or unavailable fuzzy query leaves the normal results in place.
             }
+        });
+    }
+
+    private void rememberComplete(Request request, CancellationSignal signal, List<DictionaryStore.Hit> result) {
+        main.post(() -> {
+            if (request.generation != generation || signal.isCanceled()) return;
+            completedLookups.put(request.cacheKey(), request.revision, dictionary.state(), dictionary.isBusy(), result);
         });
     }
 
