@@ -59,7 +59,7 @@ jobs:
         run: |
           cmake -S windows -B out/native -A x64
           cmake --build out/native --config Release
-          ctest --test-dir out/native -C Release --output-on-failure
+          ctest --test-dir out/native -C Release --verbose --output-on-failure
           cmake --install out/native --config Release --prefix out/bin
           cmake -S windows -B out/native32 -A Win32
           cmake --build out/native32 --config Release --target KoreanRomanTIP KoreanRomanKeyTest
@@ -119,3 +119,57 @@ jobs:
           cp ../docs/windows-release-notes.md release-notes.md
           gh release create "$tag" "$file" "$file.sha256" --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" --title "Windows v$WINDOWS_VERSION" --notes-file release-notes.md --latest=false
+
+  benchmark-windows:
+    if: github.ref == 'refs/heads/qa/ime-reaction-latency-20261205'
+    needs: [windows]
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [baseline, candidate]
+    runs-on: windows-latest
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - if: matrix.build == 'candidate'
+        uses: actions/download-artifact@v4
+        with:
+          name: windows-x64-installer
+          path: out/installer
+      - name: Install chosen IME and measure real WPF text and native candidate window
+        env:
+          BENCHMARK_BUILD: ${{ matrix.build }}
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out/latency | Out-Null
+          $langs = Get-WinUserLanguageList
+          if ($langs.LanguageTag -notcontains 'ko-KR') {
+            $langs.Add('ko-KR')
+            Set-WinUserLanguageList $langs -Force
+          }
+          Start-Process "$env:windir/System32/ctfmon.exe"
+          if ($env:BENCHMARK_BUILD -eq 'baseline') {
+            New-Item -ItemType Directory -Force out/installer | Out-Null
+            $file = 'out/installer/Korean-Roman-IME-Windows-x64-Setup.exe'
+            $asset = 'https://github.com/aetherion-nox/Korean-Roman-IME/releases/download/windows-v1.2.0/Korean-Roman-IME-Windows-v1.2.0-x64-Setup.exe'
+            curl.exe -fLsS --retry 2 -o $file $asset
+            if ($LASTEXITCODE) { throw 'Baseline download failed' }
+            curl.exe -fLsS --retry 2 -o "$file.sha256" "$asset.sha256"
+            if ($LASTEXITCODE) { throw 'Baseline digest download failed' }
+            $expected = [regex]::Match((Get-Content "$file.sha256" -Raw),'(?i)[a-f0-9]{64}').Value
+            if (!$expected -or (Get-FileHash $file).Hash -ne $expected) { throw 'Baseline digest mismatch' }
+          }
+          $installer = (Resolve-Path 'out/installer/Korean-Roman-IME-Windows-x64-Setup.exe').Path
+          $p = Start-Process $installer '/S' -PassThru
+          if (!$p.WaitForExit(120000) -or $p.ExitCode -ne 0) { throw 'Installer failed' }
+          powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File qa/measure-windows-latency.ps1
+          if ($LASTEXITCODE) { throw "Keyboard samples failed ($LASTEXITCODE)" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-real-typing-${{ matrix.build }}
+          path: out/latency
+          if-no-files-found: warn
+          retention-days: 7

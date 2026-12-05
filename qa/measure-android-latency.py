@@ -1,0 +1,73 @@
+import json
+import re
+import statistics
+import subprocess
+import sys
+import time
+from pathlib import Path
+
+pkg = 'io.github.aetherionnox.koreanroman'
+service = pkg + '/.ime.RomanImeService'
+cases = ('eu','de','hanguk','jingji','computer')
+
+def adb(*args, limit=40):
+    return subprocess.check_output(['adb',*args],timeout=limit).decode('utf-8','replace').strip()
+def shell(*args, limit=40):
+    return adb('shell',*args,limit=limit)
+def key(*names):
+    return shell('input','keyevent',*names)
+def logs():
+    text = adb('logcat','-d','-s','RomanLatency:I','*:S')
+    samples = {}
+    for phase, seq, word, ms, ready in re.findall(r'(COMPOSE|QUERY|FIRST_DICTIONARY)\|(\d+)\|([a-z]+)\|([0-9.Ee+\-]+)\|(true|false)',text):
+        samples.setdefault((int(seq),word,ready),{})[phase] = float(ms)
+    return samples
+
+def launch():
+    shell('wm','size','900x1600')
+    shell('wm','density','360')
+    shell('settings','put','secure','show_ime_with_hard_keyboard','1')
+    shell('settings','put','global','window_animation_scale','0')
+    shell('settings','put','global','transition_animation_scale','0')
+    shell('settings','put','global','animator_duration_scale','0')
+    shell('am','start','-W','-n',pkg+'/.SettingsActivity')
+    user = shell('am','get-current-user')
+    for _ in range(45):
+        if service in shell('ime','list','-a','-s','--user',user).splitlines(): break
+        time.sleep(1)
+    else: raise RuntimeError('Test IME did not register')
+    shell('ime','enable','--user',user,service)
+    shell('ime','set','--user',user,service)
+    shell('input','tap','365','650')
+    time.sleep(1)
+
+def type_word(word):
+    key('KEYCODE_ESCAPE')
+    key(*('KEYCODE_'+c.upper() for c in word))
+
+launch()
+deadline=time.monotonic()+160
+while time.monotonic()<deadline:
+    type_word('han')
+    time.sleep(.7)
+    if any(w=='han' and ready=='true' and 'COMPOSE' in s for (_,w,ready),s in logs().items()):break
+else:
+    raise RuntimeError('Full dictionary or editable field never ready')
+adb('logcat','-c')
+for _ in range(4):
+    for word in cases:
+        type_word(word)
+        time.sleep(.3)
+key('KEYCODE_ESCAPE')
+samples = logs()
+out={}
+for word in cases:
+    matched=[s for (_,w,ready),s in samples.items() if w==word and ready=='true']
+    if len(matched)<3:
+        raise RuntimeError(f'Missing real keyboard samples for {word}: {matched}')
+    out[word]={}
+    for phase in ('COMPOSE','QUERY','FIRST_DICTIONARY'):
+        times=[s[phase] for s in matched if phase in s]
+        out[word][phase]={'n':len(times),'median_ms':round(statistics.median(times),3) if times else None}
+    print(word,out[word],flush=True)
+Path(sys.argv[1]).write_text(json.dumps(out,indent=2))
