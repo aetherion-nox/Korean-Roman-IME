@@ -304,7 +304,7 @@ public final class DictionaryStore implements AutoCloseable {
     public List<Hit> previewRomanExact(String raw, long revision) {
         State current = status;
         RomanPreview preview = shortRomanPreview;
-        if (raw.length() > 3 || current.basicOnly()
+        if (raw.length() > 5 || current.basicOnly()
                 || current.revision() != preview.revision() || current.revision() + customRevision != revision)
             return List.of();
         for (int i = 0; i < raw.length(); i++) {

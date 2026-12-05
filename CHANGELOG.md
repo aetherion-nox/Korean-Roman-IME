@@ -1,5 +1,11 @@
 # Changelog
 
+## Android 1.2.3-beta.2
+
+- Expand in-memory exact Korean romanization preview from 1–3 letters to 1–5 letters (up to 4096 keys) so more short inputs show candidates immediately.
+- Delay the fuzzy pass by ~48 ms after exact results are posted, giving the candidate strip a head start without changing intended final ranking or any features.
+- Independent experiment based on official Android 1.2.2, not beta.1. Windows unchanged.
+
 ## Android 1.2.2
 
 - Precompute short exact Korean romanization previews when opening or building the Android dictionary. Complete searches keep the existing ranking.

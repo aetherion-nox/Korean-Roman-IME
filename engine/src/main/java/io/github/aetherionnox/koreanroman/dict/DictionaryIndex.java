@@ -725,7 +725,7 @@ final class DictionaryIndex implements AutoCloseable {
         Map<String, List<Match>> preview = new LinkedHashMap<>();
         String sql = MATCH_FIELDS + ",m.key" + MATCH_JOIN.replace("FROM matched m",
                 "FROM (SELECT entry,variant,kind,key,0 AS quality FROM lookup"
-                + " WHERE kind IN (0,1) AND length(key) BETWEEN 1 AND 3"
+                + " WHERE kind IN (0,1) AND length(key) BETWEEN 1 AND 5"
                 + " AND key NOT GLOB '*[^a-z]*') m")
                 + " ORDER BY length(m.key),m.key,m.entry,m.variant,m.kind";
         try (Cursor c = db.rawQuery(sql, null)) {
@@ -735,7 +735,7 @@ final class DictionaryIndex implements AutoCloseable {
                 String next = c.getString(13);
                 if (!next.equals(key)) {
                     if (!key.isEmpty()) preview.put(key, group.matches());
-                    if (preview.size() == 1024) return preview;
+                    if (preview.size() == 4096) return preview;
                     key = next;
                     group = new RankedMatches(8, Set.of());
                 }

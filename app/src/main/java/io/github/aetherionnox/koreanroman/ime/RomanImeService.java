@@ -429,6 +429,10 @@ public final class RomanImeService extends InputMethodService {
             List<DictionaryStore.Hit> normal = result;
             postResults(request, signal, apply, normal, false);
             if (exactOnly || signal.isCanceled() || request.generation != generation) return;
+            // Give the exact results a short head start so the candidate strip can appear
+            // before the more expensive fuzzy pass. Functionality and final order are unchanged.
+            try { Thread.sleep(48); } catch (InterruptedException ignored) { Thread.currentThread().interrupt(); }
+            if (signal.isCanceled() || request.generation != generation) return;
             try {
                 if (!request.fuzzy.enabled(FuzzyConfig.MASTER)) {
                     if (normalSucceeded) rememberComplete(request, signal, normal);
