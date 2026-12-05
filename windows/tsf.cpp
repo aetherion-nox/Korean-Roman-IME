@@ -168,6 +168,7 @@ struct Worker {
     std::condition_variable_any ready;
     std::optional<Request> pending;
     std::optional<std::pair<Request, std::optional<Reply>>> answer;
+    std::stop_source active;
     std::jthread thread;
 #ifdef KOREAN_ROMAN_SEARCH_RPC
     bool restrictedSearch = false;
@@ -178,27 +179,30 @@ struct Worker {
         restrictedSearch = search::isSearchPackage();
 #endif
         thread = std::jthread([this, window](std::stop_token stop) {
-            const auto query = [&](const Request& request) {
-                if (stop.stop_requested()) return std::optional<Reply>{};
+            const auto query = [&](const Request& request, std::stop_token ticket) {
+                if (stop.stop_requested() || ticket.stop_requested()) return std::optional<Reply>{};
 #ifdef KOREAN_ROMAN_SEARCH_RPC
                 if (restrictedSearch) return search::query(request);
 #endif
-                return AskBroker(module, request, stop);
+                return AskBroker(module, request, ticket);
             };
             while (!stop.stop_requested()) {
                 Request request;
+                std::stop_token ticket;
                 {
                     std::unique_lock lock(mutex);
                     if (!ready.wait(lock, stop, [this] { return pending.has_value(); })) return;
                     request = std::move(*pending);
                     pending.reset();
+                    active = std::stop_source{};
+                    ticket = active.get_token();
                 }
                 if (request.operation == 1 && !request.text.empty()) {
                     auto immediate = request;
                     immediate.operation = 4;
                     std::optional<Reply> composed;
-                    try { composed = query(immediate); } catch (...) { }
-                    if (composed && !stop.stop_requested()) {
+                    try { composed = query(immediate, ticket); } catch (...) { }
+                    if (composed && !stop.stop_requested() && !ticket.stop_requested()) {
                         {
                             std::scoped_lock lock(mutex);
                             answer.emplace(std::move(immediate), std::move(composed));
@@ -206,13 +210,14 @@ struct Worker {
                         PostMessageW(window, ResponseMessage, 0, 0);
                     }
                     std::scoped_lock lock(mutex);
-                    if (pending) continue;
+                    if (pending || ticket.stop_requested()) continue;
                 }
                 std::optional<Reply> reply;
-                try { reply = query(request); } catch (...) { }
+                try { reply = query(request, ticket); } catch (...) { }
                 if (stop.stop_requested()) return;
                 {
                     std::scoped_lock lock(mutex);
+                    if (pending || ticket.stop_requested()) continue;
                     answer.emplace(std::move(request), std::move(reply));
                 }
                 PostMessageW(window, ResponseMessage, 0, 0);
@@ -221,8 +226,13 @@ struct Worker {
     }
 
     void send(Request request) {
-        std::scoped_lock lock(mutex);
+        std::unique_lock lock(mutex);
+        // An obsolete full-dictionary reply must not delay composition for
+        // the next physical key. AskBroker wakes any blocked receive.
+        auto previous = active;
         pending = std::move(request);
+        lock.unlock();
+        previous.request_stop();
         ready.notify_one();
     }
 
@@ -234,6 +244,10 @@ struct Worker {
     void stop() {
         if (!thread.joinable()) return;
         thread.request_stop();
+        std::unique_lock lock(mutex);
+        auto previous = active;
+        lock.unlock();
+        previous.request_stop();
 #ifdef KOREAN_ROMAN_SEARCH_RPC
         if (restrictedSearch) RpcCancelThreadEx(thread.native_handle(), 0);
 #endif

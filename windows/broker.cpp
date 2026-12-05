@@ -2,6 +2,9 @@
 #include <ws2tcpip.h>
 #include <shlobj.h>
 #include "broker.h"
+#include "broker-socket-cancellation.h"
+#include <condition_variable>
+#include <mutex>
 
 #include <algorithm>
 #include <chrono>
@@ -118,7 +121,9 @@ bool GetString(SOCKET socket, std::wstring& result) {
                                result.data(), length) == length;
 }
 
-std::optional<Reply> Exchange(const std::filesystem::path& user, const Request& request, bool legacy = false, bool* connected = nullptr) {
+std::optional<Reply> Exchange(const std::filesystem::path& user, const Request& request, bool legacy = false,
+                              bool* connected = nullptr, std::stop_token stop = {}) {
+    if (stop.stop_requested()) return std::nullopt;
     unsigned port = 0;
     std::string token;
     std::ifstream endpoint(user / L"engine.endpoint");
@@ -144,6 +149,8 @@ std::optional<Reply> Exchange(const std::filesystem::path& user, const Request& 
     if (connect(socket.handle, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0)
         return std::nullopt;
     if (connected) *connected = true;
+    std::stop_callback cancel(stop, ime::ShutdownSocket{socket.handle});
+    if (stop.stop_requested()) return std::nullopt;
     if (!PutInt(socket.handle, 1) || !PutString(socket.handle, token) || !PutInt(socket.handle, request.operation))
         return std::nullopt;
     if (request.operation != 3 && request.operation != 5 && request.operation != 7
@@ -273,21 +280,29 @@ std::optional<Reply> AskBroker(HMODULE module, const Request& request, std::stop
     auto installation = ActivePayload(module);
     if (user.empty() || installation.empty()) return std::nullopt;
     bool connected = false;
-    if (auto result = Exchange(user, request, false, &connected)) return result;
+    if (auto result = Exchange(user, request, false, &connected, stop)) return result;
     if (connected || request.operation == 5 || stop.stop_requested()) return std::nullopt;
     Request shutdown;
     shutdown.operation = 5;
-    if (Exchange(user, shutdown, true)) {
+    if (Exchange(user, shutdown, true, nullptr, stop)) {
         // The old engine acknowledges before releasing its per-user lock.
         for (int i = 0; i < 40 && std::filesystem::exists(user / L"engine.endpoint") && !stop.stop_requested(); ++i)
             std::this_thread::sleep_for(50ms);
         std::this_thread::sleep_for(200ms);
     }
-    if (!StartEngine(installation, user)) return std::nullopt;
-    for (int i = 0; i < 60 && !stop.stop_requested(); ++i) {
-        std::this_thread::sleep_for(100ms);
-        if (auto result = Exchange(user, request, false, &connected)) return result;
+    if (stop.stop_requested() || !StartEngine(installation, user)) return std::nullopt;
+    const auto started = std::chrono::steady_clock::now();
+    std::condition_variable_any wake;
+    std::mutex mutex;
+    std::unique_lock lock(mutex);
+    for (;;) {
+        if (stop.stop_requested()) return std::nullopt;
+        if (auto result = Exchange(user, request, false, &connected, stop)) return result;
         if (connected) return std::nullopt;
+        const auto elapsed = std::chrono::steady_clock::now() - started;
+        if (elapsed >= 6s) break;
+        // Discover a freshly ready endpoint promptly, without busy-waiting.
+        wake.wait_for(lock, stop, elapsed < 600ms ? 8ms : 100ms, [] { return false; });
     }
     return std::nullopt;
 }

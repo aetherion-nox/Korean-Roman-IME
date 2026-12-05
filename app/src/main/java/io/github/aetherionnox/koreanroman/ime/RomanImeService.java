@@ -44,8 +44,6 @@ import java.util.function.Consumer;
 
 public final class RomanImeService extends InputMethodService {
     private static final int MAX_PENDING = 160;
-    private static final int TYPE_LOOKUP_MS = 32;
-    private static final int DELETE_LOOKUP_MS = 90;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService reads = Executors.newSingleThreadExecutor();
     private final ArrayDeque<String> deferred = new ArrayDeque<>();
@@ -278,7 +276,7 @@ public final class RomanImeService extends InputMethodService {
             if (raw.length() == 0) {
                 input.commitText("", 1);
                 reset();
-            } else refresh(DELETE_LOOKUP_MS);
+            } else refresh();
             return;
         }
         if (!protectedField) {
@@ -312,10 +310,6 @@ public final class RomanImeService extends InputMethodService {
     }
 
     private void refresh() {
-        refresh(TYPE_LOOKUP_MS);
-    }
-
-    private void refresh(int lookupDelay) {
         invalidate();
         String spelling = raw.toString();
         boolean jamo = !pastedWord && prefs.flag("jamo", false);
@@ -330,12 +324,12 @@ public final class RomanImeService extends InputMethodService {
             hits = dictionary.findFastHanja(spelling, prefs.flag("pinyin", true));
         }
         display();
-        scheduleLookup(request, lookupDelay);
+        scheduleLookup(request);
     }
 
     private void scheduleLookup() {
         Request request = request();
-        if (!applyCompletedLookup(request)) scheduleLookup(request, TYPE_LOOKUP_MS);
+        if (!applyCompletedLookup(request)) scheduleLookup(request);
     }
 
     private boolean applyCompletedLookup(Request request) {
@@ -353,10 +347,13 @@ public final class RomanImeService extends InputMethodService {
         display();
     }
 
-    private void scheduleLookup(Request request, int delayMillis) {
+    private void scheduleLookup(Request request) {
         if (request == null) return;
         lookup = () -> search(request, false, found -> applyLookup(request, found));
-        main.postDelayed(lookup, delayMillis);
+        // Coalesce edits already queued on this main-loop turn, without
+        // forcing every new query (especially Backspace) to wait 32–90 ms.
+        // invalidate() cancels work that is already running.
+        main.post(lookup);
     }
 
     private Request request() {
