@@ -678,7 +678,7 @@ final class KeyboardView extends LinearLayout {
                 expandedResultsPending = false;
                 // Never move the choices already available under the user's
                 // finger. Add the finished lookup's remaining results once,
-                // as new rows below the original snapshot.
+                // using any free slots after the original snapshot.
                 List<Candidate> remaining = new ArrayList<>();
                 for (Candidate item : items)
                     if (!expandedInitialKeys.contains(PanelCandidateKey.of(item))) remaining.add(item);
@@ -737,15 +737,18 @@ final class KeyboardView extends LinearLayout {
     private void appendCandidateRows(LinearLayout stack, List<Candidate> items, boolean highlightFirst) {
         if (items.isEmpty()) return;
         int available = Math.max(1, keys.getWidth() - 2 * dp(6) - dp(7));
-        LinearLayout line = candidateRow();
-        int used = 0;
+        int divider = dp(7);
+        LinearLayout line = stack.getChildCount() == 0 ? candidateRow()
+                : (LinearLayout) stack.getChildAt(stack.getChildCount() - 1);
+        int used = Math.max(0, line.getChildCount() - 1) * divider;
+        for (int i = 0; i < line.getChildCount(); i++)
+            used += line.getChildAt(i).getLayoutParams().width;
         for (int i = 0; i < items.size(); i++) {
             RubyView tile = candidateTile(items.get(i), highlightFirst && i == 0);
             tile.measure(MeasureSpec.UNSPECIFIED, MeasureSpec.UNSPECIFIED);
             int width = Math.min(tile.getMeasuredWidth(), available);
-            int gap = line.getChildCount() == 0 ? 0 : dp(7);
-            if (used + gap + width > available) {
-                stack.addView(line, new LayoutParams(LayoutParams.MATCH_PARENT, RubyView.rowHeight(getContext())));
+            int gap = line.getChildCount() == 0 ? 0 : divider;
+            if (line.getChildCount() > 0 && used + gap + width > available) {
                 line = candidateRow();
                 used = 0;
                 gap = 0;
@@ -757,10 +760,11 @@ final class KeyboardView extends LinearLayout {
                 scroll.addView(tile, new FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT));
                 cell = scroll;
             }
+            if (line.getParent() == null)
+                stack.addView(line, new LayoutParams(LayoutParams.MATCH_PARENT, RubyView.rowHeight(getContext())));
             line.addView(cell, new LayoutParams(width, LayoutParams.MATCH_PARENT));
             used += gap + width;
         }
-        stack.addView(line, new LayoutParams(LayoutParams.MATCH_PARENT, RubyView.rowHeight(getContext())));
     }
 
     @Override public boolean dispatchTouchEvent(MotionEvent event) {

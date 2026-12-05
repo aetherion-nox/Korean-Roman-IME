@@ -84,9 +84,9 @@ public final class RubyOnDeviceTest {
             KeyboardView keyboard = new KeyboardView(instrumentation.getTargetContext(), action -> {}, offset -> {});
             FrameLayout keys = (FrameLayout) keyboard.getChildAt(1);
             keyboard.setRawInput("a");
-            keyboard.measure(View.MeasureSpec.makeMeasureSpec(900, View.MeasureSpec.EXACTLY),
+            keyboard.measure(View.MeasureSpec.makeMeasureSpec(1800, View.MeasureSpec.EXACTLY),
                     View.MeasureSpec.makeMeasureSpec(0, View.MeasureSpec.UNSPECIFIED));
-            keyboard.layout(0, 0, 900, keyboard.getMeasuredHeight());
+            keyboard.layout(0, 0, 1800, keyboard.getMeasuredHeight());
 
             Candidate first = Candidate.plain("아"), raw = Candidate.plain("a");
             Candidate early = candidate("암", "癌"), normal = candidate("암", "巖");
@@ -112,14 +112,18 @@ public final class RubyOnDeviceTest {
 
             var enriched = new Candidate(123, early.variant(), early.word(), early.pos(), early.homonym(),
                     early.targetCode(), early.language(), "Full entry metadata", early.nativeStatus(), early.segments());
-            List<Candidate> all = List.of(first, raw, normal, enriched, fuzzy);
+            Candidate wide = Candidate.plain("가".repeat(180));
+            List<Candidate> all = List.of(first, raw, normal, enriched, fuzzy, wide);
             keyboard.setCandidates(all, chosen::add, chosen::add, c -> 0, true);
             assertSame(opened, keys.getChildAt(1));
             assertSame(firstRow, rows.getChildAt(0));
             assertSame(firstTile, firstRow.getChildAt(0));
-            assertEquals(3, firstRow.getChildCount());
+            assertEquals(5, firstRow.getChildCount());
             assertEquals(2, rows.getChildCount());
-            assertEquals(2, ((LinearLayout) rows.getChildAt(1)).getChildCount());
+            assertTrue(firstRow.getChildAt(3).performClick());
+            assertTrue(firstRow.getChildAt(4).performClick());
+            assertEquals(List.of(first, normal, fuzzy), chosen);
+            assertEquals(1, ((LinearLayout) rows.getChildAt(1)).getChildCount());
 
             keyboard.setCandidates(all, chosen::add, chosen::add, c -> 0, true);
             assertEquals(2, rows.getChildCount());

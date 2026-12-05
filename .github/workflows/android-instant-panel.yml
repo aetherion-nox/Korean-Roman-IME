@@ -1,7 +1,7 @@
 name: Android instant expanded candidates
 on:
   push:
-    branches: [qa/android-compact-candidate-stability]
+    branches: [qa/android-expanded-row-packing]
 permissions:
   contents: read
 jobs:
