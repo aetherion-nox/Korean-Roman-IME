@@ -301,10 +301,10 @@ public final class DictionaryStore implements AutoCloseable {
         return hits(DictionaryIndex.singleHanjaMatches(table, pinyin ? Pinyin.key(raw) : "", readings));
     }
 
-    public List<Hit> previewRomanExact(String raw, long revision, CancellationSignal signal) {
+    public List<Hit> previewRomanExact(String raw, long revision) {
         State current = status;
         RomanPreview preview = shortRomanPreview;
-        if (signal.isCanceled() || raw.length() > 3 || current.basicOnly()
+        if (raw.length() > 3 || current.basicOnly()
                 || current.revision() != preview.revision() || current.revision() + customRevision != revision)
             return List.of();
         for (int i = 0; i < raw.length(); i++) {
@@ -316,12 +316,9 @@ public final class DictionaryStore implements AutoCloseable {
 
     private Map<String, List<Hit>> prepareShortRomanPreview(DictionaryIndex dictionary) {
         if (!prepareRomanPreview) return Map.of();
-        long started = System.nanoTime();
         try {
             Map<String, List<Hit>> data = new java.util.HashMap<>();
             dictionary.prepareShortRomanPreview().forEach((key, rows) -> data.put(key, List.copyOf(hits(rows))));
-            android.util.Log.i("RomanIME", "Short Roman preview ready: " + data.size() + " keys in "
-                    + ((System.nanoTime() - started) / 1_000_000L) + "ms");
             return Map.copyOf(data);
         } catch (RuntimeException unavailable) {
             android.util.Log.w("RomanIME", "Short Roman preview unavailable; using the normal index", unavailable);

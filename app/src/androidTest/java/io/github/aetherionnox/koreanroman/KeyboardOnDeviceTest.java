@@ -56,12 +56,10 @@ public final class KeyboardOnDeviceTest {
             zip.write(json.getBytes(java.nio.charset.StandardCharsets.UTF_8));
         }
         long revision = Fixtures.install(store, fixture, 1).revision();
-        android.os.CancellationSignal signal = new android.os.CancellationSignal();
-        assertTrue(store.previewRomanExact("han", revision, signal).stream()
+        assertTrue(store.previewRomanExact("han", revision).stream()
                 .anyMatch(hit -> hit.candidate().word().equals("한") && hit.exact()));
-        assertTrue(store.previewRomanExact("han", revision - 1, signal).isEmpty());
-        signal.cancel();
-        assertTrue(store.previewRomanExact("han", revision, signal).isEmpty());
+        assertTrue(store.previewRomanExact("han", revision - 1).isEmpty());
+        assertTrue(store.previewRomanExact("hanguk", revision).isEmpty());
     }
 
     @Test public void actualImeOffersAnImmediateChoiceInExpandedPanel() throws Exception {

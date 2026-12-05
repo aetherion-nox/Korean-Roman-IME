@@ -392,7 +392,7 @@ public final class RomanImeService extends InputMethodService {
                 if (request.roman && !signal.isCanceled()) {
                     try {
                         List<DictionaryStore.Hit> romanPreview = dictionary.previewRomanExact(
-                                request.text, request.revision, signal);
+                                request.text, request.revision);
                         if (!romanPreview.isEmpty()) {
                             // This snapshot is for early display only. The combined
                             // normal and fuzzy searches below still decide full order.
