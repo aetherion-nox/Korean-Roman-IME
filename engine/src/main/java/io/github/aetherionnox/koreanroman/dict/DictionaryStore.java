@@ -285,6 +285,13 @@ public final class DictionaryStore implements AutoCloseable {
         return hits(DictionaryIndex.singleHanjaMatches(table, pinyin ? Pinyin.key(raw) : "", readings));
     }
 
+    public List<Hit> previewRomanExact(String raw, long revision, CancellationSignal signal) {
+        synchronized (access) {
+            if (status.revision + customRevision != revision) return List.of();
+            return hits(DictionaryIndex.previewRomanExact(raw, signal, index, personalIndex()));
+        }
+    }
+
     public boolean hasFastHanja() { return singleHanja != null; }
 
     public List<Hit> find(String raw, Romanizer.Scheme scheme, boolean korean, boolean pinyin, boolean loan,

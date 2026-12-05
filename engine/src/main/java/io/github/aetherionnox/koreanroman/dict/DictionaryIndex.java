@@ -721,6 +721,17 @@ final class DictionaryIndex implements AutoCloseable {
         return searchFuzzyAll(raw, scheme, roman, pinyin, loan, options, normal, japanese, signal, this);
     }
 
+    static List<Match> previewRomanExact(String raw, CancellationSignal signal, DictionaryIndex... indexes) {
+        if (raw.length() > 12 || !raw.matches("[a-zA-Z]+")) return List.of();
+        String spelling = Pinyin.latinKey(raw);
+        if (spelling.isEmpty()) return List.of();
+        List<Key> needles = List.of(new Key(Source.RR2000, spelling), new Key(Source.MOE1959, spelling));
+        RankedMatches ranked = new RankedMatches(8, Collections.emptySet());
+        for (DictionaryIndex index : indexes)
+            if (index != null) index.query(ranked, needles, true, signal);
+        return ranked.matches();
+    }
+
     static List<Match> searchFuzzyAll(String raw, Romanizer.Scheme scheme, boolean roman, boolean pinyin,
                                       boolean loan, FuzzyConfig options, List<DictionaryStore.Hit> normal,
                                       JapaneseReadings japanese, CancellationSignal signal, DictionaryIndex... indexes) {
