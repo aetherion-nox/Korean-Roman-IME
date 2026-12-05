@@ -44,6 +44,8 @@ public final class KeyboardOnDeviceTest {
     @Test public void actualImeCanSelectFromTheCompletedExpandedPanel() throws Exception {
         String service = context.getPackageName() + "/.ime.RomanImeService";
         assertEquals(service, Settings.Secure.getString(context.getContentResolver(), Settings.Secure.DEFAULT_INPUT_METHOD));
+        Fixtures.await("dictionary initialization finished", 15_000,
+                () -> !store.isBusy() && store.state().phase().isEmpty());
         Fixtures.install(store, Fixtures.asset("dictionary-test.zip"), 24);
         Prefs prefs = new Prefs(context);
         prefs.set("scheme", Romanizer.Scheme.RR2000);
