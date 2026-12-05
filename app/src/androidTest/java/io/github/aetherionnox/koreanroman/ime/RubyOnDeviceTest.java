@@ -77,6 +77,40 @@ public final class RubyOnDeviceTest {
         });
     }
 
+    @Test public void composingChangesSeparatorWithoutRewritingLetterKeys() {
+        var instrumentation = InstrumentationRegistry.getInstrumentation();
+        instrumentation.runOnMainSync(() -> {
+            KeyboardView keyboard = new KeyboardView(instrumentation.getTargetContext(), action -> {}, offset -> {});
+            TextView letter = (TextView) withDescription(keyboard, "a");
+            org.junit.Assert.assertNotNull(letter);
+            java.util.concurrent.atomic.AtomicInteger changes = new java.util.concurrent.atomic.AtomicInteger();
+            letter.addTextChangedListener(new android.text.TextWatcher() {
+                @Override public void beforeTextChanged(CharSequence text, int start, int count, int after) {}
+                @Override public void onTextChanged(CharSequence text, int start, int before, int count) {
+                    changes.incrementAndGet();
+                }
+                @Override public void afterTextChanged(android.text.Editable text) {}
+            });
+            keyboard.setRawInput("a");
+            org.junit.Assert.assertNotNull(withDescription(keyboard, "插入分隔符"));
+            keyboard.setRawInput("");
+            org.junit.Assert.assertNotNull(withDescription(keyboard, "切换独立字母模式"));
+            assertEquals(0, changes.get());
+            assertEquals("a", letter.getText().toString());
+        });
+    }
+
+    private static View withDescription(View view, String description) {
+        if (android.text.TextUtils.equals(description, view.getContentDescription())) return view;
+        if (view instanceof android.view.ViewGroup group) {
+            for (int i = 0; i < group.getChildCount(); i++) {
+                View found = withDescription(group.getChildAt(i), description);
+                if (found != null) return found;
+            }
+        }
+        return null;
+    }
+
     @Test public void onlyChangedCandidateTilesAreRebuiltAcrossLookupStages() {
         android.app.Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
         instrumentation.runOnMainSync(() -> {

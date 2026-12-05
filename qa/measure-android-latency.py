@@ -19,7 +19,7 @@ def key(*names):
 def logs():
     text = adb('logcat','-d','-s','RomanLatency:I','*:S')
     samples = {}
-    for phase, seq, word, ms, ready in re.findall(r'(COMPOSE|QUERY|FIRST_DICTIONARY)\|(\d+)\|([a-z]+)\|([0-9.Ee+\-]+)\|(true|false)',text):
+    for phase, seq, word, ms, ready in re.findall(r'(COMPOSE|INITIAL_VIEW|QUERY|FIRST_DICTIONARY)\|(\d+)\|([a-z]+)\|([0-9.Ee+\-]+)\|(true|false)',text):
         samples.setdefault((int(seq),word,ready),{})[phase] = float(ms)
     return samples
 
@@ -65,8 +65,8 @@ for word in cases:
     matched=[s for (_,w,ready),s in samples.items() if w==word and ready=='true']
     if len(matched)<3:
         raise RuntimeError(f'Missing real keyboard samples for {word}: {matched}')
-    out[word]={}
-    for phase in ('COMPOSE','QUERY','FIRST_DICTIONARY'):
+    out[word]={'samples':matched}
+    for phase in ('COMPOSE','INITIAL_VIEW','QUERY','FIRST_DICTIONARY'):
         times=[s[phase] for s in matched if phase in s]
         out[word][phase]={'n':len(times),'median_ms':round(statistics.median(times),3) if times else None}
     print(word,out[word],flush=True)

@@ -37,14 +37,14 @@ int main() {
         }
         std::stop_source request;
         std::promise<void> entered;
-        std::promise<int> received;
+        std::promise<bool> received;
         auto ready = entered.get_future();
         auto done = received.get_future();
         std::jthread worker([&] {
-            std::stop_callback cancel(request.get_token(), ime::ShutdownSocket{client.fd});
             entered.set_value();
             char out{};
-            received.set_value(recv(client.fd, &out, 1, 0));
+            received.set_value(ime::ReceiveBroker(client.fd, &out, 1, request.get_token(),
+                                std::chrono::steady_clock::now() + 1400ms));
         });
         ready.wait();
         // The authenticated broker's old response is deliberately withheld here.
@@ -55,7 +55,7 @@ int main() {
         const auto elapsed = std::chrono::steady_clock::now() - sent;
         closesocket(peer);
         worker.join();
-        if (!wasBlocked || !promptly || done.get() > 0) return 6;
+        if (!wasBlocked || !promptly || done.get()) return 6;
         std::cout << "Stale broker receive unblocked in "
                   << std::chrono::duration_cast<std::chrono::microseconds>(elapsed).count()
                   << " microseconds (1400ms socket timeout)\n";

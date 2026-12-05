@@ -32,6 +32,7 @@ jobs:
             done
             echo "d41b9ac1fb9119d9fe5cd2db7c7e6bf77a4563240e75c2f5ea0ccf85c490fb6d  $checkout/app/src/main/assets/builtin-hanja.zip" | sha256sum -c -
             (cd "$checkout"; bash gradlew --no-daemon :app:assembleDebug)
+          bash gradlew --no-daemon :app:assembleDebugAndroidTest
           done
       - name: Measure actual keyboard callbacks before and after
         shell: bash
@@ -59,6 +60,9 @@ jobs:
           python3 qa/measure-android-latency.py out/latency/before.json
           adb install -r app/build/outputs/apk/debug/app-debug.apk
           python3 qa/measure-android-latency.py out/latency/after.json
+          adb install -t app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+          adb shell am instrument -w -e class 'io.github.aetherionnox.koreanroman.ime.RubyOnDeviceTest#composingChangesSeparatorWithoutRewritingLetterKeys' io.github.aetherionnox.koreanroman.test/androidx.test.runner.AndroidJUnitRunner | tee out/latency/render-regression.txt
+          grep -E 'OK \(1 test\)' out/latency/render-regression.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:

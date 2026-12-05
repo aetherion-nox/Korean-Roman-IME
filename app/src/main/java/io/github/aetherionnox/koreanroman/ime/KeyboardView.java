@@ -527,21 +527,24 @@ final class KeyboardView extends LinearLayout {
 
     private boolean separating() { return !englishMode && !rawInput.isEmpty(); }
 
+    private void refreshCapsKey(Caps state) {
+        if (capsKey == null) return;
+        boolean split = separating();
+        boolean active = englishMode ? state != Caps.LOWER : !split && standaloneMode;
+        capsKey.setSelected(active);
+        capsKey.setText(split ? t("’分字") : englishMode ? (state == Caps.LOCKED ? "⇪" : "⇧") : "자모");
+        capsKey.setTextSize(englishMode ? 18 : 13);
+        capsKey.setContentDescription(englishMode ? switch (state) {
+            case LOWER -> "大写";
+            case ONCE -> "单次大写";
+            case LOCKED -> "持续大写";
+        } : t(split ? "插入分隔符" : "切换独立字母模式"));
+        capsKey.setBackground(Ui.tile(getContext(), active ? Ui.ACTIVE : Ui.MUTED, 7));
+    }
+
     private void refreshCaps() {
         Caps state = activeCaps();
-        if (capsKey != null) {
-            boolean split = separating();
-            boolean active = englishMode ? state != Caps.LOWER : !split && standaloneMode;
-            capsKey.setSelected(active);
-            capsKey.setText(split ? t("’分字") : englishMode ? (state == Caps.LOCKED ? "⇪" : "⇧") : "자모");
-            capsKey.setTextSize(englishMode ? 18 : 13);
-            capsKey.setContentDescription(englishMode ? switch (state) {
-                case LOWER -> "大写";
-                case ONCE -> "单次大写";
-                case LOCKED -> "持续大写";
-            } : t(split ? "插入分隔符" : "切换独立字母模式"));
-            capsKey.setBackground(Ui.tile(getContext(), active ? Ui.ACTIVE : Ui.MUTED, 7));
-        }
+        refreshCapsKey(state);
         for (TextView key : letterKeys) {
             String letter = (String) key.getTag();
             if (state != Caps.LOWER) letter = letter.toUpperCase(Locale.ROOT);
@@ -587,7 +590,9 @@ final class KeyboardView extends LinearLayout {
             boolean wasSeparating = separating();
             rawInput = value;
             updateTopBand();
-            if (wasSeparating != separating()) refreshCaps();
+            // Only this key changes between standalone and separator.
+            // Rewriting the whole letter row delays the first painted frame.
+            if (wasSeparating != separating()) refreshCapsKey(activeCaps());
         }
     }
 

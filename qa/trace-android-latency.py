@@ -17,11 +17,20 @@ s = s.replace('    private long panelGeneration;', '''    private long panelGene
         }
     }
 ''')
+if 'private void refresh(int lookupDelay)' in s:
+    s = s.replace('''    private void refresh(int lookupDelay) {
+        invalidate();''','''    private void refresh(int lookupDelay) {
+        long perfEntry = android.os.SystemClock.elapsedRealtimeNanos();
+        invalidate();''',1)
+s = s.replace('''    private void refresh() {
+        invalidate();''','''    private void refresh() {
+        long perfEntry = android.os.SystemClock.elapsedRealtimeNanos();
+        invalidate();''',1)
 s = s.replace('''        String spelling = raw.toString();
         boolean jamo =''', '''        String spelling = raw.toString();
         if (Set.of("a", "an", "han", "hanguk", "eu", "de", "jingji", "computer").contains(spelling)) {
             perfGen = generation;
-            perfStart = android.os.SystemClock.elapsedRealtimeNanos();
+            perfStart = perfEntry;
             perfInput = spelling;
         } else perfInput = "";
         boolean jamo =''', 1)
@@ -40,5 +49,13 @@ s = s.replace('''                item -> badges.getOrDefault(item, 0));
             perf("FIRST_DICTIONARY");
         }
     }''',1)
+s = s.replace("""        if (applyCompletedLookup(request)) return;""","""        if (applyCompletedLookup(request)) {
+            perf("INITIAL_VIEW");
+            return;
+        }""",1)
+s = s.replace("""        display();
+        scheduleLookup(request""","""        display();
+        perf("INITIAL_VIEW");
+        scheduleLookup(request""",1)
 assert all(('perf("' + x + '")') in s for x in ('COMPOSE', 'QUERY', 'FIRST_DICTIONARY'))
 p.write_text(s)
