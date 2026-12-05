@@ -56,6 +56,7 @@ jobs:
           adb shell input keyevent 82
           adb shell wm size 900x1600
           adb shell wm density 360
+          adb shell settings put secure show_ime_with_hard_keyboard 1
           pkg=io.github.aetherionnox.koreanroman
           run_tests() {
             local result="$1" classes="$2"
@@ -84,8 +85,8 @@ jobs:
           adb shell svc wifi disable
           adb shell svc data disable
           run_touch candidate-ime
-          adb uninstall "$pkg.test"
-          adb uninstall "$pkg"
+          adb shell am force-stop "$pkg"
+          adb shell pm clear "$pkg"
           install_pair "$RUNNER_TEMP/touch-baseline"
           run_touch baseline-ime
           python3 qa/compare-candidate-touch.py | tee out/panel-tests/touch-summary.txt

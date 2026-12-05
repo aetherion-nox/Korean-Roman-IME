@@ -63,6 +63,15 @@ public final class KeyboardOnDeviceTest {
             imm.showSoftInput(editor, InputMethodManager.SHOW_IMPLICIT);
         });
         androidx.test.uiautomator.Configurator.getInstance().setWaitForIdleTimeout(300);
+        if (device.wait(Until.findObject(By.desc("回车")), 1_500) == null) {
+            int[] center = new int[2];
+            instr.runOnMainSync(() -> {
+                editor.getLocationOnScreen(center);
+                center[0] += editor.getWidth() / 2;
+                center[1] += editor.getHeight() / 2;
+            });
+            assertTrue(device.click(center[0], center[1]));
+        }
         require(By.desc("回车"));
         keys("jingji");
         selectExpandedEconomyCandidate();
