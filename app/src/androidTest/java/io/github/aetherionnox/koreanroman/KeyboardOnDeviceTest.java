@@ -67,6 +67,16 @@ public final class KeyboardOnDeviceTest {
         expect("경제");
         require(By.desc("回车"));
         assertFalse(device.hasObject(By.desc("收起候选")));
+
+        // Touch the on-screen key, not the engine or a hardware key event.
+        clear();
+        for (int i = 0; i < 12; i++) {
+            tap(By.clazz(android.widget.TextView.class).desc("a"));
+            expect("아");
+            require(By.descStartsWith("아 · "));
+            tap(By.desc("退格"));
+            expect("");
+        }
     }
 
     @Test public void actualInputMethodAndCandidateMenusInAirplaneMode() throws Exception {

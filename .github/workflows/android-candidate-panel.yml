@@ -26,6 +26,7 @@ jobs:
           git archive v1.2.0 | tar -x -C "$base"
           cp qa/CandidateBatchBaselineTest.java "$base/app/src/androidTest/java/io/github/aetherionnox/koreanroman/ime/"
           (cd "$base"; bash gradlew :app:assembleDebug :app:assembleDebugAndroidTest)
+          python3 qa/trace-candidate-touch.py
           bash gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest
       - name: Reproduce baseline and check the new panel in Android
         shell: bash
@@ -71,7 +72,10 @@ jobs:
           adb shell cmd connectivity airplane-mode enable
           adb shell svc wifi disable
           adb shell svc data disable
+          adb logcat -c
           run_tests actual-ime "$pkg.KeyboardOnDeviceTest#actualImeCanSelectFromTheCompletedExpandedPanel"
+          adb logcat -d -s CandidateTouchQA > out/panel-tests/touch-draw.log
+          python3 -c 'import re, statistics; s=open("out/panel-tests/touch-draw.log").read(); rows=[(float(ms),phase) for ms,phase in re.findall(r"FIRST_COMPACT_DRAW\|([0-9.Ee+-]+)\|([a-z-]+)",s)]; assert len(rows)==12, rows; ms=[r[0] for r in rows]; searching=sum(p=="still-searching" for _,p in rows); print(f"Touch-release to first visible compact candidate draw (ms): n={len(ms)}, median={statistics.median(ms):.2f}, max={max(ms):.2f}; drawn before lookup finished={searching}")' | tee out/panel-tests/touch-summary.txt
       - uses: actions/upload-artifact@v4
         if: always()
         with:
