@@ -44,7 +44,7 @@ import java.util.function.Consumer;
 
 public final class RomanImeService extends InputMethodService {
     private static final int MAX_PENDING = 160;
-    private static final int TYPE_LOOKUP_MS = 0;
+    private static final int TYPE_LOOKUP_MS = 32;
     private static final int DELETE_LOOKUP_MS = 90;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService reads = Executors.newSingleThreadExecutor();
@@ -359,11 +359,9 @@ public final class RomanImeService extends InputMethodService {
             candidateLookupPending = false;
             display();
         });
-        // Start on the next UI turn, after synchronously handing the
-        // immediate composition to the editor. Generation checks and
-        // cancellation still supersede a lookup when newer input arrives.
-        if (delayMillis == 0) main.post(lookup);
-        else main.postDelayed(lookup, delayMillis);
+        // Coalesce fast sequences rather than spending the worker on
+        // obsolete prefixes while the final syllable is already typed.
+        main.postDelayed(lookup, delayMillis);
     }
 
     private Request request() {
@@ -384,16 +382,12 @@ public final class RomanImeService extends InputMethodService {
         searchSignal = signal;
         reads.execute(() -> {
             if (request.generation != generation) return;
-            List<DictionaryStore.Hit> fast = null;
+            // Only the in-memory single-Hanja preview precedes normal
+            // ranking. The normal path already queries Japanese readings;
+            // a separate database preview makes those lookups compete.
+            List<DictionaryStore.Hit> preview = exactOnly ? List.of()
+                    : dictionary.findFastHanja(request.text, request.pinyin);
             if (!exactOnly) {
-                try {
-                    fast = dictionary.findFastHanja(request.text, request.pinyin, request.japanese, request.fuzzy, signal);
-                } catch (RuntimeException unavailable) {
-                    if (signal.isCanceled()) return;
-                    android.util.Log.w("RomanIME", "Fast Japanese lookup failed", unavailable);
-                    fast = dictionary.findFastHanja(request.text, request.pinyin);
-                }
-                List<DictionaryStore.Hit> preview = fast;
                 if (!preview.isEmpty()) main.post(() -> {
                     if (request.generation != generation || signal.isCanceled()) return;
                     if (dictionary.state().revision() == request.revision && !hits.equals(preview)) {
@@ -410,7 +404,13 @@ public final class RomanImeService extends InputMethodService {
             } catch (RuntimeException unavailable) {
                 if (signal.isCanceled()) return;
                 android.util.Log.w("RomanIME", "Normal dictionary lookup failed", unavailable);
-                result = fast != null ? fast : dictionary.findFastHanja(request.text, request.pinyin);
+                try {
+                    result = dictionary.findFastHanja(request.text, request.pinyin,
+                            request.japanese, request.fuzzy, signal);
+                } catch (RuntimeException previewUnavailable) {
+                    if (signal.isCanceled()) return;
+                    result = dictionary.findFastHanja(request.text, request.pinyin);
+                }
                 normalSucceeded = false;
             }
             List<DictionaryStore.Hit> normal = result;

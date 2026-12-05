@@ -24,8 +24,8 @@ jobs:
         run: |
           set -euo pipefail
           svc=app/src/main/java/io/github/aetherionnox/koreanroman/ime/RomanImeService.java
-          grep -q 'TYPE_LOOKUP_MS = 0;' "$svc"
-          sed -i 's/TYPE_LOOKUP_MS = 0;/TYPE_LOOKUP_MS = 8000;/' "$svc"
+          grep -q 'TYPE_LOOKUP_MS = 32;' "$svc"
+          sed -i 's/TYPE_LOOKUP_MS = 32;/TYPE_LOOKUP_MS = 8000;/' "$svc"
           bash gradlew :app:assembleDebug
           sudo chmod a+rw /dev/kvm
           export ANDROID_USER_HOME="$RUNNER_TEMP/android" ANDROID_AVD_HOME="$RUNNER_TEMP/android/avd"
