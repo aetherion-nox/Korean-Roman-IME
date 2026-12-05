@@ -32,6 +32,8 @@ import io.github.aetherionnox.koreanroman.core.Romanizer;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.Locale;
 import java.util.function.BiConsumer;
 import java.util.function.Consumer;
@@ -75,6 +77,17 @@ final class KeyboardView extends LinearLayout {
     private String drawnCandidateInput = "";
     private Consumer<Candidate> selectCandidate, holdCandidate;
     private boolean candidatesExpanded;
+    private LinearLayout expandedCandidateRows;
+    private boolean expandedResultsPending;
+    private final Set<PanelCandidateKey> expandedInitialKeys = new HashSet<>();
+
+    // The quick and full dictionaries can describe the same displayed choice
+    // with different entry IDs or details.
+    private record PanelCandidateKey(String word, String origin, String homonym) {
+        static PanelCandidateKey of(Candidate item) {
+            return new PanelCandidateKey(item.word(), item.origin(), item.homonym());
+        }
+    }
     private boolean candidateResultsComplete = true;
     private boolean candidateGesture;
     private Runnable pendingCandidateUpdate;
@@ -620,7 +633,6 @@ final class KeyboardView extends LinearLayout {
         }
         pendingCandidateUpdate = null;
         boolean sameInput = drawnCandidateScheme == romanScheme && drawnCandidateInput.equals(rawInput);
-        boolean wasComplete = candidateResultsComplete;
         candidateResultsComplete = complete;
         int oldSize = candidateItems.size();
         int common = 0;
@@ -638,7 +650,6 @@ final class KeyboardView extends LinearLayout {
         holdCandidate = longPress;
         drawnCandidateScheme = romanScheme;
         drawnCandidateInput = rawInput;
-        boolean contentChanged = !sameInput || common != oldSize || common != items.size();
         if (common < oldSize) candidates.removeViews(common, oldSize - common);
         for (int i = common; i < items.size(); i++) {
             RubyView view = candidateTile(items.get(i), i == 0, true);
@@ -646,11 +657,18 @@ final class KeyboardView extends LinearLayout {
         }
         if (!sameInput || common < oldSize) strip.scrollTo(0, 0);
         if (candidatesExpanded) {
-            if (complete && items.size() < 2) closePanel();
-            // A full grid is a snapshot. Do not replace it for fast/normal
-            // partial results while the same lookup is still in flight.
-            else if (complete != wasComplete || (complete && contentChanged) || !sameInput)
-                showCandidatePanel();
+            if (!sameInput || items.isEmpty()) closePanel();
+            else if (complete && expandedResultsPending) {
+                expandedResultsPending = false;
+                // Never move the choices already available under the user's
+                // finger. Add the finished lookup's remaining results once,
+                // as new rows below the original snapshot.
+                List<Candidate> remaining = new ArrayList<>();
+                for (Candidate item : items)
+                    if (!expandedInitialKeys.contains(PanelCandidateKey.of(item))) remaining.add(item);
+                appendCandidateRows(expandedCandidateRows, remaining, false);
+                expandedInitialKeys.clear();
+            }
         }
         updateExpandButton();
     }
@@ -672,38 +690,44 @@ final class KeyboardView extends LinearLayout {
 
     private void showCandidatePanel() {
         showPanel("候选", stack -> {
-            if (!candidateResultsComplete) {
-                note(stack, t("正在查找候选…"));
-                return;
-            }
-            int available = Math.max(1, keys.getWidth() - 2 * dp(6) - dp(7));
-            LinearLayout line = candidateRow();
-            int used = 0;
-            for (int i = 0; i < candidateItems.size(); i++) {
-                RubyView tile = candidateTile(candidateItems.get(i), i == 0);
-                tile.measure(MeasureSpec.UNSPECIFIED, MeasureSpec.UNSPECIFIED);
-                int width = Math.min(tile.getMeasuredWidth(), available);
-                int gap = line.getChildCount() == 0 ? 0 : dp(7);
-                if (used + gap + width > available) {
-                    stack.addView(line, new LayoutParams(LayoutParams.MATCH_PARENT, RubyView.rowHeight(getContext())));
-                    line = candidateRow();
-                    used = 0;
-                    gap = 0;
-                }
-                View cell = tile;
-                if (tile.getMeasuredWidth() > available) {
-                    HorizontalScrollView scroll = new HorizontalScrollView(getContext());
-                    scroll.setHorizontalScrollBarEnabled(false);
-                    scroll.addView(tile, new FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT));
-                    cell = scroll;
-                }
-                line.addView(cell, new LayoutParams(width, LayoutParams.MATCH_PARENT));
-                used += gap + width;
-            }
-            stack.addView(line, new LayoutParams(LayoutParams.MATCH_PARENT, RubyView.rowHeight(getContext())));
+            expandedCandidateRows = stack;
+            appendCandidateRows(stack, candidateItems, true);
         });
         candidatesExpanded = true;
+        expandedResultsPending = !candidateResultsComplete;
+        if (expandedResultsPending) {
+            for (Candidate item : candidateItems) expandedInitialKeys.add(PanelCandidateKey.of(item));
+        }
         updateExpandButton();
+    }
+
+    private void appendCandidateRows(LinearLayout stack, List<Candidate> items, boolean highlightFirst) {
+        if (items.isEmpty()) return;
+        int available = Math.max(1, keys.getWidth() - 2 * dp(6) - dp(7));
+        LinearLayout line = candidateRow();
+        int used = 0;
+        for (int i = 0; i < items.size(); i++) {
+            RubyView tile = candidateTile(items.get(i), highlightFirst && i == 0);
+            tile.measure(MeasureSpec.UNSPECIFIED, MeasureSpec.UNSPECIFIED);
+            int width = Math.min(tile.getMeasuredWidth(), available);
+            int gap = line.getChildCount() == 0 ? 0 : dp(7);
+            if (used + gap + width > available) {
+                stack.addView(line, new LayoutParams(LayoutParams.MATCH_PARENT, RubyView.rowHeight(getContext())));
+                line = candidateRow();
+                used = 0;
+                gap = 0;
+            }
+            View cell = tile;
+            if (tile.getMeasuredWidth() > available) {
+                HorizontalScrollView scroll = new HorizontalScrollView(getContext());
+                scroll.setHorizontalScrollBarEnabled(false);
+                scroll.addView(tile, new FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT));
+                cell = scroll;
+            }
+            line.addView(cell, new LayoutParams(width, LayoutParams.MATCH_PARENT));
+            used += gap + width;
+        }
+        stack.addView(line, new LayoutParams(LayoutParams.MATCH_PARENT, RubyView.rowHeight(getContext())));
     }
 
     @Override public boolean dispatchTouchEvent(MotionEvent event) {
@@ -790,6 +814,9 @@ final class KeyboardView extends LinearLayout {
         panel = null;
         keyboard.setVisibility(VISIBLE);
         candidatesExpanded = false;
+        expandedCandidateRows = null;
+        expandedResultsPending = false;
+        expandedInitialKeys.clear();
         updateTopBand();
         updateExpandButton();
         return true;
