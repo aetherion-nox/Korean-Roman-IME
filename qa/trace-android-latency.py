@@ -8,12 +8,19 @@ s = s.replace('    private long panelGeneration;', '''    private long panelGene
     private long perfStart;
     private long perfGen = -1, perfFirstGen = -1;
     private String perfInput = "";
+    private String perfLastDictionaryState = "";
     private void perf(String phase) {
         if (perfGen == generation && !perfInput.isEmpty()) {
             var state = dictionary.state();
+            String summary = state.count() + "|" + state.phase() + "|" + state.percent()
+                + "|" + dictionary.isBusy() + "|" + state.error();
+            if (!summary.equals(perfLastDictionaryState)) {
+                perfLastDictionaryState = summary;
+                android.util.Log.i("RomanLatency", "DICTIONARY|" + summary);
+            }
             android.util.Log.i("RomanLatency", phase + "|" + generation + "|" + perfInput + "|"
                 + ((android.os.SystemClock.elapsedRealtimeNanos() - perfStart) / 1000000.0) + "|"
-                + (state.percent() == 100 && !dictionary.isBusy() && !state.basicOnly()));
+                + (state.count() > 0 && state.phase().isEmpty() && state.error().isEmpty() && !dictionary.isBusy() && !state.basicOnly()));
         }
     }
 ''')

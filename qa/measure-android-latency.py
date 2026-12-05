@@ -8,7 +8,7 @@ from pathlib import Path
 
 pkg = 'io.github.aetherionnox.koreanroman'
 service = pkg + '/.ime.RomanImeService'
-cases = ('eu','de','hanguk','jingji','computer')
+cases = ('a','eu','de','hanguk','jingji','computer')
 
 def adb(*args, limit=40):
     return subprocess.check_output(['adb',*args],timeout=limit).decode('utf-8','replace').strip()
@@ -46,11 +46,20 @@ def type_word(word):
     key(*('KEYCODE_'+c.upper() for c in word))
 
 launch()
-deadline=time.monotonic()+160
+# Building all spelling and inflection indices from the official release
+# dictionary on an emulator takes longer than opening an existing index.
+deadline=time.monotonic()+1000
+wait_iteration=0
 while time.monotonic()<deadline:
     type_word('han')
     time.sleep(.7)
     if any(w=='han' and ready=='true' and 'COMPOSE' in s for (_,w,ready),s in logs().items()):break
+    wait_iteration += 1
+    if wait_iteration % 4 == 1:
+        status = [line.strip() for line in adb('logcat','-d','-s','RomanLatency:I','*:S').splitlines()
+                  if ' DICTIONARY|' in line or ': DICTIONARY|' in line]
+        print(f'Waiting for full index: {status[-1] if status else "IME callback not observed"}',flush=True)
+    time.sleep(7)
 else:
     raise RuntimeError('Full dictionary or editable field never ready')
 adb('logcat','-c')
@@ -63,7 +72,7 @@ samples = logs()
 out={}
 for word in cases:
     matched=[s for (_,w,ready),s in samples.items() if w==word and ready=='true']
-    if len(matched)<3:
+    if sum('COMPOSE' in sample and 'FIRST_DICTIONARY' in sample for sample in matched)<3:
         raise RuntimeError(f'Missing real keyboard samples for {word}: {matched}')
     out[word]={'samples':matched}
     for phase in ('COMPOSE','INITIAL_VIEW','QUERY','FIRST_DICTIONARY'):

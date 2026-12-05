@@ -7,7 +7,7 @@ permissions:
 jobs:
   actual-typing:
     runs-on: ubuntu-latest
-    timeout-minutes: 24
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v4
         with:
@@ -32,8 +32,8 @@ jobs:
             done
             echo "d41b9ac1fb9119d9fe5cd2db7c7e6bf77a4563240e75c2f5ea0ccf85c490fb6d  $checkout/app/src/main/assets/builtin-hanja.zip" | sha256sum -c -
             (cd "$checkout"; bash gradlew --no-daemon :app:assembleDebug)
-          bash gradlew --no-daemon :app:assembleDebugAndroidTest
           done
+          bash gradlew --no-daemon :app:assembleDebugAndroidTest
       - name: Measure actual keyboard callbacks before and after
         shell: bash
         run: |
