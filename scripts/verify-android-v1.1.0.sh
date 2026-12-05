@@ -50,12 +50,37 @@ for _ in $(seq 1 100); do
   sleep 2
 done
 [[ "$(adb shell getprop sys.boot_completed | tr -d '\r')" == 1 ]]
+adb shell input keyevent 82
 adb install "$old"
-adb shell ime enable "$pkg/.ime.RomanImeService"
-adb shell ime set "$pkg/.ime.RomanImeService"
+user_id=$(adb shell am get-current-user | tr -d '\r')
+service="$pkg/.ime.RomanImeService"
+# Explicitly open newly installed applications before querying the IME list:
+# Android can defer reporting components from a previously unlaunched package.
+adb shell am start -W --user "$user_id" -n "$pkg/.SettingsActivity"
+registered=0
+for _ in $(seq 1 40); do
+  if adb shell ime list -a -s --user "$user_id" | tr -d '\r' | grep -Fx "$service"; then registered=1; break; fi
+  sleep 1
+done
+if [[ "$registered" != 1 ]]; then
+  adb shell ime list -a -s --user "$user_id"
+  echo "Installed v1.0.27 IME did not register for Android user $user_id" >&2
+  exit 1
+fi
+adb shell ime enable --user "$user_id" "$service"
+adb shell ime set --user "$user_id" "$service"
+selected() {
+  adb shell settings --user "$user_id" get secure default_input_method | tr -d '\r'
+}
+[[ "$(selected)" == "$service" ]]
 adb install -r "$with"
 adb shell dumpsys package "$pkg" | grep -F 'versionName=1.1.0'
-adb shell settings get secure default_input_method | grep -Fx "$pkg/.ime.RomanImeService"
+# Give Android's package-added broadcast time to finish handling the upgrade.
+for _ in $(seq 1 15); do
+  if [[ "$(selected)" == "$service" ]]; then break; fi
+  sleep 1
+done
+[[ "$(selected)" == "$service" ]]
 adb install -r "$small"
 adb shell dumpsys package "$pkg" | grep -F 'versionName=1.1.0'
 echo 'ANDROID UPGRADE PASS: signed v1.0.27 -> signed v1.1.0, both flavors; IME selection retained'
