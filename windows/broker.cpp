@@ -53,7 +53,12 @@ bool StartEngine(const std::filesystem::path& installation, const std::filesyste
 std::filesystem::path ActivePayload(HMODULE module) {
     wchar_t value[32768]{};
     DWORD size = sizeof(value);
-    if (RegGetValueW(HKEY_LOCAL_MACHINE, L"Software\\KoreanRomanIME", L"PayloadDir",
+#ifdef KOREAN_ROMAN_WEASEL_PREVIEW
+    constexpr wchar_t productKey[] = L"Software\\KoreanRomanIMEWeasel";
+#else
+    constexpr wchar_t productKey[] = L"Software\\KoreanRomanIME";
+#endif
+    if (RegGetValueW(HKEY_LOCAL_MACHINE, productKey, L"PayloadDir",
                      RRF_RT_REG_SZ | RRF_SUBKEY_WOW6464KEY, nullptr, value, &size) == ERROR_SUCCESS
         && value[0] != L'\0') return value;
     return ModuleDirectory(module);

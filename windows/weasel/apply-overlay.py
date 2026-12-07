@@ -4,6 +4,8 @@ from pathlib import Path
 import shutil
 import subprocess
 
+import standalone
+
 UPSTREAM = "9cc96e20dc71b80876b12f689bb5863c76c2a7ed"
 
 def edit(path, replacements):
@@ -20,6 +22,7 @@ def edit(path, replacements):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("weasel_root", type=Path)
+    parser.add_argument("--standalone", action="store_true")
     args = parser.parse_args()
     root = args.weasel_root.resolve()
     rev = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
@@ -55,6 +58,9 @@ def main():
       <PreprocessorDefinitions>UNICODE;_UNICODE;NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions>
     </ClCompile>'''),
     ])
+
+    if args.standalone:
+        standalone.apply(root, edit)
 
 if __name__ == "__main__":
     main()

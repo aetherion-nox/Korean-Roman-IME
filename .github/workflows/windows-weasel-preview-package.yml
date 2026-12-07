@@ -1,0 +1,143 @@
+name: Windows 2.0 standalone preview installer (QA only)
+on:
+  push:
+    branches: [qa/windows-weasel-2.0.0]
+    paths: [windows/weasel/**, windows/broker.cpp, windows/CMakeLists.txt, windows/desktop-launch.h, .github/workflows/windows-weasel-preview-package.yml]
+permissions:
+  contents: read
+jobs:
+  adapter:
+    runs-on: windows-2022
+    timeout-minutes: 40
+    env:
+      PLATFORM_TOOLSET: v143
+      VERSION_MAJOR: '0'
+      VERSION_MINOR: '17'
+      VERSION_PATCH: '4'
+      PRODUCT_VERSION: 0.17.4.0
+      FILE_VERSION: 0.17.4.0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: rime/weasel
+          ref: 9cc96e20dc71b80876b12f689bb5863c76c2a7ed
+          path: upstream-weasel
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: microsoft/setup-msbuild@v2
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build our unmodified desktop engine
+        run: |
+          .\gradlew.bat :desktop:installDist :desktop:test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Prepare pinned upstream dependencies
+        working-directory: upstream-weasel
+        shell: pwsh
+        run: |
+          curl.exe -fLsS --retry 3 -o boost.7z https://archives.boost.io/release/1.84.0/source/boost_1_84_0.7z
+          if ($LASTEXITCODE -ne 0) { throw 'Boost download failed' }
+          7z x boost.7z -odeps -bd -bso0
+          if ($LASTEXITCODE -ne 0) { throw 'Boost extraction failed' }
+          $boost = (Resolve-Path deps/boost_1_84_0).Path
+          "BOOST_ROOT=$boost" >> $env:GITHUB_ENV
+          curl.exe -fLsS --retry 3 -o rime.7z https://github.com/rime/librime/releases/download/1.13.1/rime-1c23358-Windows-msvc-x64.7z
+          if ($LASTEXITCODE -ne 0) { throw 'Librime download failed' }
+          7z x rime.7z -orime-dist -bd -bso0
+          if ($LASTEXITCODE -ne 0) { throw 'Librime extraction failed' }
+          foreach ($file in @('rime_api.h','rime.lib')) {
+            $picked = Get-ChildItem rime-dist -Recurse -Filter $file | Select-Object -First 1
+            if (!$picked) { throw "Missing $file in upstream archive" }
+            $dest = if ($file -like '*.h') { 'include' } else { 'lib64' }
+            Copy-Item $picked.FullName $dest
+          }
+      - uses: actions/cache/restore@v4
+        id: boost
+        with:
+          path: upstream-weasel/deps/boost_1_84_0/stage/lib
+          key: weasel-boost-1-84-0-windows-2022-vc143-static-x64-x86-v1
+      - name: Build Boost libraries required by the Weasel server
+        if: steps.boost.outputs.cache-hit != 'true'
+        working-directory: upstream-weasel/deps/boost_1_84_0
+        shell: cmd
+        run: |
+          call bootstrap.bat vc143
+          if errorlevel 1 exit /b 1
+          b2.exe -j%NUMBER_OF_PROCESSORS% --with-filesystem --with-json --with-locale --with-regex --with-serialization --with-system --with-thread define=BOOST_USE_WINAPI_VERSION=0x0603 toolset=msvc-14.3 architecture=x86 address-model=64 variant=release link=static runtime-link=static threading=multi stage
+          if errorlevel 1 exit /b 1
+          b2.exe -j%NUMBER_OF_PROCESSORS% --with-filesystem --with-json --with-locale --with-regex --with-serialization --with-system --with-thread define=BOOST_USE_WINAPI_VERSION=0x0603 toolset=msvc-14.3 architecture=x86 address-model=32 variant=release link=static runtime-link=static threading=multi stage
+          if errorlevel 1 exit /b 1
+      - uses: actions/cache/save@v4
+        if: steps.boost.outputs.cache-hit != 'true'
+        with:
+          path: upstream-weasel/deps/boost_1_84_0/stage/lib
+          key: ${{ steps.boost.outputs.cache-primary-key }}
+      - name: Build the independent Korean TSF x64/x86 and server
+        shell: pwsh
+        run: |
+          python windows/weasel/apply-overlay.py upstream-weasel --standalone
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot apply the upstream overlay' }
+          Push-Location upstream-weasel
+          try {
+            cscript.exe //nologo render.js weasel.props BOOST_ROOT PLATFORM_TOOLSET VERSION_MAJOR VERSION_MINOR VERSION_PATCH PRODUCT_VERSION FILE_VERSION
+            msbuild.exe weasel.sln /m '/t:WeaselServer;WeaselTSF' /p:Configuration=Release /p:Platform=x64 /v:minimal
+            if ($LASTEXITCODE -ne 0) { throw 'Integrated TSF server build failed' }
+            msbuild.exe weasel.sln /m /t:WeaselTSF /p:Configuration=Release /p:Platform=Win32 /v:minimal
+            if ($LASTEXITCODE -ne 0) { throw '32-bit Korean frontend build failed' }
+            foreach ($file in @('WeaselServer.exe','weaselx64.dll','weasel.dll')) {
+              if (!(Test-Path (Join-Path output $file))) { throw "Missing built file $file" }
+            }
+          } finally { Pop-Location }
+      - name: Build existing settings and non-elevated startup helpers
+        shell: pwsh
+        run: |
+          cmake -S windows -B out/native -A x64
+          if ($LASTEXITCODE -ne 0) { throw 'Native helpers configure failed' }
+          cmake --build out/native --config Release --target KoreanRomanWeaselSettings KoreanRomanWeaselStart
+          if ($LASTEXITCODE -ne 0) { throw 'Native helper build failed' }
+      - name: Fetch existing pinned production dictionary data
+        shell: bash
+        env:
+          KOREAN_IME_CI_APK_DICTIONARY_FALLBACK: '1'
+        run: bash scripts/fetch-release-dictionaries.sh out/dictionaries
+      - name: Package the standalone Windows installer for validation only
+        shell: pwsh
+        run: |
+          choco install nsis --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'NSIS installation failed' }
+          jlink --add-modules java.desktop,java.sql,java.naming,java.prefs,jdk.charsets,jdk.crypto.ec --output out/runtime
+          if ($LASTEXITCODE -ne 0) { throw 'JRE packaging failed' }
+          python windows/weasel/stage.py --upstream upstream-weasel --native out/native/Release --desktop desktop/build/install/desktop --runtime out/runtime --hanja out/dictionaries/hanja_dict.zip --readings out/dictionaries/japanese --stage out/preview-stage
+          if ($LASTEXITCODE -ne 0) { throw 'Preview file staging failed' }
+          $stage = (Resolve-Path out/preview-stage).Path
+          $installer = Join-Path $PWD 'out/Korean-Roman-IME-Windows-v2.0.0-beta.1-x64-Setup.exe'
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" "/DSTAGE=$stage" "/DOUTPUT=$installer" windows/weasel/installer.nsi
+          if ($LASTEXITCODE -ne 0) { throw 'Preview setup build failed' }
+          $hash = (Get-FileHash -Algorithm SHA256 $installer).Hash
+          "$hash *$(Split-Path -Leaf $installer)" | Set-Content "$installer.sha256" -Encoding ascii
+      - name: Enable Korean preview language on the disposable Windows server
+        shell: powershell
+        run: |
+          $langs = Get-WinUserLanguageList
+          if ($langs.LanguageTag -notcontains 'ko-KR') {
+            $langs.Add('ko-KR')
+            Set-WinUserLanguageList $langs -Force
+          }
+          Start-Process "$env:windir/System32/ctfmon.exe"
+      - name: Probe clean registration, typed candidate output and upgrade
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File windows/weasel/verify-preview.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Standalone package did not pass the Windows Server probe' }
+      - name: Archive QA evidence without publishing a release
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: weasel-windows-preview-qa-evidence
+          path: out/screens
+          if-no-files-found: ignore

@@ -1,5 +1,6 @@
 #include "search-rpc.h"
 #include "search-rpc-stub.h"
+#include "desktop-launch.h"
 #include <sddl.h>
 #include <shldisp.h>
 #include <shlobj.h>
@@ -18,51 +19,6 @@ HMODULE executable = nullptr;
 std::wstring userSid, searchSid, legacySearchSid;
 
 // Use the interactive Explorer shell so the broker does not inherit installer elevation.
-HRESULT launchForDesktopUser() {
-    using Microsoft::WRL::ComPtr;
-    ComPtr<IShellWindows> windows;
-    HRESULT result = CoCreateInstance(CLSID_ShellWindows, nullptr, CLSCTX_LOCAL_SERVER,
-        IID_PPV_ARGS(windows.GetAddressOf()));
-    if (FAILED(result)) return result;
-    VARIANT empty{};
-    VARIANT desktop{};
-    desktop.vt = VT_I4;
-    desktop.lVal = CSIDL_DESKTOP;
-    long hwnd = 0;
-    ComPtr<IDispatch> dispatch;
-    result = windows->FindWindowSW(&desktop, &empty, SWC_DESKTOP, &hwnd, SWFO_NEEDDISPATCH, dispatch.GetAddressOf());
-    if (result != S_OK) return FAILED(result) ? result : E_FAIL;
-    ComPtr<IServiceProvider> services;
-    result = dispatch.As(&services);
-    if (FAILED(result)) return result;
-    ComPtr<IShellBrowser> browser;
-    result = services->QueryService(SID_STopLevelBrowser, IID_PPV_ARGS(browser.GetAddressOf()));
-    if (FAILED(result)) return result;
-    ComPtr<IShellView> view;
-    result = browser->QueryActiveShellView(view.GetAddressOf());
-    if (FAILED(result)) return result;
-    dispatch.Reset();
-    result = view->GetItemObject(SVGIO_BACKGROUND, IID_PPV_ARGS(dispatch.GetAddressOf()));
-    if (FAILED(result)) return result;
-    ComPtr<IShellFolderViewDual> folder;
-    result = dispatch.As(&folder);
-    if (FAILED(result)) return result;
-    dispatch.Reset();
-    result = folder->get_Application(dispatch.GetAddressOf());
-    if (FAILED(result)) return result;
-    ComPtr<IShellDispatch2> shell;
-    result = dispatch.As(&shell);
-    if (FAILED(result)) return result;
-    const auto path = ModuleDirectory(executable) / L"KoreanRomanSearchBroker.exe";
-    BSTR file = SysAllocString(path.c_str());
-    if (!file) return E_OUTOFMEMORY;
-    VARIANT hidden{};
-    hidden.vt = VT_I4;
-    hidden.lVal = SW_HIDE;
-    result = shell->ShellExecute(file, empty, empty, empty, hidden);
-    SysFreeString(file);
-    return result;
-}
 
 std::wstring sidString(PSID sid) {
     LPWSTR value = nullptr;
@@ -135,7 +91,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR command, int) {
         const HRESULT initialized = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
         if (FAILED(initialized)) return 1;
         HRESULT launched = E_FAIL;
-        try { launched = launchForDesktopUser(); } catch (...) {}
+        try { launched = launchAsDesktopUser(ModuleDirectory(executable) / L"KoreanRomanSearchBroker.exe"); } catch (...) {}
         CoUninitialize();
         return FAILED(launched) ? 1 : 0;
     }
