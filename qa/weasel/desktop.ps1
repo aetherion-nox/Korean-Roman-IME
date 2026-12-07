@@ -157,7 +157,7 @@ try {
         $np = Start-Process notepad.exe -ArgumentList ('"' + $inputFile + '"') -PassThru
         foreach ($i in 1..30) {
             $notepad = Get-Process Notepad -ErrorAction SilentlyContinue | Where-Object {
-                $_.MainWindowTitle -like '*weasel-synthetic-*' -and $_.MainWindowHandle -ne [IntPtr]::Zero
+                $_.MainWindowTitle -like ('*' + [IO.Path]::GetFileNameWithoutExtension($inputFile) + '*') -and $_.MainWindowHandle -ne [IntPtr]::Zero
             } | Select-Object -First 1
             if ($notepad) { break }
             Pump 300
@@ -189,6 +189,8 @@ try {
         if (!$opened) { throw 'Windows Search did not expose its focused text field' }
     }
     Pump 700
+    $editor = Focused-Editor
+    Write-Host "Focused $HostApp control: $($editor.Current.ClassName)"
     $expected = if ($UseKoreanEngine) { ([string][char]0xD55C) + [char]0xAD84 } else { ([string][char]0x97D3) + [char]0x570B }
     $pass = $false
     foreach ($attempt in 0..3) {

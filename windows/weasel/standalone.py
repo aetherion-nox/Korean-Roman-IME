@@ -122,13 +122,6 @@ def apply(root: Path, edit):
 ''')
         return text
     rewrite(root / "WeaselTSF/WeaselTSF.cpp", reconnect)
-    # Standard Win32 Edit controls can terminate Korean inline composition
-    # after each edit. Keep their preedit in TSF's candidate UI instead.
-    # This is a control capability policy, not a Notepad process-name rule.
-    edit(root / "WeaselTSF/EditSession.cpp", [
-        ('#include "ResponseParser.h"\n', '#include "ResponseParser.h"\n\nnamespace {\nbool UsesLegacyEditStore() {\n  HWND focused = GetFocus();\n  if (!focused) {\n    GUITHREADINFO info{};\n    info.cbSize = sizeof(info);\n    if (GetGUIThreadInfo(GetCurrentThreadId(), &info))\n      focused = info.hwndFocus;\n  }\n  if (!focused) return false;\n  wchar_t name[32]{};\n  return GetClassNameW(focused, name, ARRAYSIZE(name)) > 0\n      && CompareStringOrdinal(name, -1, L"Edit", -1, TRUE) == CSTR_EQUAL;\n}\n}  // namespace\n'),
-        ('  bool ok = m_client.GetResponseData(std::ref(parser));\n', '  bool ok = m_client.GetResponseData(std::ref(parser));\n  if (ok && config.inline_preedit && UsesLegacyEditStore()) {\n    config.inline_preedit = false;\n    _cand->style().inline_preedit = false;\n  } else if (ok) {\n    _cand->style().inline_preedit = config.inline_preedit;\n  }\n'),
-    ])
     # Avoid selecting the stable installation's executable assets in the new
     # server; the engine's compatible per-user data is still intentionally shared.
     edit(root / "WeaselServer/WeaselServer.vcxproj", [

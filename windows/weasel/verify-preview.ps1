@@ -103,7 +103,7 @@ $stableBefore = (Get-ItemProperty $stableKey).PayloadDir
 Run-Installer $setup '/S'
 $second = (Get-ItemProperty $key).PayloadDir
 if ($first -eq $second) { throw 'The reinstall overwrote the previously registered DLL path' }
-Check-CurrentPreview $second 'upgrade'
+Check-CurrentPreview $second 'upgrade' -DesktopApps
 Check-Preserved $stockBefore $stableBefore
 $installedRoot = Split-Path (Split-Path $second)
 # The default NSIS uninstaller relaunches itself and the parent exits early.

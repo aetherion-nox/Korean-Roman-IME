@@ -42,7 +42,7 @@ public:
         do { ++lastSession_; } while (!lastSession_ || sessions_.contains(lastSession_));
         auto& s = sessions_[lastSession_];
         s.state.english = english_;
-        if (raw) s.inlinePreedit = std::wstring(raw).find(L"client_type=tsf") != std::wstring::npos;
+        if (raw) s.tsf = std::wstring(raw).find(L"client_type=tsf") != std::wstring::npos;
         respond(s, emit);
         return lastSession_;
     }
@@ -100,7 +100,7 @@ public:
 private:
     struct SessionInfo {
         korean_weasel::Session state;
-        bool inlinePreedit = false;
+        bool tsf = false;
         bool styleSent = false;
         bool shiftTap = false;
     };
@@ -272,6 +272,15 @@ private:
             ctx.cinfo.comments.emplace_back(field(s.results.candidates[i].style.substr(0, 24)));
         }
         refreshPreferences();
+        // Use Weasel's normal candidate-window preedit in the standalone preview.
+        // Select this on the server before emitting both config and UI style.
+#ifdef KOREAN_ROMAN_WEASEL_PREVIEW
+        const bool inlinePreedit = false;
+#else
+        const bool inlinePreedit = info.tsf;
+#endif
+        auto style = ui_->style();
+        style.inline_preedit = inlinePreedit;
         const auto size = static_cast<int>(shortcuts_.fontSize);
         if (size > 0 && ui_->style().font_point != size) {
             ui_->style().font_point = size;
@@ -288,20 +297,21 @@ private:
             !line(L"status.composing=" + std::to_wstring(composing) + L"\n") ||
             !line(L"status.disabled=0\n") ||
             !line(L"status.full_shape=0\n") ||
-            !line(L"config.inline_preedit=" + std::to_wstring(info.inlinePreedit) + L"\n")) return false;
+            !line(L"config.inline_preedit=" + std::to_wstring(inlinePreedit) + L"\n")) return false;
         if (composing) {
             const auto n = std::to_wstring(ctx.preedit.str.size());
             if (!line(L"ctx.preedit=" + field(ctx.preedit.str) + L"\n") ||
                 !line(L"ctx.preedit.cursor=0," + n + L"," + n + L"\n")) return false;
             if (!ctx.cinfo.empty() && !line(L"ctx.cand=" + archive(ctx.cinfo) + L"\n")) return false;
         }
-        if (sendStyle && !line(L"style=" + archive(ui_->style()) + L"\n")) return false;
+        style.font_point = ui_->style().font_point;
+        if (sendStyle && !line(L"style=" + archive(style) + L"\n")) return false;
         if (!line(L".\n")) return false;
         info.styleSent = true;
         s.pendingCommit.clear();
         // TSF draws client-side UI (including host-integrated Search); the
         // legacy IMM client needs a candidate panel drawn by the server.
-        if (!info.inlinePreedit && composing && !ctx.cinfo.empty()) {
+        if (!info.tsf && composing && !ctx.cinfo.empty()) {
             ui_->Update(ctx, status);
             ui_->Show();
         } else {
