@@ -7,7 +7,7 @@ permissions:
   contents: read
 jobs:
   adapter:
-    runs-on: windows-2025
+    runs-on: windows-2022
     timeout-minutes: 40
     env:
       PLATFORM_TOOLSET: v143
@@ -60,7 +60,7 @@ jobs:
         working-directory: upstream-weasel/deps/boost_1_84_0
         shell: cmd
         run: |
-          call bootstrap.bat
+          call bootstrap.bat vc143
           if errorlevel 1 exit /b 1
           b2.exe -j%NUMBER_OF_PROCESSORS% --with-filesystem --with-json --with-locale --with-regex --with-serialization --with-system --with-thread define=BOOST_USE_WINAPI_VERSION=0x0603 toolset=msvc-14.3 architecture=x86 address-model=64 variant=release link=static runtime-link=static threading=multi stage
           if errorlevel 1 exit /b 1
