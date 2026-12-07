@@ -96,6 +96,7 @@ jobs:
             Set-WinUserLanguageList $langs -Force
           }
       - name: Install stock frontend and swap in the test backend on the disposable runner
+        id: installed
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force out/screens | Out-Null
@@ -132,6 +133,18 @@ jobs:
         run: |
           powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File qa/weasel/chrome.ps1 -UseKoreanEngine
           if ($LASTEXITCODE -ne 0) { throw 'Integrated Weasel/engine test did not pass' }
+      - name: Exercise Notepad with the live Korean engine
+        if: always() && steps.installed.outcome == 'success'
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File qa/weasel/desktop.ps1 Notepad -UseKoreanEngine
+          if ($LASTEXITCODE -ne 0) { throw 'Notepad integrated candidate test did not pass' }
+      - name: Exercise taskbar Search with the live Korean engine
+        if: always() && steps.installed.outcome == 'success'
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File qa/weasel/desktop.ps1 Search -UseKoreanEngine
+          if ($LASTEXITCODE -ne 0) { throw 'Search integrated candidate test did not pass' }
       - name: Keep only QA screenshots (no installer or release)
         if: always()
         uses: actions/upload-artifact@v4
