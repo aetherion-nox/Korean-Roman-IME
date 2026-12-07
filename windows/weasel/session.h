@@ -8,7 +8,7 @@
 
 namespace korean_weasel {
 struct Candidate {
-    std::wstring label, output;
+    std::wstring label, output, style;
 };
 struct Results {
     std::wstring composition;
@@ -22,6 +22,47 @@ struct Session {
     Results results;
     std::size_t selected = 0;
     bool english = false, jamo = false;
+    std::optional<Results> menuBase;
+    std::size_t menuBaseSelection = 0;
+
+    bool menuOpen() const { return menuBase.has_value(); }
+    bool openMenu(Results menu, const std::wstring& preferredStyle) {
+        if (!composing() || menuOpen() || menu.candidates.empty()) return false;
+        menuBaseSelection = selected;
+        menuBase = std::move(results);
+        results = std::move(menu);
+        selected = 0;
+        if (!preferredStyle.empty()) {
+            auto first = std::find_if(results.candidates.begin(), results.candidates.end(),
+                [&](const Candidate& c) { return c.style == preferredStyle; });
+            if (first != results.candidates.end()) selected = static_cast<std::size_t>(first - results.candidates.begin());
+        }
+        return true;
+    }
+    bool backFromMenu() {
+        if (!menuOpen()) return false;
+        results = std::move(*menuBase);
+        menuBase.reset();
+        selected = menuBaseSelection;
+        return true;
+    }
+    bool nextStyle(bool previous) {
+        if (!menuOpen() || selected >= results.candidates.size()) return false;
+        const auto& current = results.candidates[selected].style;
+        std::size_t first = selected;
+        while (first > 0 && results.candidates[first - 1].style == current) --first;
+        if (previous) {
+            if (first == 0) return true;
+            const auto& prior = results.candidates[first - 1].style;
+            --first;
+            while (first > 0 && results.candidates[first - 1].style == prior) --first;
+        } else {
+            while (first < results.candidates.size() && results.candidates[first].style == current) ++first;
+            if (first == results.candidates.size()) return true;
+        }
+        selected = first;
+        return true;
+    }
 
     bool composing() const { return !raw.empty(); }
     std::size_t pageBegin() const { return selected / pageSize * pageSize; }
@@ -29,9 +70,10 @@ struct Session {
     const std::wstring& selectedOutput() const {
         return selected < results.candidates.size() ? results.candidates[selected].output : results.composition;
     }
-    void clear() { raw.clear(); results = {}; selected = 0; }
+    void clear() { raw.clear(); results = {}; selected = 0; menuBase.reset(); }
     template<class Lookup>
     bool update(std::wstring input, Lookup&& lookup) {
+        if (menuOpen()) backFromMenu();
         if (input.empty()) { clear(); return true; }
         if (input.size() > maxInput) return true;
         auto reply = lookup(input, jamo);

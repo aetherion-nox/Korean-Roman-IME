@@ -28,5 +28,8 @@ tasks.named('test') {
 
 tasks.named('processResources') {
     from rootProject.file('app/src/main/assets/ui-languages.tsv')
-    from(rootProject.file('windows/VERSION')) { rename { 'windows-version.txt' } }
+    def fileName = providers.gradleProperty('weaselPreview').map {
+        it == 'true' ? 'windows/weasel/VERSION' : 'windows/VERSION'
+    }.orElse('windows/VERSION')
+    from(fileName.map { rootProject.file(it) }) { rename { 'windows-version.txt' } }
 }

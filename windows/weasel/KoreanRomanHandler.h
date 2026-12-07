@@ -78,7 +78,13 @@ public:
         auto* info = get(id);
         return info && info->state.page(backward) && respond(*info, emit);
     }
-    void FocusIn(DWORD, DWORD id) override { active_ = id; }
+    void FocusIn(DWORD, DWORD id) override {
+        active_ = id;
+        if (auto* info = get(id)) {
+            if (english_ && !info->state.english) info->state.clear();
+            info->state.english = english_;
+        }
+    }
     void FocusOut(DWORD, DWORD id) override {
         if (auto* info = get(id)) info->shiftTap = false;
         if (active_ == id) { active_ = 0; ui_->Hide(); }
@@ -103,9 +109,32 @@ private:
     bool english_ = false;
     std::map<DWORD, SessionInfo> sessions_;
     std::function<void()> updateUi_;
+    ULONGLONG prefsRefresh_ = 0;
+    Shortcuts shortcuts_;
+    CandidatePagingKeys paging_;
+    std::wstring separators_;
+
+    void refreshPreferences() {
+        const auto now = GetTickCount64();
+        if (prefsRefresh_ && now < prefsRefresh_) return;
+        shortcuts_ = ReadShortcuts();
+        paging_ = ReadCandidatePagingKeys();
+        separators_ = ReadSeparationKeys();
+        prefsRefresh_ = now + 750;
+    }
     SessionInfo* get(DWORD id) {
         auto found = sessions_.find(id);
         return found == sessions_.end() ? nullptr : &found->second;
+    }
+    static korean_weasel::Results toResults(Reply&& reply) {
+        korean_weasel::Results value;
+        value.composition = std::move(reply.composition);
+        value.initializing = reply.initializing;
+        value.candidates.reserve(reply.options.size());
+        for (auto& candidate : reply.options) {
+            value.candidates.push_back({std::move(candidate.label), std::move(candidate.output), std::move(candidate.style)});
+        }
+        return value;
     }
     static std::optional<korean_weasel::Results> lookup(const std::wstring& input, bool jamo) {
         Request request;
@@ -113,14 +142,49 @@ private:
         request.operation = jamo ? 8 : 1;
         auto reply = AskBroker(GetModuleHandleW(nullptr), request, {});
         if (!reply) return std::nullopt;
-        korean_weasel::Results value;
-        value.composition = std::move(reply->composition);
-        value.initializing = reply->initializing;
-        value.candidates.reserve(reply->options.size());
-        for (auto& candidate : reply->options) {
-            value.candidates.push_back({std::move(candidate.label), std::move(candidate.output)});
+        return toResults(std::move(*reply));
+    }
+    bool openMenu(korean_weasel::Session& state) {
+        if (!state.composing() || state.jamo || state.menuOpen() ||
+            state.selected >= state.results.candidates.size()) return false;
+        Request request;
+        request.operation = CandidateGrid;
+        request.text = state.raw;
+        request.selection = static_cast<int>(state.selected);
+        request.expected = state.results.candidates[state.selected].label;
+        auto reply = AskBroker(GetModuleHandleW(nullptr), request, {});
+        if (!reply) return false;
+        const auto style = reply->preferredStyle;
+        return state.openMenu(toResults(std::move(*reply)), style);
+    }
+    static unsigned shortcut(const weasel::KeyEvent& key) {
+        unsigned vk = 0;
+        const auto ch = key.keycode;
+        if (ch >= ibus::F1 && ch <= ibus::F12) vk = VK_F1 + ch - ibus::F1;
+        else if (ch == ibus::space) vk = VK_SPACE;
+        else if (ch == ibus::Caps_Lock) vk = VK_CAPITAL;
+        else if (ch == ibus::Return) vk = VK_RETURN;
+        else if (ch == ibus::Tab) vk = VK_TAB;
+        else if (ch >= 0x21 && ch <= 0x7e) {
+            const auto value = VkKeyScanExW(static_cast<wchar_t>(ch), GetKeyboardLayout(0));
+            if (value != -1) vk = value & 0xff;
         }
-        return value;
+        if (!vk) return 0;
+        if (key.mask & ibus::CONTROL_MASK) vk |= ModifierCtrl;
+        if (key.mask & ibus::ALT_MASK) vk |= ModifierAlt;
+        if (key.mask & ibus::SHIFT_MASK) vk |= ModifierShift;
+        return vk;
+    }
+    static int pageDirection(unsigned ch, const CandidatePagingKeys& keys) {
+        if (ch == ibus::Page_Up) ch = PageUpBinding;
+        if (ch == ibus::Page_Down) ch = PageDownBinding;
+        if (ch == ibus::KP_Add) ch = '+';
+        if (ch == ibus::KP_Subtract) ch = '-';
+        if (keys.previous != '-' && ch == keys.previous) return -1;
+        if (keys.next != '+' && ch == keys.next) return 1;
+        if (keys.previous == '-' && (ch == '-' || ch == '_')) return -1;
+        if (keys.next == '+' && (ch == '=' || ch == '+')) return 1;
+        return 0;
     }
     void setEnglish(SessionInfo& info, bool on) {
         english_ = on;
@@ -142,24 +206,37 @@ private:
         }
         if (released) return false;
         info.shiftTap = false;
+        refreshPreferences();
+        const auto& prefs = shortcuts_;
+        const auto chord = shortcut(key);
+        if (chord && chord == prefs.settings) {
+            StartSettings(GetModuleHandleW(nullptr));
+            return true;
+        }
+        if (!s.english && !s.jamo && !s.menuOpen() && chord && chord == prefs.action && s.composing()) {
+            if (openMenu(s)) return true;
+        }
         if (command) return false;
-        if (ch == ibus::F6 && !s.english) {
+        if ((ch == ibus::F6 || ch == ibus::Caps_Lock) && !s.english) {
             if (s.composing() && !s.commit()) return true;
             s.jamo = !s.jamo;
             return true;
         }
         if (s.english) return false;
-        if (ch == ibus::Escape && s.composing()) { s.clear(); return true; }
+        if (ch == ibus::Escape && s.composing()) {
+            if (!s.backFromMenu()) s.clear();
+            return true;
+        }
+        if (s.menuOpen() && (ch == ibus::Left || ch == ibus::Right)) return s.nextStyle(ch == ibus::Left);
         if (ch == ibus::BackSpace) return s.erase(lookup);
-        if (ch == ibus::Page_Up || ch == '-' || ch == '_') return s.page(true);
-        if (ch == ibus::Page_Down || ch == '=' || ch == '+') return s.page(false);
+        if (const int direction = pageDirection(ch, paging_)) return s.page(direction < 0);
         if (ch == ibus::Up || ch == ibus::Down) return s.move(ch == ibus::Up);
         if (ch == ibus::Return || ch == ibus::KP_Enter) return s.composing() ? (s.commit(), true) : false;
-        if (ch == ibus::space) return s.commit(L" ");
+        if (ch == ibus::space) return s.menuOpen() ? true : s.commit(L" ");
         if (ch >= '1' && ch <= '9' && s.composing() && s.choose(ch - '1')) return true;
         if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
             (s.composing() && ch >= 0x21 && ch <= 0x7e &&
-             ReadSeparationKeys().find(static_cast<wchar_t>(ch)) != std::wstring::npos)) {
+             separators_.find(static_cast<wchar_t>(ch)) != std::wstring::npos)) {
             return s.append(static_cast<wchar_t>(ch), lookup);
         }
         if (ch >= 0x21 && ch <= 0x7e) return s.commit(std::wstring(1, static_cast<wchar_t>(ch)));
@@ -192,7 +269,13 @@ private:
         for (auto i = s.pageBegin(); i < s.pageEnd(); ++i) {
             ctx.cinfo.candies.emplace_back(field(s.results.candidates[i].label.substr(0, 90)));
             ctx.cinfo.labels.emplace_back(std::to_wstring(i - s.pageBegin() + 1));
-            ctx.cinfo.comments.emplace_back();
+            ctx.cinfo.comments.emplace_back(field(s.results.candidates[i].style.substr(0, 24)));
+        }
+        refreshPreferences();
+        const auto size = static_cast<int>(shortcuts_.fontSize);
+        if (size > 0 && ui_->style().font_point != size) {
+            ui_->style().font_point = size;
+            for (auto& pair : sessions_) pair.second.styleSent = false;
         }
         bool sendStyle = !info.styleSent;
         bool sendCommit = !s.pendingCommit.empty();
@@ -221,7 +304,10 @@ private:
         if (!info.inlinePreedit && composing && !ctx.cinfo.empty()) {
             ui_->Update(ctx, status);
             ui_->Show();
-        } else ui_->Hide();
+        } else {
+            ui_->status() = status;
+            ui_->Hide();
+        }
         if (updateUi_) updateUi_();
         return true;
     }

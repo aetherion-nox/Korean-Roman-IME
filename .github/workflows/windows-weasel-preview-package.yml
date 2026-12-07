@@ -34,7 +34,7 @@ jobs:
       - uses: gradle/actions/setup-gradle@v4
       - name: Build our unmodified desktop engine
         run: |
-          .\gradlew.bat :desktop:installDist :desktop:test
+          .\gradlew.bat :desktop:installDist :desktop:test -PweaselPreview=true
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Prepare pinned upstream dependencies
         working-directory: upstream-weasel

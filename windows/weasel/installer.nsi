@@ -22,6 +22,7 @@ VIProductVersion "2.0.0.0"
 VIAddVersionKey "ProductName" "${PRODUCT}"
 VIAddVersionKey "FileDescription" "Korean Roman IME 2.0 Preview setup"
 VIAddVersionKey "FileVersion" "2.0.0-beta.1"
+VIAddVersionKey "LegalCopyright" "Korean Roman IME and Weasel contributors"
 Var Payload
 Var OldPayload
 Var Counter

@@ -17,7 +17,6 @@ def stage(args):
         (args.upstream / "output/weaselx64.dll", "KoreanRomanWeaselTIP.dll"),
         (args.upstream / "output/weasel.dll", "x86/KoreanRomanWeaselTIP.dll"),
         (args.upstream / "output/WeaselServer.exe", "KoreanRomanWeaselServer.exe"),
-        (args.upstream / "output/WinSparkle.dll", "WinSparkle.dll"),
         (args.native / "KoreanRomanWeaselSettings.exe", "KoreanRomanSettings.exe"),
         (args.native / "KoreanRomanWeaselStart.exe", "KoreanRomanWeaselStart.exe"),
         (root / "LICENSE", "LICENSE-Korean-Roman-IME.txt"),

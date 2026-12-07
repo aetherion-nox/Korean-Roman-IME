@@ -100,6 +100,7 @@ def apply(root: Path, edit):
 }
 ''')
     edit(root / "WeaselServer/WeaselServer.cpp", [
+        ("#include <winsparkle.h>\n", ""),
         ('''  bool check_updates = !wcscmp(L"/update", lpstrCmdLine);
   if (check_updates) {
     WeaselServerApp::check_update();
@@ -107,7 +108,9 @@ def apply(root: Path, edit):
 ''', '''  if (!wcscmp(L"/update", lpstrCmdLine)) return 0;
 '''),
     ])
-    edit(root / "WeaselServer/WeaselServerApp.h", [(r"Software\\Rime\\Weasel", BETA_REGISTRY)])
+    rewrite(root / "WeaselServer/WeaselServerApp.h", lambda text: replace_between(
+        text.replace("#include <winsparkle.h>\n", ""),
+        "  static bool check_update()", "  static fs::path install_dir()", ""))
     # The previous TSF thread captured a raw COM object in a detached lambda.
     # Launch our user's server directly and let the next TSF event reconnect.
     def reconnect(text):
