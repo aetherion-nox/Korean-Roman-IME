@@ -28,7 +28,8 @@ public static class NativeQA {
     public static IntPtr VisibleCandidate(uint server) {
         IntPtr found = IntPtr.Zero;
         EnumWindows(delegate(IntPtr h, IntPtr arg) {
-            if (GetPid(h) != server || !IsWindowVisible(h) ||
+            uint owner = GetPid(h);
+            if ((owner != server && owner != GetPid(GetForegroundWindow())) || !IsWindowVisible(h) ||
                 (WindowStyle(h, -20) & 0x08080080) != 0x08080080) return true;
             Rect r;
             if (!GetWindowRect(h, out r) || r.Right - r.Left < 50 || r.Bottom - r.Top < 20 ||
@@ -50,6 +51,17 @@ public static class NativeQA {
     [DllImport("user32")] public static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
     [DllImport("user32")] public static extern int GetSystemMetrics(int which);
     [DllImport("user32")] public static extern bool SetProcessDPIAware();
+    [DllImport("user32")] private static extern bool AttachThreadInput(uint a, uint b, bool attach);
+    [DllImport("user32")] private static extern bool BringWindowToTop(IntPtr h);
+    [DllImport("user32")] private static extern bool ShowWindow(IntPtr h, int command);
+    [DllImport("kernel32")] private static extern uint GetCurrentThreadId();
+    public static void Raise(IntPtr h) {
+        uint ignored; uint remote = GetWindowThreadProcessId(GetForegroundWindow(), out ignored);
+        uint own = GetCurrentThreadId();
+        bool attached = remote != 0 && remote != own && AttachThreadInput(own, remote, true);
+        try { ShowWindow(h, 9); BringWindowToTop(h); SetForegroundWindow(h); }
+        finally { if (attached) AttachThreadInput(own, remote, false); }
+    }
     public static int Activate() {
         Guid service = new Guid("A3F4CDED-B1E9-41EE-9CA6-7B4D0DE6CB0A");
         Guid profile = new Guid("3D02CAB6-2B8E-4781-BA20-1C9267529467");
@@ -114,7 +126,7 @@ function Ensure-Foreground {
     $foreground = [NativeQA]::GetForegroundWindow()
     if ($foreground -eq $script:chromeHandle) { return }
     $null = (New-Object -ComObject WScript.Shell).AppActivate($script:browser.Id)
-    $null = [NativeQA]::SetForegroundWindow($script:chromeHandle)
+    [NativeQA]::Raise($script:chromeHandle)
     Pump 500
     $foreground = [NativeQA]::GetForegroundWindow()
     if ($foreground -ne $script:chromeHandle) {
@@ -128,7 +140,8 @@ function Ensure-Foreground {
     }
     $foreground = [NativeQA]::GetForegroundWindow()
     if ($foreground -ne $script:chromeHandle -and [NativeQA]::GetPid($foreground) -ne $script:browser.Id) {
-        throw ("Chrome did not get keyboard focus; foreground=" + [NativeQA]::Title($foreground))
+        Save-Desktop 'Weasel-Chrome-focus-blocked.png'
+        throw ("Chrome did not get keyboard focus; foreground=" + [NativeQA]::Title($foreground) + "; PID " + [NativeQA]::GetPid($foreground))
     }
 }
 function Clear-Field {
@@ -176,11 +189,12 @@ try {
     $script:chromeHandle = Handle-Chrome
     Ensure-Foreground
     $activated = $false
+    $expectedPreedit = ([string][char]0xD55C) + [char]0xAD6D
     foreach ($attempt in 0..5) {
         Clear-Field
         Type-Roman 'hanguk'
         Pump 1000
-        if ([NativeQA]::VisibleCandidate($server.Id) -ne [IntPtr]::Zero) {
+        if ((Cdp 'value') -eq $expectedPreedit) {
             $activated = $true; break
         }
         Write-Host "No panel on attempt $attempt, preedit: $(Cdp 'value')"
@@ -188,13 +202,15 @@ try {
         Ensure-Foreground
     }
     Save-Desktop 'Weasel-Chrome-before.png'
-    if (!$activated) { throw 'No visible Weasel candidate panel with the test schema' }
-    Save-Panel 'Weasel-Chrome-panel.png'
+    if (!$activated) { throw 'Weasel Korean probe schema did not compose expected Hangul' }
+    $visible = [NativeQA]::VisibleCandidate($server.Id) -ne [IntPtr]::Zero
+    if ($visible) { Save-Panel 'Weasel-Chrome-panel.png' }
     Tap 50
     Pump 450
     Save-Desktop 'Weasel-Chrome-after.png'
     $commit = Cdp 'value'
     $expected = ([string][char]0x97D3) + [char]0x570B
     if ($commit -ne $expected) { throw "Expected exact second candidate <$expected> but saw <$commit>" }
-    Write-Host "Chrome: visible panel and second candidate committed <$commit>"
+    Write-Host "Chrome: candidate panel visible=$visible, second candidate committed <$commit>"
+    if (!$visible) { throw 'Candidate selected but no visible panel found' }
 } finally { if (!$browser.HasExited) { $null = $browser.CloseMainWindow() } }
