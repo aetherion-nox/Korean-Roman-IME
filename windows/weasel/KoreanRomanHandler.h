@@ -6,6 +6,7 @@
 #include <WeaselIPC.h>
 #include <WeaselUI.h>
 #include <boost/archive/text_woarchive.hpp>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <sstream>
@@ -29,6 +30,7 @@ public:
         st.layout_type = weasel::UIStyle::LAYOUT_VERTICAL;
     }
     void Initialize() override {
+        qaRoot_ = ModuleDirectory(GetModuleHandleW(nullptr));
         // Start the existing per-user engine before the first editor asks for a candidate.
         lookup(L"", false);
     }
@@ -42,11 +44,14 @@ public:
         do { ++lastSession_; } while (!lastSession_ || sessions_.contains(lastSession_));
         auto& s = sessions_[lastSession_];
         s.state.english = english_;
-        if (raw) s.inlinePreedit = std::wstring(raw).find(L"client_type=tsf") != std::wstring::npos;
+        if (raw) s.tsf = std::wstring(raw).find(L"client_type=tsf") != std::wstring::npos;
+        s.inlinePreedit = s.tsf && !qaFlag(L"qa-weasel-popup-only.enabled");
+        qaTrace(lastSession_, s.tsf ? (s.inlinePreedit ? "add-tsf-inline" : "add-tsf-popup") : "add-legacy");
         respond(s, emit);
         return lastSession_;
     }
     DWORD RemoveSession(DWORD id) override {
+        qaTrace(id, "remove");
         sessions_.erase(id);
         if (active_ == id) { active_ = 0; ui_->Hide(); }
         return 0;
@@ -57,6 +62,13 @@ public:
         active_ = id;
         const bool transportCommit = key.keycode == ibus::Select && !info->state.pendingCommit.empty();
         const bool handled = transportCommit || accept(*info, key);
+        if (!(key.mask & ibus::RELEASE_MASK)) {
+            const bool alphabet = (key.keycode >= 'a' && key.keycode <= 'z') ||
+                                  (key.keycode >= 'A' && key.keycode <= 'Z');
+            qaTrace(id, alphabet ? (handled ? "letter-accepted" : "letter-passed") :
+                        (handled ? "other-accepted" : "other-passed"), info->state.raw.size(),
+                    info->state.results.candidates.size());
+        }
         respond(*info, emit);
         return handled ? TRUE : FALSE;
     }
@@ -64,6 +76,7 @@ public:
         if (auto* info = get(id)) info->state.commit();
     }
     void ClearComposition(DWORD id) override {
+        if (auto* info = get(id)) qaTrace(id, "clear", info->state.raw.size());
         if (auto* info = get(id)) { info->state.clear(); info->state.pendingCommit.clear(); }
         if (active_ == id) ui_->Hide();
     }
@@ -80,12 +93,14 @@ public:
     }
     void FocusIn(DWORD, DWORD id) override {
         active_ = id;
+        qaTrace(id, "focus-in");
         if (auto* info = get(id)) {
             if (english_ && !info->state.english) info->state.clear();
             info->state.english = english_;
         }
     }
     void FocusOut(DWORD, DWORD id) override {
+        qaTrace(id, "focus-out");
         if (auto* info = get(id)) info->shiftTap = false;
         if (active_ == id) { active_ = 0; ui_->Hide(); }
     }
@@ -101,10 +116,31 @@ private:
     struct SessionInfo {
         korean_weasel::Session state;
         bool inlinePreedit = false;
+        bool tsf = false;
         bool styleSent = false;
         bool shiftTap = false;
     };
     weasel::UI* ui_;
+    std::filesystem::path qaRoot_;
+    bool qaFlag(const wchar_t* name) const {
+        if (qaRoot_.empty()) return false;
+        std::error_code ec;
+        return std::filesystem::is_regular_file(qaRoot_ / name, ec);
+    }
+    void qaTrace(DWORD id, const char* event, std::size_t rawCount = 0,
+                 std::size_t options = 0) const {
+        if (!qaFlag(L"qa-weasel-trace.enabled")) return;
+        // QA: never record typed text, key codes, editor contents, or tokens.
+        try {
+            wchar_t directory[MAX_PATH]{};
+            const DWORD n = GetTempPathW(MAX_PATH, directory);
+            if (!n || n >= MAX_PATH) return;
+            std::ofstream stream(std::filesystem::path(directory) / L"korean-weasel-qa.txt", std::ios::app);
+            stream << GetTickCount64() << ' ' << id << ' ' << event << ' '
+                   << rawCount << ' ' << options << '\n';
+        } catch (...) {}
+    }
+
     DWORD active_ = 0, lastSession_ = 0;
     bool english_ = false;
     std::map<DWORD, SessionInfo> sessions_;
@@ -301,7 +337,7 @@ private:
         s.pendingCommit.clear();
         // TSF draws client-side UI (including host-integrated Search); the
         // legacy IMM client needs a candidate panel drawn by the server.
-        if (!info.inlinePreedit && composing && !ctx.cinfo.empty()) {
+        if (!info.tsf && composing && !ctx.cinfo.empty()) {
             ui_->Update(ctx, status);
             ui_->Show();
         } else {

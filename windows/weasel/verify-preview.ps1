@@ -38,6 +38,11 @@ function Check-CurrentPreview($payload, $label, [switch]$DesktopApps) {
     $previous = @('0804','A3F4CDED-B1E9-41EE-9CA6-7B4D0DE6CB0A','3D02CAB6-2B8E-4781-BA20-1C9267529467',
       "Get-Process -Name WeaselServer")
     $next = @('0412',$tip.Trim('{}'),$profile.Trim('{}'),"Get-Process -Name KoreanRomanWeaselServer")
+    $marker = Join-Path $payload 'qa-weasel-trace.enabled'
+    if ($DesktopApps) {
+        New-Item -ItemType File -Force $marker | Out-Null
+        Remove-Item (Join-Path $env:TEMP 'korean-weasel-qa.txt') -ErrorAction SilentlyContinue
+    }
     $probes = @(@{ Name = 'chrome'; Root = 'chrome'; Arguments = @('-UseKoreanEngine') })
     if ($DesktopApps) {
         $probes += @{ Name = 'notepad'; Root = 'desktop'; Arguments = @('Notepad','-UseKoreanEngine') }
@@ -57,12 +62,33 @@ function Check-CurrentPreview($payload, $label, [switch]$DesktopApps) {
             if ($LASTEXITCODE -ne 0) {
                 $failures.Add("$label/$($probe.Name)")
                 Write-Warning "Installed package $label/$($probe.Name) failed; continuing to independently verify other apps and uninstall."
+                if ($DesktopApps -and $probe.Name -eq 'notepad') {
+                    $popup = Join-Path $payload 'qa-weasel-popup-only.enabled'
+                    Get-ChildItem out/screens -Filter 'Weasel-Notepad*.png' |
+                      Rename-Item -NewName { "inline-" + $_.Name }
+                    New-Item -ItemType File -Force $popup | Out-Null
+                    try {
+                        Write-Host 'Diagnostic A/B: use popup-only preedit on a fresh Notepad session'
+                        powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File $script @probeArgs
+                        Write-Host "Diagnostic A/B popup-only exit code $LASTEXITCODE (does not replace default acceptance)"
+                    } finally {
+                        Remove-Item $popup -ErrorAction SilentlyContinue
+                        Get-ChildItem out/screens -Filter 'Weasel-Notepad*.png' |
+                          Rename-Item -NewName { "popup-" + $_.Name }
+                    }
+                }
             }
         } finally {
             Get-ChildItem out/screens -Filter "Weasel-$($probe.Name)*.png" |
               Rename-Item -NewName { "$label-" + $_.Name }
             Remove-Item $script -ErrorAction SilentlyContinue
         }
+    }
+    if ($DesktopApps) {
+        $trace = Join-Path $env:TEMP 'korean-weasel-qa.txt'
+        if (Test-Path $trace) { Copy-Item $trace out/screens/Weasel-qa-events.txt }
+        Remove-Item $marker -ErrorAction SilentlyContinue
+        Remove-Item $trace -ErrorAction SilentlyContinue
     }
 }
 # The profile folder and user dictionary belong to the engine, not either installer.
