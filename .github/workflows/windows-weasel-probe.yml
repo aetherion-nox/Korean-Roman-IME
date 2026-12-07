@@ -1,0 +1,53 @@
+name: Weasel compatibility probe (no release)
+on:
+  push:
+    branches: [qa/windows-weasel-2.0.0]
+permissions:
+  contents: read
+jobs:
+  chrome:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-2025, windows-11-arm]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Install official Weasel with isolated test schema
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out/screens | Out-Null
+          $installer = Join-Path $PWD 'out/weasel-installer.exe'
+          curl.exe --fail --silent --show-error --location --retry 2 -o $installer 'https://github.com/rime/weasel/releases/download/0.17.4/weasel-0.17.4.0-installer.exe'
+          if ($LASTEXITCODE -ne 0) { throw 'Download failed' }
+          if ((Get-FileHash $installer).Hash -ne 'cf509534a8f5f8af9c98ed7cbb8f135439f145a8cbe7e50ede42bb5b5ab45c29') { throw 'Wrong Weasel package checksum' }
+          $langs = Get-WinUserLanguageList
+          if ($langs.LanguageTag -notcontains 'zh-Hans-CN' -and $langs.LanguageTag -notcontains 'zh-CN') {
+            $langs.Add('zh-CN')
+            Set-WinUserLanguageList $langs -Force
+          }
+          $data = Join-Path $env:APPDATA 'Rime'
+          New-Item -ItemType Directory -Force $data | Out-Null
+          Copy-Item qa/weasel/*.yaml $data
+          Start-Process "$env:windir/System32/ctfmon.exe"
+          $p = Start-Process $installer '/S' -PassThru
+          if (!$p.WaitForExit(150000) -or $p.ExitCode -ne 0) { throw 'Weasel installer failed' }
+          $schema = Join-Path $data 'build/roman_probe.schema.yaml'
+          for ($i = 0; $i -lt 20 -and !(Test-Path $schema); $i++) { Start-Sleep -Seconds 1 }
+          if (!(Test-Path $schema)) { throw "Fixture not deployed to $schema" }
+      - name: Exercise real Chrome input and exact second-candidate commit
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File qa/weasel/chrome.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'Chrome compatibility probe did not pass' }
+      - name: Upload test screenshots
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: weasel-probe-${{ matrix.os }}
+          path: out/screens
+          if-no-files-found: ignore

@@ -1,0 +1,4 @@
+patch:
+  "style/inline_preedit": true
+  "style/preedit_type": preview
+  "style/display_tray_icon": false

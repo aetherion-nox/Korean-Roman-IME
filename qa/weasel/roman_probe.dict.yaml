@@ -1,0 +1,9 @@
+---
+name: roman_probe
+version: '0.1'
+sort: by_weight
+use_preset_vocabulary: false
+...
+한	han	100
+한국	hanguk	100
+韓國	hanguk	50
