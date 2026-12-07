@@ -38,6 +38,13 @@ def main():
     edit(server / "WeaselServerApp.cpp", [
         ("std::make_unique<RimeWithWeaselHandler>(&m_ui)", "std::make_unique<KoreanRomanHandler>(&m_ui)"),
     ])
+    # C++20 enables strict string literal constness in MSVC. The SCM's
+    # SERVICE_TABLE_ENTRY still uses a writable TCHAR pointer.
+    edit(server / "WeaselService.cpp", [
+        ("  SERVICE_TABLE_ENTRY serviceTable[] = {{WEASEL_SERVICE_NAME, ServiceMain},",
+         "  TCHAR serviceName[] = WEASEL_SERVICE_NAME;\n"
+         "  SERVICE_TABLE_ENTRY serviceTable[] = {{serviceName, ServiceMain},"),
+    ])
     edit(server / "WeaselServer.vcxproj", [
         ("<LanguageStandard>stdcpp17", "<LanguageStandard>stdcpp20"),
         ("imm32.lib;usp10.lib;rime.lib;", "imm32.lib;usp10.lib;rime.lib;ws2_32.lib;shell32.lib;ole32.lib;advapi32.lib;uuid.lib;"),
