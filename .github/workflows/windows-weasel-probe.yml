@@ -22,6 +22,12 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force out/screens | Out-Null
+          # Only in the ephemeral client VM: don't show Windows first-login privacy prompts.
+          if ($env:PROCESSOR_ARCHITECTURE -eq 'ARM64') {
+            $oobe = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\OOBE'
+            New-Item -Force $oobe | Out-Null
+            New-ItemProperty -Force -Path $oobe -Name DisablePrivacyExperience -PropertyType DWord -Value 1 | Out-Null
+          }
           $installer = Join-Path $PWD 'out/weasel-installer.exe'
           curl.exe --fail --silent --show-error --location --retry 2 -o $installer 'https://github.com/rime/weasel/releases/download/0.17.4/weasel-0.17.4.0-installer.exe'
           if ($LASTEXITCODE -ne 0) { throw 'Download failed' }
@@ -45,6 +51,18 @@ jobs:
         run: |
           powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File qa/weasel/chrome.ps1
           if ($LASTEXITCODE -ne 0) { throw 'Chrome compatibility probe did not pass' }
+      - name: Exercise actual Notepad editor
+        if: always() && steps.install.outcome == 'success'
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File qa/weasel/desktop.ps1 Notepad
+          if ($LASTEXITCODE -ne 0) { throw 'Notepad compatibility probe did not pass' }
+      - name: Exercise Windows taskbar Search
+        if: always() && steps.install.outcome == 'success'
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File qa/weasel/desktop.ps1 Search
+          if ($LASTEXITCODE -ne 0) { throw 'Search compatibility probe did not pass' }
       - name: Upload test screenshots
         if: always()
         uses: actions/upload-artifact@v4
