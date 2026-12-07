@@ -122,6 +122,28 @@ def apply(root: Path, edit):
 ''')
         return text
     rewrite(root / "WeaselTSF/WeaselTSF.cpp", reconnect)
+    # Diagnostic only: remove before building any release package.
+    (root / "WeaselTSF/WeaselQaTrace.h").write_text("// Test-only lifecycle metrics. No keycodes, input strings, or editor data.\n#pragma once\n#include <cwchar>\ninline void WeaselQaTrace(const char* event, long a = 0, long b = 0, long c = 0) {\n  static const std::wstring folder = [] {\n    wchar_t dir[MAX_PATH]{};\n    DWORD n = GetEnvironmentVariableW(L\"LOCALAPPDATA\", dir, MAX_PATH);\n    if (!n || n >= MAX_PATH) return std::wstring{};\n    std::wstring folder = std::wstring(dir) + L\"\\\\KoreanRomanIME\\\\qa-weasel-trace\";\n    return GetFileAttributesW(folder.c_str()) == INVALID_FILE_ATTRIBUTES ? std::wstring{} : folder;\n  }();\n  if (folder.empty()) return;\n  static const auto file = folder + L\"\\\\tsf-\" + std::to_wstring(GetCurrentProcessId()) + L\".txt\";\n  const auto handle = CreateFileW(file.c_str(), FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,\n                                  nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);\n  if (handle == INVALID_HANDLE_VALUE) return;\n  char line[180]{};\n  const auto size = sprintf_s(line, \"%llu %lu %s %ld %ld %ld\\n\", GetTickCount64(), GetCurrentThreadId(), event, a, b, c);\n  DWORD written;\n  if (size > 0) WriteFile(handle, line, static_cast<DWORD>(size), &written, nullptr);\n  CloseHandle(handle);\n}\n", encoding="utf-8")
+    edit(root / "WeaselTSF/KeyEventSink.cpp", [
+        ('#include "stdafx.h"\n', '#include "stdafx.h"\n#include "WeaselQaTrace.h"\n'),
+        ("    *pfEaten = FALSE;\n    return;\n  }\n\n  // if server connection", "    WeaselQaTrace(\"keyboard-disabled\");\n    *pfEaten = FALSE;\n    return;\n  }\n\n  // if server connection"),
+        ("  if (!_EnsureServerConnected()) {\n    *pfEaten", "  if (!_EnsureServerConnected()) {\n    WeaselQaTrace(\"server-disconnected\");\n    *pfEaten"),
+        ("      *pfEaten = (BOOL)m_client.ProcessKeyEvent(ke);", "      *pfEaten = (BOOL)m_client.ProcessKeyEvent(ke);\n    WeaselQaTrace(\"processed\", (ke.mask & ibus::RELEASE_MASK) != 0, !!*pfEaten, _status.composing);"),
+        ("  if (fForeground)\n", "  WeaselQaTrace(\"key-focus\", fForeground);\n  if (fForeground)\n"),
+    ])
+    edit(root / "WeaselTSF/EditSession.cpp", [
+        ('#include "stdafx.h"\n', '#include "stdafx.h"\n#include "WeaselQaTrace.h"\n'),
+        ("  bool ok = m_client.GetResponseData(std::ref(parser));", "  bool ok = m_client.GetResponseData(std::ref(parser));\n  WeaselQaTrace(\"response\", ok, (config.inline_preedit ? 1 : 0) | (_status.composing ? 2 : 0) | (_IsComposing() ? 4 : 0), !commit.empty());"),
+    ])
+    edit(root / "WeaselTSF/Composition.cpp", [
+        ('#include "stdafx.h"\n', '#include "stdafx.h"\n#include "WeaselQaTrace.h"\n'),
+        ("  HRESULT hr = E_FAIL;", "  WeaselQaTrace(\"start-edit\", _inlinePreeditEnabled);\n  HRESULT hr = E_FAIL;"),
+        ("    _pTextService->_SetComposition(pComposition);", "    _pTextService->_SetComposition(pComposition);\n    WeaselQaTrace(\"start-ok\");"),
+        ("  if (_pComposition == nullptr)\n    return E_FAIL;\n  if (FAILED(_pComposition->GetRange(&pRange)))", "  WeaselQaTrace(\"commit-edit\", _pComposition != nullptr);\n  if (_pComposition == nullptr)\n    return E_FAIL;\n  if (FAILED(_pComposition->GetRange(&pRange)))"),
+        ("  _pContext->SetSelection(ec, 1, &tfSelection);\n\n  return hRet;", "  _pContext->SetSelection(ec, 1, &tfSelection);\n  WeaselQaTrace(\"commit-written\");\n\n  return hRet;"),
+        ("  _async_edit = !!(hr == TF_S_ASYNC);", "  WeaselQaTrace(\"edit-result\", hr);\n  _async_edit = !!(hr == TF_S_ASYNC);"),
+        ("  // NOTE:\n  // This will be called", "  WeaselQaTrace(\"terminated\", _IsComposing());\n  // NOTE:\n  // This will be called"),
+    ])
     # Avoid selecting the stable installation's executable assets in the new
     # server; the engine's compatible per-user data is still intentionally shared.
     edit(root / "WeaselServer/WeaselServer.vcxproj", [

@@ -91,6 +91,9 @@ function Check-Preserved($stockBefore, $stableBefore) {
     if ((Get-ItemProperty $stableKey).PayloadDir -ne $stableBefore) { throw 'Preview touched the stable Korean IME registration' }
     if ((Get-FileHash $sentinel).Hash -ne $canary) { throw 'Preview touched synthetic existing user data' }
 }
+$traceDir = Join-Path $userRoot 'qa-weasel-trace'
+New-Item -ItemType Directory -Force $traceDir | Out-Null
+try {
 Run-Installer $setup '/S'
 $first = (Get-ItemProperty $key).PayloadDir
 Check-CurrentPreview $first 'clean' -DesktopApps
@@ -129,3 +132,9 @@ foreach ($view in 'Registry64','Registry32') {
 Check-Preserved $stockBefore $stableBefore
 Write-Host 'Original Weasel, stable Korean IME and existing user-data sentinel survived preview setup and removal.'
 if ($failures.Count) { throw ("Candidate acceptance failures: " + ($failures -join ', ')) }
+ } finally {
+    if (Test-Path $traceDir) {
+        Get-ChildItem $traceDir -Filter 'tsf-*.txt' | Copy-Item -Destination out/screens
+        Remove-Item -Recurse -Force $traceDir
+    }
+}
