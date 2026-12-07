@@ -1,8 +1,8 @@
-param([Parameter(Mandatory)][ValidateSet('Notepad','Search')][string]$HostApp)
+param([Parameter(Mandatory)][ValidateSet('Notepad','Search')][string]$HostApp,[switch]$UseKoreanEngine)
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $OutputEncoding = [Console]::OutputEncoding
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName PresentationFramework, UIAutomationClient, UIAutomationTypes, System.Drawing
+Add-Type -AssemblyName PresentationFramework, UIAutomationClient, UIAutomationTypes, System.Drawing, System.Windows.Forms
 Add-Type -TypeDefinition @'
 using System;
 using System.Text;
@@ -163,7 +163,19 @@ try {
             Pump 300
         }
         if (!$notepad) { throw 'Could not open synthetic text file in Notepad' }
-        [NativeQA]::Raise($notepad.MainWindowHandle)
+        $focused = $false
+        foreach ($i in 1..5) {
+            [NativeQA]::Raise($notepad.MainWindowHandle)
+            $rect = New-Object 'NativeQA+Rect'
+            if ([NativeQA]::GetWindowRect($notepad.MainWindowHandle,[ref]$rect)) {
+                $null = [NativeQA]::SetCursorPos($rect.Left + 135, $rect.Top + 120)
+                [NativeQA]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+                [NativeQA]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+            }
+            Pump 500
+            try { $null = Focused-Editor; $focused = $true; break } catch {}
+        }
+        if (!$focused) { throw 'Notepad editor did not get focus' }
     } else {
         $script:allowed = @('SearchHost','SearchApp','SearchUI')
         $opened = $false
@@ -177,7 +189,7 @@ try {
         if (!$opened) { throw 'Windows Search did not expose its focused text field' }
     }
     Pump 700
-    $expected = ([string][char]0x97D3) + [char]0x570B
+    $expected = if ($UseKoreanEngine) { ([string][char]0xD55C) + [char]0xAD84 } else { ([string][char]0x97D3) + [char]0x570B }
     $pass = $false
     foreach ($attempt in 0..3) {
         $null = Focused-Editor
@@ -211,6 +223,18 @@ try {
             [NativeQA]::Event(17,0,$true)
             Pump 500
             $commit = [IO.File]::ReadAllText($inputFile)
+            if (!$commit) {
+                # Capture only data from the newly created synthetic editor,
+                # on this disposable CI VM. Never use a real user's clipboard.
+                $null = Focused-Editor
+                [Windows.Forms.Clipboard]::Clear()
+                [NativeQA]::Event(17,0,$false)
+                try { Tap 65; Tap 67 } finally { [NativeQA]::Event(17,0,$true) }
+                Pump 350
+                $commit = [Windows.Forms.Clipboard]::GetText()
+                [Windows.Forms.Clipboard]::Clear()
+                Tap 39
+            }
         } else {
             $commit = Read-Editor
         }
