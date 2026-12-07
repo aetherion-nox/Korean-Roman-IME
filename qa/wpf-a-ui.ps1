@@ -122,11 +122,11 @@ try {
         $pre = $edit.Text
         $visible = [NativeQA]::VisibleCandidate() -ne [IntPtr]::Zero
         Save-Desktop "Editor-$word-before.png"
-        Tap 49
+        Tap 51
         Pump 420
         $commit = $edit.Text
         Save-Desktop "Editor-$word-after.png"
-        $result += [ordered]@{host='WPF';raw=$word;visible_panel=$visible;preedit=$pre;after_digit=$commit}
+        $result += [ordered]@{host='WPF';raw=$word;visible_panel=$visible;preedit=$pre;pressed_digit=3; after_digit=$commit}
     }
     $result | ConvertTo-Json -Depth 4 | Tee-Object -FilePath (Join-Path $script:out 'editor-result.json')
 } finally { $window.Close() }

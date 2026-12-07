@@ -182,11 +182,11 @@ try {
             $pre = Cdp 'value'
             $visible = [NativeQA]::VisibleCandidate() -ne [IntPtr]::Zero
             Save-Desktop "Chrome-$word-before.png"
-            Tap 49
+            Tap 51
             Pump 420
             $commit = Cdp 'value'
             Save-Desktop "Chrome-$word-after.png"
-            $result += [ordered]@{ host='Chrome'; raw=$word; visible_panel=$visible; preedit=$pre; after_digit=$commit }
+            $result += [ordered]@{ host='Chrome'; raw=$word; visible_panel=$visible; preedit=$pre; pressed_digit=3; after_digit=$commit }
         }
     } else {
         Save-Desktop 'Chrome-not-activated.png'

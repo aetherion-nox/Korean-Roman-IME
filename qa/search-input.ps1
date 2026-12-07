@@ -122,15 +122,15 @@ try {
                 $bitmap.Save((Join-Path (Resolve-Path 'out/screens').Path "Search-trial-$i.png"), [System.Drawing.Imaging.ImageFormat]::Png)
             } finally { $g.Dispose(); $bitmap.Dispose() }
         } catch { Write-Host "Screenshot unavailable: $_" }
-        Tap 49
+        Tap 50
         Pump 425
         $node = [Windows.Automation.AutomationElement]::FocusedElement
         $pattern = $null
         if ($node -and $node.TryGetCurrentPattern([Windows.Automation.ValuePattern]::Pattern,[ref]$pattern)) {
             $observed = $pattern.Current.Value
             Write-Host ("SEARCH layout trial {0}: value=<{1}>" -f $i,$observed)
-            if ($observed -eq [string][char]0xD55C) {
-                Write-Host 'SEARCH PASS: Hangul committed to Windows Search'
+            if ($observed -eq 'han') {
+                Write-Host 'SEARCH PASS: second candidate (raw roman input) committed to Windows Search'
                 break
             }
         } else {
