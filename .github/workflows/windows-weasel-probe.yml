@@ -2,19 +2,22 @@ name: Weasel compatibility probe (no release)
 on:
   push:
     branches: [qa/windows-weasel-2.0.0]
+    paths: [qa/weasel/**, .github/workflows/windows-weasel-probe.yml]
 permissions:
   contents: read
 jobs:
-  chrome:
+  host:
     strategy:
       fail-fast: false
       matrix:
         os: [windows-2025, windows-11-arm]
+        app: [Chrome, Search, Notepad]
     runs-on: ${{ matrix.os }}
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
+        if: matrix.app == 'Chrome'
         with:
           node-version: '22'
       - name: Install official Weasel with isolated test schema
@@ -47,18 +50,19 @@ jobs:
           for ($i = 0; $i -lt 20 -and !(Test-Path $schema); $i++) { Start-Sleep -Seconds 1 }
           if (!(Test-Path $schema)) { throw "Fixture not deployed to $schema" }
       - name: Exercise real Chrome input and exact second-candidate commit
+        if: matrix.app == 'Chrome'
         shell: pwsh
         run: |
           powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File qa/weasel/chrome.ps1
           if ($LASTEXITCODE -ne 0) { throw 'Chrome compatibility probe did not pass' }
       - name: Exercise Windows taskbar Search
-        if: always() && steps.install.outcome == 'success'
+        if: matrix.app == 'Search'
         shell: pwsh
         run: |
           powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File qa/weasel/desktop.ps1 Search
           if ($LASTEXITCODE -ne 0) { throw 'Search compatibility probe did not pass' }
       - name: Exercise actual Notepad editor
-        if: always() && steps.install.outcome == 'success'
+        if: matrix.app == 'Notepad'
         shell: pwsh
         run: |
           powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File qa/weasel/desktop.ps1 Notepad
@@ -67,6 +71,6 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: weasel-probe-${{ matrix.os }}
+          name: weasel-probe-${{ matrix.os }}-${{ matrix.app }}
           path: out/screens
           if-no-files-found: ignore
