@@ -14,11 +14,12 @@
 // TSF protocol; conversion, dictionary matching and ranking stay in our broker.
 class KoreanRomanHandler final : public weasel::RequestHandler {
 public:
-    explicit KoreanRomanHandler(weasel::UI* ui) : ui_(ui) {
+    KoreanRomanHandler(weasel::UI* ui, bool tsfInlinePreedit)
+        : ui_(ui), tsfInlinePreedit_(tsfInlinePreedit) {
         auto& st = ui_->style();
         st.font_face = st.label_font_face = st.comment_font_face = L"Segoe UI";
         st.font_point = 18; st.label_font_point = 14; st.comment_font_point = 12;
-        st.inline_preedit = true;
+        st.inline_preedit = tsfInlinePreedit_;
         st.back_color = 0xfff7f7f7; st.border_color = 0xffd9d9d9;
         st.text_color = st.candidate_text_color = st.label_text_color = 0xff222222;
         st.hilited_back_color = st.hilited_candidate_back_color = 0xffa75916;
@@ -105,6 +106,7 @@ private:
         bool shiftTap = false;
     };
     weasel::UI* ui_;
+    const bool tsfInlinePreedit_;
     DWORD active_ = 0, lastSession_ = 0;
     bool english_ = false;
     std::map<DWORD, SessionInfo> sessions_;
@@ -274,11 +276,7 @@ private:
         refreshPreferences();
         // Use Weasel's normal candidate-window preedit in the standalone preview.
         // Select this on the server before emitting both config and UI style.
-#ifdef KOREAN_ROMAN_WEASEL_PREVIEW
-        const bool inlinePreedit = false;
-#else
-        const bool inlinePreedit = info.tsf;
-#endif
+        const bool inlinePreedit = info.tsf && tsfInlinePreedit_;
         auto style = ui_->style();
         style.inline_preedit = inlinePreedit;
         const auto size = static_cast<int>(shortcuts_.fontSize);

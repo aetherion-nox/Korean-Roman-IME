@@ -39,7 +39,7 @@ def main():
         ("std::unique_ptr<RimeWithWeaselHandler>", "std::unique_ptr<KoreanRomanHandler>"),
     ])
     edit(server / "WeaselServerApp.cpp", [
-        ("std::make_unique<RimeWithWeaselHandler>(&m_ui)", "std::make_unique<KoreanRomanHandler>(&m_ui)"),
+        ("std::make_unique<RimeWithWeaselHandler>(&m_ui)", f"std::make_unique<KoreanRomanHandler>(&m_ui, {str(not args.standalone).lower()})"),
     ])
     # C++20 enables strict string literal constness in MSVC. The SCM's
     # SERVICE_TABLE_ENTRY still uses a writable TCHAR pointer.

@@ -134,7 +134,14 @@ Write-Host 'Original Weasel, stable Korean IME and existing user-data sentinel s
 if ($failures.Count) { throw ("Candidate acceptance failures: " + ($failures -join ', ')) }
  } finally {
     if (Test-Path $traceDir) {
-        Get-ChildItem $traceDir -Filter 'tsf-*.txt' | Copy-Item -Destination out/screens
+        $traces = @(Get-ChildItem $traceDir -Filter 'tsf-*.txt')
+        $traces | Copy-Item -Destination out/screens
+        $responses = @($traces | Select-String -Pattern ' response 1 [0-7] [01]$')
+        if (!$responses) { throw 'Standalone preview trace contained no parsed TSF responses' }
+        if ($responses | Where-Object { $_.Line -match ' response 1 [1357] [01]$' }) {
+            throw 'Standalone popup-mode QA parsed an unexpected inline-preedit response'
+        }
+        Write-Host "Standalone popup-mode QA verified $($responses.Count) non-inline TSF responses."
         Remove-Item -Recurse -Force $traceDir
     }
 }
