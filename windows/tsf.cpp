@@ -16,6 +16,7 @@
 #include <shellapi.h>
 
 #include "broker.h"
+#include "candidate-anchor-policy.h"
 #include "panel-navigation.h"
 #include "tsf-commit-policy.h"
 #ifdef KOREAN_ROMAN_SEARCH_RPC
@@ -909,18 +910,11 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
             hasAnchor = true;
         };
         auto usable = [&](const RECT& bounds) {
-            if (bounds.left > bounds.right || bounds.top >= bounds.bottom) return false;
-            const LONG height = bounds.bottom - bounds.top;
-            const LONG width = bounds.right - bounds.left;
-            // Reject document/view-sized rectangles so the panel does not jump to a corner.
-            if (height > 96 || width > 480) return false;
-            if (haveScreen) {
-                const LONG screenHeight = screen.bottom - screen.top;
-                const LONG screenWidth = screen.right - screen.left;
-                if (screenHeight > 0 && height * 4 >= screenHeight) return false;
-                if (screenWidth > 0 && width * 2 >= screenWidth) return false;
-            }
-            return true;
+            const bool inlineDesktop = composition && !uiLess && !immersive && !messageOnly
+                && !detachedPreedit && !popupOnly;
+            return ime::usableCandidateAnchor(bounds.right - bounds.left, bounds.bottom - bounds.top,
+                haveScreen ? screen.right - screen.left : 0,
+                haveScreen ? screen.bottom - screen.top : 0, inlineDesktop);
         };
 
         Com<ITfRange> end;
