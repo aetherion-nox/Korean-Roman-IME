@@ -31,6 +31,8 @@ public static class NativeQA {
         }
         return IntPtr.Zero;
     }
+    [DllImport("user32")] public static extern bool SetCursorPos(int x, int y);
+    [DllImport("user32")] public static extern void mouse_event(uint flags, uint dx, uint dy, uint data, UIntPtr extra);
     [DllImport("user32")] public static extern bool IsWindowVisible(IntPtr hwnd);
     [DllImport("user32", CharSet=CharSet.Unicode)] public static extern IntPtr LoadKeyboardLayout(string layout, uint flags);
     [DllImport("user32")] public static extern IntPtr GetKeyboardLayout(uint thread);
@@ -97,12 +99,23 @@ function Handle-Chrome {
 }
 function Ensure-Foreground {
     $foreground = [NativeQA]::GetForegroundWindow()
-    if ([NativeQA]::GetPid($foreground) -ne $script:browser.Id) {
-        $null = [NativeQA]::SetForegroundWindow($script:chromeHandle)
-        Pump 220
+    if ($foreground -eq $script:chromeHandle) { return }
+    $null = (New-Object -ComObject WScript.Shell).AppActivate($script:browser.Id)
+    $null = [NativeQA]::SetForegroundWindow($script:chromeHandle)
+    Pump 500
+    $foreground = [NativeQA]::GetForegroundWindow()
+    if ($foreground -ne $script:chromeHandle) {
+        $rect = New-Object 'NativeQA+Rect'
+        if ([NativeQA]::GetWindowRect($script:chromeHandle,[ref]$rect)) {
+            $null = [NativeQA]::SetCursorPos($rect.Left + 180, $rect.Top + 170)
+            [NativeQA]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+            [NativeQA]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+            Pump 500
+        }
     }
-    if ([NativeQA]::GetPid([NativeQA]::GetForegroundWindow()) -ne $script:browser.Id) {
-        throw 'Chrome could not get keyboard focus'
+    $foreground = [NativeQA]::GetForegroundWindow()
+    if ($foreground -ne $script:chromeHandle -and [NativeQA]::GetPid($foreground) -ne $script:browser.Id) {
+        throw ("Chrome did not get keyboard focus; foreground=" + [NativeQA]::Title($foreground))
     }
 }
 function Clear-Field {

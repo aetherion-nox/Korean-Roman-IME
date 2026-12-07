@@ -44,13 +44,6 @@ jobs:
           Get-ComputerInfo | Select-Object WindowsProductName, WindowsVersion, OsBuildNumber
           powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File qa/wpf-a-ui.ps1
           if ($LASTEXITCODE -ne 0) { throw "WPF test harness error $LASTEXITCODE" }
-      - name: Try the actual taskbar Search
-        if: always()
-        shell: pwsh
-        run: |
-          New-Item -ItemType Directory -Force out/screens | Out-Null
-          powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File qa/search-input.ps1
-          if ($LASTEXITCODE -ne 0) { throw "Search test harness error $LASTEXITCODE" }
       - name: Exercise an ordinary Chrome web input
         if: always()
         shell: pwsh
@@ -58,6 +51,13 @@ jobs:
           New-Item -ItemType Directory -Force out/screens | Out-Null
           powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File qa/a-ui.ps1
           if ($LASTEXITCODE -ne 0) { throw "Chrome test harness error $LASTEXITCODE" }
+      - name: Try the actual taskbar Search
+        if: always()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out/screens | Out-Null
+          powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File qa/search-input.ps1
+          if ($LASTEXITCODE -ne 0) { throw "Search test harness error $LASTEXITCODE" }
       - uses: actions/upload-artifact@v4
         if: always()
         with:

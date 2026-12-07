@@ -1,5 +1,5 @@
 $ErrorActionPreference = 'Stop'
-Add-Type -AssemblyName PresentationFramework, UIAutomationClient, UIAutomationTypes
+Add-Type -AssemblyName PresentationFramework, UIAutomationClient, UIAutomationTypes, System.Drawing
 Add-Type -TypeDefinition @'
 using System;
 using System.Text;
@@ -114,12 +114,14 @@ try {
         $candidate = [NativeQA]::FindWindow('KoreanRomanIME.Candidates.cffd653c', $null)
         $candidateVisible = [NativeQA]::IsWindowVisible($candidate)
         Write-Host "SEARCH trial ${i}: native candidate visible=$candidateVisible"
-        $bitmap = [System.Drawing.Bitmap]::new([System.Windows.SystemParameters]::PrimaryScreenWidth, [System.Windows.SystemParameters]::PrimaryScreenHeight)
-        $g = [System.Drawing.Graphics]::FromImage($bitmap)
         try {
-            $g.CopyFromScreen(0,0,0,0,$bitmap.Size)
-            $bitmap.Save((Join-Path (Resolve-Path 'out/screens').Path "Search-trial-$i.png"), [System.Drawing.Imaging.ImageFormat]::Png)
-        } finally { $g.Dispose(); $bitmap.Dispose() }
+            $bitmap = [System.Drawing.Bitmap]::new([int][System.Windows.SystemParameters]::PrimaryScreenWidth, [int][System.Windows.SystemParameters]::PrimaryScreenHeight)
+            $g = [System.Drawing.Graphics]::FromImage($bitmap)
+            try {
+                $g.CopyFromScreen(0,0,0,0,$bitmap.Size)
+                $bitmap.Save((Join-Path (Resolve-Path 'out/screens').Path "Search-trial-$i.png"), [System.Drawing.Imaging.ImageFormat]::Png)
+            } finally { $g.Dispose(); $bitmap.Dispose() }
+        } catch { Write-Host "Screenshot unavailable: $_" }
         Tap 49
         Pump 425
         $node = [Windows.Automation.AutomationElement]::FocusedElement
