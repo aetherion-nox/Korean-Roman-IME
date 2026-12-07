@@ -51,18 +51,18 @@ jobs:
         run: |
           powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File qa/weasel/chrome.ps1
           if ($LASTEXITCODE -ne 0) { throw 'Chrome compatibility probe did not pass' }
-      - name: Exercise actual Notepad editor
-        if: always() && steps.install.outcome == 'success'
-        shell: pwsh
-        run: |
-          powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File qa/weasel/desktop.ps1 Notepad
-          if ($LASTEXITCODE -ne 0) { throw 'Notepad compatibility probe did not pass' }
       - name: Exercise Windows taskbar Search
         if: always() && steps.install.outcome == 'success'
         shell: pwsh
         run: |
           powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File qa/weasel/desktop.ps1 Search
           if ($LASTEXITCODE -ne 0) { throw 'Search compatibility probe did not pass' }
+      - name: Exercise actual Notepad editor
+        if: always() && steps.install.outcome == 'success'
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File qa/weasel/desktop.ps1 Notepad
+          if ($LASTEXITCODE -ne 0) { throw 'Notepad compatibility probe did not pass' }
       - name: Upload test screenshots
         if: always()
         uses: actions/upload-artifact@v4

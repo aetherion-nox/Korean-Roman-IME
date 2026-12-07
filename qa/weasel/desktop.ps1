@@ -166,11 +166,17 @@ try {
         [NativeQA]::Raise($notepad.MainWindowHandle)
     } else {
         $script:allowed = @('SearchHost','SearchApp','SearchUI')
-        [NativeQA]::Event(91,0,$false)
-        Tap 83
-        [NativeQA]::Event(91,0,$true)
+        $opened = $false
+        foreach ($i in 1..4) {
+            [NativeQA]::Event(91,0,$false)
+            Tap 83
+            [NativeQA]::Event(91,0,$true)
+            Pump 1800
+            try { $null = Focused-Editor; $opened = $true; break } catch {}
+        }
+        if (!$opened) { throw 'Windows Search did not expose its focused text field' }
     }
-    Pump 2100
+    Pump 700
     $expected = ([string][char]0x97D3) + [char]0x570B
     $pass = $false
     foreach ($attempt in 0..3) {
@@ -196,7 +202,18 @@ try {
         Save-Desktop "Weasel-$HostApp-trial-$attempt-before.png"
         Tap 50
         Pump 575
-        $commit = Read-Editor
+        if ($HostApp -eq 'Notepad') {
+            $null = Focused-Editor
+            # UIA on classic Notepad can return an empty value after TSF commit.
+            # Save only this synthetic test file and require the exact on-disk text.
+            [NativeQA]::Event(17,0,$false)
+            Tap 83
+            [NativeQA]::Event(17,0,$true)
+            Pump 500
+            $commit = [IO.File]::ReadAllText($inputFile)
+        } else {
+            $commit = Read-Editor
+        }
         Write-Host "$HostApp trial $attempt native panel=$visible; preedit=<$preedit>; second candidate=<$commit>"
         if ($commit -eq $expected) {
             Save-Desktop "Weasel-$HostApp-trial-$attempt-after.png"
