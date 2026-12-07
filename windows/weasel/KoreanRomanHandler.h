@@ -118,7 +118,7 @@ private:
         const auto now = GetTickCount64();
         if (prefsRefresh_ && now < prefsRefresh_) return;
         shortcuts_ = ReadShortcuts();
-        paging_ = ReadCandidatePagingKeys();
+        paging_ = ReadPagingKeys();
         separators_ = ReadSeparationKeys();
         prefsRefresh_ = now + 750;
     }
