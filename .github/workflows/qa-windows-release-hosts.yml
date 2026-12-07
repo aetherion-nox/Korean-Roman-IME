@@ -1,0 +1,66 @@
+name: Exercise shipped Windows IME in cloud desktop apps
+on:
+  push:
+    branches: [qa/windows-release-hosts-20261207]
+permissions:
+  contents: read
+jobs:
+  candidate-ui:
+    runs-on: windows-2025
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Download and verify the unmodified Windows release installer
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out | Out-Null
+          $asset = 'Korean-Roman-IME-Windows-v1.2.0-x64-Setup.exe'
+          $url = 'https://github.com/aetherion-nox/Korean-Roman-IME/releases/download/windows-v1.2.0/'
+          curl.exe -fLsS --retry 3 -o "out/$asset" "$url$asset"
+          if ($LASTEXITCODE) { throw 'Installer download failed' }
+          curl.exe -fLsS --retry 3 -o "out/$asset.sha256" "$url$asset.sha256"
+          if ($LASTEXITCODE) { throw 'Checksum download failed' }
+          $expected = [regex]::Match((Get-Content "out/$asset.sha256" -Raw),'(?i)[a-f0-9]{64}').Value
+          $actual = (Get-FileHash "out/$asset" -Algorithm SHA256).Hash
+          if ($expected -ne 'f1fa3c8b4767832c07803db4169100e0f092dab6a603ac79e4f79769c3526f91' -or $actual -ne $expected) { throw 'Installer hash mismatch' }
+          Write-Host "VERIFIED Windows v1.2.0 release SHA256=$actual"
+          $langs = Get-WinUserLanguageList
+          if ($langs.LanguageTag -notcontains 'ko-KR') {
+            $langs.Add('ko-KR')
+            Set-WinUserLanguageList $langs -Force
+          }
+          Start-Process "$env:windir/System32/ctfmon.exe"
+          $p = Start-Process (Resolve-Path "out/$asset").Path '/S' -PassThru
+          if (!$p.WaitForExit(120000) -or $p.ExitCode -ne 0) { throw 'Installer failed' }
+      - name: Exercise Windows desktop editor
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out/screens | Out-Null
+          Get-ComputerInfo | Select-Object WindowsProductName, WindowsVersion, OsBuildNumber
+          powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File qa/wpf-a-ui.ps1
+          if ($LASTEXITCODE -ne 0) { throw "WPF test harness error $LASTEXITCODE" }
+      - name: Try the actual taskbar Search
+        if: always()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out/screens | Out-Null
+          powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File qa/search-input.ps1
+          if ($LASTEXITCODE -ne 0) { throw "Search test harness error $LASTEXITCODE" }
+      - name: Exercise an ordinary Chrome web input
+        if: always()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out/screens | Out-Null
+          powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File qa/a-ui.ps1
+          if ($LASTEXITCODE -ne 0) { throw "Chrome test harness error $LASTEXITCODE" }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: released-windows-1.2.0-input-screens
+          path: out/screens
+          if-no-files-found: warn
