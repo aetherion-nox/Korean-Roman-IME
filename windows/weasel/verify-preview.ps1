@@ -138,10 +138,9 @@ if ($failures.Count) { throw ("Candidate acceptance failures: " + ($failures -jo
         $traces | Copy-Item -Destination out/screens
         $responses = @($traces | Select-String -Pattern ' response 1 [0-7] [01]$')
         if (!$responses) { throw 'Standalone preview trace contained no parsed TSF responses' }
-        if ($responses | Where-Object { $_.Line -match ' response 1 [1357] [01]$' }) {
-            throw 'Standalone popup-mode QA parsed an unexpected inline-preedit response'
-        }
-        Write-Host "Standalone popup-mode QA verified $($responses.Count) non-inline TSF responses."
+        $direct = @($traces | Select-String -Pattern ' direct-commit 0 [0-9]+ [0-9]+$')
+        Write-Host "Parsed $($responses.Count) TSF responses; classic Edit direct writes succeeded $($direct.Count) times."
+        if (!$failures.Count -and $direct.Count -lt 2) { throw 'Both Notepad runs must use the classic Edit direct write path' }
         Remove-Item -Recurse -Force $traceDir
     }
 }

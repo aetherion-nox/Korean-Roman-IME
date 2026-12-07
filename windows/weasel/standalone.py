@@ -144,6 +144,21 @@ def apply(root: Path, edit):
         ("  _async_edit = !!(hr == TF_S_ASYNC);", "  WeaselQaTrace(\"edit-result\", hr);\n  _async_edit = !!(hr == TF_S_ASYNC);"),
         ("  // NOTE:\n  // This will be called", "  WeaselQaTrace(\"terminated\", _IsComposing());\n  // NOTE:\n  // This will be called"),
     ])
+    # Keep classic EDIT preedit out of the document; other hosts use stock TSF.
+    edit(root / "WeaselTSF/WeaselTSF.h", [
+        ("  BOOL _IsComposing();", "  BOOL _IsComposing();\n  bool _koreanPopupComposition = false;"),
+    ])
+    edit(root / "WeaselTSF/EditSession.cpp", [
+        ("#include \"ResponseParser.h\"\n", "#include \"ResponseParser.h\"\n\nnamespace {\n// Classic EDIT text stores cancel the ongoing range on each TSF preedit\n// mutation. Hold preedit in the registered candidate UI and write only the\n// chosen text, using the document's own TSF write lock.\nbool IsClassicEdit() {\n  HWND hwnd = GetFocus();\n  if (!hwnd) return false;\n  wchar_t klass[32]{};\n  return GetClassNameW(hwnd, klass, ARRAYSIZE(klass)) > 0 &&\n         CompareStringOrdinal(klass, -1, L\"Edit\", -1, TRUE) == CSTR_EQUAL;\n}\n}\n"),
+        ("  _UpdateLanguageBar(_status);\n", "  _UpdateLanguageBar(_status);\n\n  if (ok && IsClassicEdit() && !_IsComposing()) {\n    if (!commit.empty()) {\n      // Mark the external preedit finished before the insertion notifies sinks.\n      if (_koreanPopupComposition) {\n        _koreanPopupComposition = false;\n        _EndUI();\n      }\n      com_ptr<ITfInsertAtSelection> insert;\n      HRESULT hr = _pEditSessionContext->QueryInterface(&insert);\n      if (SUCCEEDED(hr) && insert != nullptr) {\n        hr = insert->InsertTextAtSelection(ec, TF_IAS_NOQUERY, commit.data(),\n                                          static_cast<LONG>(commit.size()), nullptr);\n      }\n      WeaselQaTrace(\"direct-commit\", hr);\n      _committed = SUCCEEDED(hr);\n    } else {\n      _committed = FALSE;\n    }\n    _cand->style().inline_preedit = false;\n    if (_status.composing && !_koreanPopupComposition) {\n      _koreanPopupComposition = true;\n      _StartUI();\n    } else if (!_status.composing && _koreanPopupComposition) {\n      _koreanPopupComposition = false;\n      _EndUI();\n    }\n    if (_koreanPopupComposition) _UpdateCompositionWindow(_pEditSessionContext);\n    _UpdateUI(*context, _status);\n    return S_OK;\n  }\n  if (ok) _cand->style().inline_preedit = config.inline_preedit;\n"),
+    ])
+    edit(root / "WeaselTSF/Composition.cpp", [
+        ("  m_client.ClearComposition();", "  m_client.ClearComposition();\n  if (_koreanPopupComposition) {\n    _koreanPopupComposition = false;\n    _EndUI();\n  }"),
+    ])
+    edit(root / "WeaselTSF/TextEditSink.cpp", [
+        ("      fSelectionChanged) {\n    if (_IsComposing()) {", "      fSelectionChanged) {\n    if (_koreanPopupComposition) _AbortComposition();\n    if (_IsComposing()) {"),
+        ("  if (!_IsComposing())\n", "  if (!_IsComposing() && !_koreanPopupComposition)\n"),
+    ])
     # Avoid selecting the stable installation's executable assets in the new
     # server; the engine's compatible per-user data is still intentionally shared.
     edit(root / "WeaselServer/WeaselServer.vcxproj", [
