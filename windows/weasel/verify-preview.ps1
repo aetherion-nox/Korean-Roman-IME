@@ -3,6 +3,7 @@ $ErrorActionPreference = 'Stop'
 $tip = '{31C1E6F7-406A-4F5D-8791-4EBCF914E218}'
 $profile = '{CCCA4756-C519-4A68-B4A3-CF8FE6D48E95}'
 $key = 'HKLM:\Software\KoreanRomanIMEWeasel'
+$failures = [Collections.Generic.List[string]]::new()
 $setup = (Resolve-Path 'out/Korean-Roman-IME-Windows-v2.0.0-beta.1-x64-Setup.exe').Path
 New-Item -ItemType Directory -Force out/screens | Out-Null
 function Run-Installer($exe, $installerArgs) {
@@ -53,7 +54,10 @@ function Check-CurrentPreview($payload, $label, [switch]$DesktopApps) {
         Set-Content $script $harness -Encoding UTF8
         try {
             powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File $script @probeArgs
-            if ($LASTEXITCODE -ne 0) { throw "Installed package $($probe.Name) smoke test failed" }
+            if ($LASTEXITCODE -ne 0) {
+                $failures.Add("$label/$($probe.Name)")
+                Write-Warning "Installed package $label/$($probe.Name) failed; continuing to independently verify other apps and uninstall."
+            }
         } finally {
             Get-ChildItem out/screens -Filter "Weasel-$($probe.Name)*.png" |
               Rename-Item -NewName { "$label-" + $_.Name }
@@ -124,3 +128,4 @@ foreach ($view in 'Registry64','Registry32') {
 }
 Check-Preserved $stockBefore $stableBefore
 Write-Host 'Original Weasel, stable Korean IME and existing user-data sentinel survived preview setup and removal.'
+if ($failures.Count) { throw ("Candidate acceptance failures: " + ($failures -join ', ')) }
