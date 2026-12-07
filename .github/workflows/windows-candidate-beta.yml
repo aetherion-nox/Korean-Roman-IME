@@ -74,6 +74,7 @@ jobs:
           }
           windows/verify-registration.ps1 -Installer out/Korean-Roman-IME-Windows-x64-Setup.exe -PreviousInstaller $previous -KeyTest out/native/Release/KoreanRomanKeyTest.exe -KeyTest32 out/native32/Release/KoreanRomanKeyTest.exe
       - name: Install the packaged prerelease for real desktop tests
+        id: install-qa
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force out/screens | Out-Null
@@ -86,13 +87,27 @@ jobs:
           $installer = (Resolve-Path 'out/Korean-Roman-IME-Windows-x64-Setup.exe').Path
           $p = Start-Process $installer '/S' -PassThru
           if (!$p.WaitForExit(120000) -or $p.ExitCode -ne 0) { throw 'Installer failed' }
-      - name: Check desktop editor, Chrome and taskbar Search
+      - name: Interactive editor candidate probe
+        if: always() && steps.install-qa.outcome == 'success'
         shell: pwsh
         run: |
-          foreach ($hostName in @('editor','chrome','search')) {
-            powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File "qa/windows-ime-beta-$hostName.ps1"
-            if ($LASTEXITCODE -ne 0) { throw "Test harness failed: $hostName" }
-          }
+          powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File "qa/windows-ime-beta-editor.ps1"
+          if ($LASTEXITCODE -ne 0) { throw "Test harness failed: editor" }
+      - name: Interactive chrome candidate probe
+        if: always() && steps.install-qa.outcome == 'success'
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File "qa/windows-ime-beta-chrome.ps1"
+          if ($LASTEXITCODE -ne 0) { throw "Test harness failed: chrome" }
+      - name: Interactive search candidate probe
+        if: always() && steps.install-qa.outcome == 'success'
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File "qa/windows-ime-beta-search.ps1"
+          if ($LASTEXITCODE -ne 0) { throw "Test harness failed: search" }
+      - name: Gate all three desktop surfaces
+        shell: pwsh
+        run: |
           python qa/check-windows-ime-beta.py
           if ($LASTEXITCODE -ne 0) { throw 'Candidate display or selection regression' }
       - uses: actions/upload-artifact@v4

@@ -80,7 +80,7 @@ $chrome = @(
 ) | Where-Object { Test-Path $_ } | Select-Object -First 1
 if (!$chrome) { throw 'Chrome is not installed on the Windows runner' }
 Write-Host ("CHROME version " + (Get-Item $chrome).VersionInfo.ProductVersion)
-$testProfile = Join-Path $env:RUNNER_TEMP 'chrome-ime-qa'
+$testProfile = Join-Path $env:RUNNER_TEMP ('chrome-ime-qa-' + [Guid]::NewGuid().ToString('N'))
 $cdp = 9238
 $browser = Start-Process $chrome -ArgumentList @('--no-first-run','--no-default-browser-check','--disable-search-engine-choice-screen', "--remote-debugging-port=$cdp", "--user-data-dir=`"$testProfile`"", 'about:blank') -PassThru
 $driver = Join-Path $PSScriptRoot 'chrome-ime-cdp.mjs'
@@ -90,7 +90,14 @@ function Cdp([string]$cmd, [string]$arg = '') {
     return $out
 }
 function Handle-Chrome {
-    foreach ($attempt in 1..30) {
+    foreach ($attempt in 1..120) {
+        $targetWindow = Get-Process chrome -ErrorAction SilentlyContinue |
+            Where-Object { $_.MainWindowHandle -ne [IntPtr]::Zero -and $_.MainWindowTitle -like 'Windows IME candidate test*' } |
+            Select-Object -First 1
+        if ($targetWindow) {
+            $script:browser = $targetWindow
+            return $targetWindow.MainWindowHandle
+        }
         $script:browser.Refresh()
         if ($script:browser.MainWindowHandle -ne [IntPtr]::Zero) { return $script:browser.MainWindowHandle }
         Pump 250
@@ -153,13 +160,13 @@ function Save-Panel([string]$name) {
     (Get-FileHash (Join-Path $script:out $name)).Hash
 }
 $script:out = (Resolve-Path 'out/screens').Path
-$script:chromeHandle = Handle-Chrome
 $null = [NativeQA]::SetProcessDPIAware()
 try {
     $null = [NativeQA]::LoadKeyboardLayout('00000412', 1)
     Write-Host ('CHROME profile result: 0x{0:X8}' -f [NativeQA]::Activate())
     $url = 'data:text/html,%3Ctitle%3EWindows%20IME%20candidate%20test%3C%2Ftitle%3E%3Ch2%20style%3D%22margin%3A40px%2024px%2010px%22%3EKorean%20Roman%20IME%3A%20single-key%20candidate%20test%3C%2Fh2%3E%3Cinput%20id%3Dq%20name%3Dp%20style%3D%22margin%3A16px%2024px%3Bfont-size%3A28px%22%3E'
     Write-Host (Cdp 'open' $url)
+    $script:chromeHandle = Handle-Chrome
     Ensure-Foreground
     $typed = ''
     foreach ($attempt in 0..4) {
