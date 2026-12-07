@@ -1,0 +1,127 @@
+name: Weasel + Korean Roman engine (QA only)
+on:
+  push:
+    branches: [qa/windows-weasel-2.0.0]
+    paths: [windows/weasel/**, .github/workflows/windows-weasel-adapter.yml]
+permissions:
+  contents: read
+jobs:
+  adapter:
+    runs-on: windows-2025
+    timeout-minutes: 40
+    env:
+      PLATFORM_TOOLSET: v143
+      VERSION_MAJOR: '0'
+      VERSION_MINOR: '17'
+      VERSION_PATCH: '4'
+      PRODUCT_VERSION: 0.17.4.0
+      FILE_VERSION: 0.17.4.0
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/checkout@v4
+        with:
+          repository: rime/weasel
+          ref: 9cc96e20dc71b80876b12f689bb5863c76c2a7ed
+          path: upstream-weasel
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: microsoft/setup-msbuild@v2
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build our unmodified desktop engine
+        run: |
+          .\gradlew.bat :desktop:installDist :desktop:test
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Prepare pinned upstream dependencies
+        working-directory: upstream-weasel
+        shell: pwsh
+        run: |
+          curl.exe -fLsS --retry 3 -o boost.7z https://archives.boost.io/release/1.84.0/source/boost_1_84_0.7z
+          if ($LASTEXITCODE -ne 0) { throw 'Boost download failed' }
+          7z x boost.7z -odeps -bd -bso0
+          if ($LASTEXITCODE -ne 0) { throw 'Boost extraction failed' }
+          $boost = (Resolve-Path deps/boost_1_84_0).Path
+          "BOOST_ROOT=$boost" >> $env:GITHUB_ENV
+          curl.exe -fLsS --retry 3 -o rime.7z https://github.com/rime/librime/releases/download/1.13.1/rime-1c23358-Windows-msvc-x64.7z
+          if ($LASTEXITCODE -ne 0) { throw 'Librime download failed' }
+          7z x rime.7z -orime-dist -bd -bso0
+          if ($LASTEXITCODE -ne 0) { throw 'Librime extraction failed' }
+          foreach ($file in @('rime_api.h','rime.lib')) {
+            $picked = Get-ChildItem rime-dist -Recurse -Filter $file | Select-Object -First 1
+            if (!$picked) { throw "Missing $file in upstream archive" }
+            $dest = if ($file -like '*.h') { 'include' } else { 'lib64' }
+            Copy-Item $picked.FullName $dest
+          }
+      - name: Build Boost libraries required by the Weasel server
+        working-directory: upstream-weasel/deps/boost_1_84_0
+        shell: cmd
+        run: |
+          call bootstrap.bat
+          if errorlevel 1 exit /b 1
+          b2.exe -j%NUMBER_OF_PROCESSORS% --with-filesystem --with-json --with-locale --with-regex --with-serialization --with-system --with-thread define=BOOST_USE_WINAPI_VERSION=0x0603 toolset=msvc-14.3 architecture=x86 address-model=64 variant=release link=static runtime-link=static threading=multi stage
+          if errorlevel 1 exit /b 1
+      - name: Configure and build the integrated x64 Weasel server
+        shell: pwsh
+        run: |
+          python windows/weasel/apply-overlay.py upstream-weasel
+          if ($LASTEXITCODE -ne 0) { throw 'Cannot apply the upstream overlay' }
+          Push-Location upstream-weasel
+          try {
+            cscript.exe //nologo render.js weasel.props BOOST_ROOT PLATFORM_TOOLSET VERSION_MAJOR VERSION_MINOR VERSION_PATCH PRODUCT_VERSION FILE_VERSION
+            msbuild.exe weasel.sln /m /t:WeaselServer /p:Configuration=Release /p:Platform=x64 /v:minimal
+            if ($LASTEXITCODE -ne 0) { throw 'Integrated TSF server build failed' }
+            if (!(Test-Path output/WeaselServer.exe)) { throw 'No integrated server' }
+          } finally { Pop-Location }
+      - name: Install stock frontend and swap in the test backend on the disposable runner
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out/screens | Out-Null
+          $installer = Join-Path $PWD 'out/weasel-installer.exe'
+          curl.exe --fail --silent --show-error --location --retry 2 -o $installer 'https://github.com/rime/weasel/releases/download/0.17.4/weasel-0.17.4.0-installer.exe'
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash $installer).Hash -ne 'cf509534a8f5f8af9c98ed7cbb8f135439f145a8cbe7e50ede42bb5b5ab45c29') { throw 'Invalid Weasel package' }
+          $langs = Get-WinUserLanguageList
+          if ($langs.LanguageTag -notcontains 'zh-Hans-CN' -and $langs.LanguageTag -notcontains 'zh-CN') {
+            $langs.Add('zh-CN')
+            Set-WinUserLanguageList $langs -Force
+          }
+          Start-Process "$env:windir/System32/ctfmon.exe"
+          $p = Start-Process $installer '/S' -PassThru
+          if (!$p.WaitForExit(150000) -or $p.ExitCode -ne 0) { throw 'Weasel frontend install failed' }
+          $stock = $null
+          for ($i = 0; $i -lt 20 -and !$stock; $i++) {
+            $stock = Get-Process WeaselServer -ErrorAction SilentlyContinue | Select-Object -First 1
+            if (!$stock) { Start-Sleep -Seconds 1 }
+          }
+          if (!$stock -or !$stock.Path) { throw 'Stock Weasel server is not running' }
+          $target = $stock.Path
+          $stock | Stop-Process -Force
+          $stock.WaitForExit(10000) | Out-Null
+          $payload = Join-Path $PWD 'out\korean-engine'
+          New-Item -ItemType Directory -Force (Join-Path $payload 'engine') | Out-Null
+          Copy-Item desktop/build/install/desktop/lib (Join-Path $payload 'engine/lib') -Recurse
+          Copy-Item app/src/main/assets (Join-Path $payload 'assets') -Recurse
+          jlink --add-modules java.desktop,java.sql,java.naming,java.prefs,jdk.charsets,jdk.crypto.ec --output (Join-Path $payload 'runtime')
+          if ($LASTEXITCODE -ne 0) { throw 'Engine runtime packaging failed' }
+          $registry = 'HKLM:\Software\KoreanRomanIME'
+          New-Item -Force $registry | Out-Null
+          New-ItemProperty $registry -Name PayloadDir -Value $payload -PropertyType String -Force | Out-Null
+          Copy-Item upstream-weasel/output/WeaselServer.exe $target -Force
+          $custom = Start-Process $target -PassThru
+          Start-Sleep -Seconds 3
+          if ($custom.HasExited) { throw "Integrated Korean backend failed: $($custom.ExitCode)" }
+      - name: Type through the stock Windows frontend and commit our engine's second candidate
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File qa/weasel/chrome.ps1 -UseKoreanEngine
+          if ($LASTEXITCODE -ne 0) { throw 'Integrated Weasel/engine test did not pass' }
+      - name: Keep only QA screenshots (no installer or release)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: integrated-weasel-engine-evidence
+          path: out/screens
+          if-no-files-found: ignore

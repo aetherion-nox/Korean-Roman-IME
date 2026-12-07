@@ -1,0 +1,53 @@
+"""Patch a disposable, pinned upstream Weasel source tree for a server-only probe."""
+import argparse
+from pathlib import Path
+import shutil
+import subprocess
+
+UPSTREAM = "9cc96e20dc71b80876b12f689bb5863c76c2a7ed"
+
+def edit(path, replacements):
+    contents = path.read_bytes()
+    separator = b"\r\n" if b"\r\n" in contents else b"\n"
+    text = contents.decode("utf-8-sig").replace("\r\n", "\n")
+    for original, replacement in replacements:
+        if text.count(original) == 0:
+            raise RuntimeError(f"Unexpected upstream source {path}: {original}")
+        text = text.replace(original, replacement)
+    signature = b"\xef\xbb\xbf" if contents.startswith(b"\xef\xbb\xbf") else b""
+    path.write_bytes(signature + text.encode("utf-8").replace(b"\n", separator))
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("weasel_root", type=Path)
+    args = parser.parse_args()
+    root = args.weasel_root.resolve()
+    rev = subprocess.check_output(["git", "-C", str(root), "rev-parse", "HEAD"], text=True).strip()
+    if rev != UPSTREAM:
+        raise SystemExit(f"Expected upstream Weasel {UPSTREAM}; saw {rev}")
+    source = Path(__file__).resolve().parent
+    server = root / "WeaselServer"
+    for file in ("KoreanRomanHandler.h", "session.h"):
+        shutil.copyfile(source / file, server / file)
+    for file in ("broker.cpp", "broker.h"):
+        shutil.copyfile(source.parent / file, server / file)
+    edit(server / "WeaselServerApp.h", [
+        ("#include <RimeWithWeasel.h>", '#include "KoreanRomanHandler.h"'),
+        ("std::unique_ptr<RimeWithWeaselHandler>", "std::unique_ptr<KoreanRomanHandler>"),
+    ])
+    edit(server / "WeaselServerApp.cpp", [
+        ("std::make_unique<RimeWithWeaselHandler>(&m_ui)", "std::make_unique<KoreanRomanHandler>(&m_ui)"),
+    ])
+    edit(server / "WeaselServer.vcxproj", [
+        ("<LanguageStandard>stdcpp17", "<LanguageStandard>stdcpp20"),
+        ("imm32.lib;usp10.lib;rime.lib;", "imm32.lib;usp10.lib;rime.lib;ws2_32.lib;shell32.lib;ole32.lib;advapi32.lib;uuid.lib;"),
+        ('    <ClCompile Include="WeaselServerApp.cpp" />',
+         '''    <ClCompile Include="WeaselServerApp.cpp" />
+    <ClCompile Include="broker.cpp">
+      <PrecompiledHeader>NotUsing</PrecompiledHeader>
+      <PreprocessorDefinitions>UNICODE;_UNICODE;NOMINMAX;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>'''),
+    ])
+
+if __name__ == "__main__":
+    main()

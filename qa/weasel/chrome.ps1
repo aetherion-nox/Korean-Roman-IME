@@ -1,3 +1,4 @@
+param([switch]$UseKoreanEngine)
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $OutputEncoding = [Console]::OutputEncoding
 $ErrorActionPreference = 'Stop'
@@ -209,7 +210,7 @@ try {
     Pump 450
     Save-Desktop 'Weasel-Chrome-after.png'
     $commit = Cdp 'value'
-    $expected = ([string][char]0x97D3) + [char]0x570B
+    $expected = if ($UseKoreanEngine) { ([string][char]0xD55C) + [char]0xAD84 } else { ([string][char]0x97D3) + [char]0x570B }
     if ($commit -ne $expected) { throw "Expected exact second candidate <$expected> but saw <$commit>" }
     Write-Host "Chrome: candidate panel visible=$visible, second candidate committed <$commit>"
     if (!$visible) { throw 'Candidate selected but no visible panel found' }
