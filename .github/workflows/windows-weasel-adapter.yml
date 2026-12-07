@@ -56,7 +56,13 @@ jobs:
             $dest = if ($file -like '*.h') { 'include' } else { 'lib64' }
             Copy-Item $picked.FullName $dest
           }
+      - uses: actions/cache/restore@v4
+        id: boost
+        with:
+          path: upstream-weasel/deps/boost_1_84_0/stage/lib
+          key: weasel-boost-1-84-0-windows-2022-vc143-static-x64-v1
       - name: Build Boost libraries required by the Weasel server
+        if: steps.boost.outputs.cache-hit != 'true'
         working-directory: upstream-weasel/deps/boost_1_84_0
         shell: cmd
         run: |
@@ -64,6 +70,11 @@ jobs:
           if errorlevel 1 exit /b 1
           b2.exe -j%NUMBER_OF_PROCESSORS% --with-filesystem --with-json --with-locale --with-regex --with-serialization --with-system --with-thread define=BOOST_USE_WINAPI_VERSION=0x0603 toolset=msvc-14.3 architecture=x86 address-model=64 variant=release link=static runtime-link=static threading=multi stage
           if errorlevel 1 exit /b 1
+      - uses: actions/cache/save@v4
+        if: steps.boost.outputs.cache-hit != 'true'
+        with:
+          path: upstream-weasel/deps/boost_1_84_0/stage/lib
+          key: ${{ steps.boost.outputs.cache-primary-key }}
       - name: Configure and build the integrated x64 Weasel server
         shell: pwsh
         run: |
@@ -76,6 +87,14 @@ jobs:
             if ($LASTEXITCODE -ne 0) { throw 'Integrated TSF server build failed' }
             if (!(Test-Path output/WeaselServer.exe)) { throw 'No integrated server' }
           } finally { Pop-Location }
+      - name: Enable the stock Weasel profile language using Windows PowerShell
+        shell: powershell
+        run: |
+          $langs = Get-WinUserLanguageList
+          if ($langs.LanguageTag -notcontains 'zh-Hans-CN' -and $langs.LanguageTag -notcontains 'zh-CN') {
+            $langs.Add('zh-CN')
+            Set-WinUserLanguageList $langs -Force
+          }
       - name: Install stock frontend and swap in the test backend on the disposable runner
         shell: pwsh
         run: |
@@ -83,11 +102,6 @@ jobs:
           $installer = Join-Path $PWD 'out/weasel-installer.exe'
           curl.exe --fail --silent --show-error --location --retry 2 -o $installer 'https://github.com/rime/weasel/releases/download/0.17.4/weasel-0.17.4.0-installer.exe'
           if ($LASTEXITCODE -ne 0 -or (Get-FileHash $installer).Hash -ne 'cf509534a8f5f8af9c98ed7cbb8f135439f145a8cbe7e50ede42bb5b5ab45c29') { throw 'Invalid Weasel package' }
-          $langs = Get-WinUserLanguageList
-          if ($langs.LanguageTag -notcontains 'zh-Hans-CN' -and $langs.LanguageTag -notcontains 'zh-CN') {
-            $langs.Add('zh-CN')
-            Set-WinUserLanguageList $langs -Force
-          }
           Start-Process "$env:windir/System32/ctfmon.exe"
           $p = Start-Process $installer '/S' -PassThru
           if (!$p.WaitForExit(150000) -or $p.ExitCode -ne 0) { throw 'Weasel frontend install failed' }
@@ -99,7 +113,7 @@ jobs:
           if (!$stock -or !$stock.Path) { throw 'Stock Weasel server is not running' }
           $target = $stock.Path
           $stock | Stop-Process -Force
-          $stock.WaitForExit(10000) | Out-Null
+          if (!$stock.WaitForExit(10000)) { throw 'Stock server did not exit' }
           $payload = Join-Path $PWD 'out\korean-engine'
           New-Item -ItemType Directory -Force (Join-Path $payload 'engine') | Out-Null
           Copy-Item desktop/build/install/desktop/lib (Join-Path $payload 'engine/lib') -Recurse
@@ -110,7 +124,7 @@ jobs:
           New-Item -Force $registry | Out-Null
           New-ItemProperty $registry -Name PayloadDir -Value $payload -PropertyType String -Force | Out-Null
           Copy-Item upstream-weasel/output/WeaselServer.exe $target -Force
-          $custom = Start-Process $target -PassThru
+          $custom = Start-Process $target -WorkingDirectory (Split-Path $target) -PassThru
           Start-Sleep -Seconds 3
           if ($custom.HasExited) { throw "Integrated Korean backend failed: $($custom.ExitCode)" }
       - name: Type through the stock Windows frontend and commit our engine's second candidate
