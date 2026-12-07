@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][ValidateSet('Notepad','Search')][string]$HostApp,[switch]$UseKoreanEngine)
+param([Parameter(Mandatory)][ValidateSet('Notepad','Search')][string]$HostApp,[switch]$UseKoreanEngine,[switch]$VerifyClassicContinuation)
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $OutputEncoding = [Console]::OutputEncoding
 $ErrorActionPreference = 'Stop'
@@ -251,6 +251,35 @@ try {
         Switch-Layout
     }
     if (!$pass) { throw "Second candidate did not commit correctly in $HostApp" }
+    if ($HostApp -eq 'Notepad' -and $VerifyClassicContinuation) {
+        Type-Roman 'hanguk'
+        Pump 850
+        if ([NativeQA]::VisibleCandidate($server.Id) -eq [IntPtr]::Zero) {
+            throw 'The candidate panel did not reopen after committing the first word'
+        }
+        Tap 27
+        Pump 300
+        if ([NativeQA]::VisibleCandidate($server.Id) -ne [IntPtr]::Zero) {
+            throw 'Escape did not close the candidate panel'
+        }
+        Type-Roman 'hanguk'
+        Pump 850
+        if ([NativeQA]::VisibleCandidate($server.Id) -eq [IntPtr]::Zero) {
+            throw 'The candidate panel did not reopen after cancellation'
+        }
+        Tap 50
+        Pump 575
+        $null = Focused-Editor
+        [NativeQA]::Event(17,0,$false)
+        try { Tap 83 } finally { [NativeQA]::Event(17,0,$true) }
+        Pump 500
+        $actual = [IO.File]::ReadAllText($inputFile)
+        if ($actual -cne ($expected + $expected)) {
+            throw "Notepad committed unwanted text during cancellation or lost the second choice: <$actual>"
+        }
+        Write-Host "Notepad cancellation preserved text; a second choice appended exactly <$actual>."
+        Save-Desktop 'Weasel-Notepad-continuation.png'
+    }
 } catch {
     Save-Desktop "Weasel-$HostApp-error.png"
     throw

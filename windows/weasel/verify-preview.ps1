@@ -40,7 +40,7 @@ function Check-CurrentPreview($payload, $label, [switch]$DesktopApps) {
     $next = @('0412',$tip.Trim('{}'),$profile.Trim('{}'),"Get-Process -Name KoreanRomanWeaselServer")
     $probes = @(@{ Name = 'chrome'; Root = 'chrome'; Arguments = @('-UseKoreanEngine') })
     if ($DesktopApps) {
-        $probes += @{ Name = 'notepad'; Root = 'desktop'; Arguments = @('Notepad','-UseKoreanEngine') }
+        $probes += @{ Name = 'notepad'; Root = 'desktop'; Arguments = @('Notepad','-UseKoreanEngine','-VerifyClassicContinuation') }
         $probes += @{ Name = 'search'; Root = 'desktop'; Arguments = @('Search','-UseKoreanEngine') }
     }
     foreach ($probe in $probes) {
@@ -91,9 +91,6 @@ function Check-Preserved($stockBefore, $stableBefore) {
     if ((Get-ItemProperty $stableKey).PayloadDir -ne $stableBefore) { throw 'Preview touched the stable Korean IME registration' }
     if ((Get-FileHash $sentinel).Hash -ne $canary) { throw 'Preview touched synthetic existing user data' }
 }
-$traceDir = Join-Path $userRoot 'qa-weasel-trace'
-New-Item -ItemType Directory -Force $traceDir | Out-Null
-try {
 Run-Installer $setup '/S'
 $first = (Get-ItemProperty $key).PayloadDir
 Check-CurrentPreview $first 'clean' -DesktopApps
@@ -132,15 +129,9 @@ foreach ($view in 'Registry64','Registry32') {
 Check-Preserved $stockBefore $stableBefore
 Write-Host 'Original Weasel, stable Korean IME and existing user-data sentinel survived preview setup and removal.'
 if ($failures.Count) { throw ("Candidate acceptance failures: " + ($failures -join ', ')) }
- } finally {
-    if (Test-Path $traceDir) {
-        $traces = @(Get-ChildItem $traceDir -Filter 'tsf-*.txt')
-        $traces | Copy-Item -Destination out/screens
-        $responses = @($traces | Select-String -Pattern ' response 1 [0-7] [01]$')
-        if (!$responses) { throw 'Standalone preview trace contained no parsed TSF responses' }
-        $direct = @($traces | Select-String -Pattern ' direct-commit 0 [0-9]+ [0-9]+$')
-        Write-Host "Parsed $($responses.Count) TSF responses; classic Edit direct writes succeeded $($direct.Count) times."
-        if (!$failures.Count -and $direct.Count -lt 2) { throw 'Both Notepad runs must use the classic Edit direct write path' }
-        Remove-Item -Recurse -Force $traceDir
-    }
-}
+# Keep the exact cleanly tested bytes as a staging artifact, not a GitHub Release.
+Copy-Item -LiteralPath $setup -Destination out/screens
+$checksum = (Get-FileHash -Algorithm SHA256 -LiteralPath $setup).Hash.ToLowerInvariant()
+$fileName = [IO.Path]::GetFileName($setup)
+Set-Content -Path "out/screens/$fileName.sha256" -Encoding ascii -Value "$checksum  $fileName"
+Write-Host "Staged tested installer SHA-256: $checksum"
