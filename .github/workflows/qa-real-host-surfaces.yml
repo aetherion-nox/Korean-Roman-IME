@@ -1,0 +1,49 @@
+name: Exact installed Windows IME in three real desktop inputs
+on:
+  push:
+    branches: [qa/windows-v1.2-real-host-surfaces]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  native:
+    runs-on: windows-2022
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        surface: [chrome, search, explorer]
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          repository: aetherion-nox/Korean-Roman-IME
+          github-token: ${{ github.token }}
+          run-id: 48294233733
+          name: windows-x64-installer
+          path: out/pinned
+      - name: Verify and install the exact prior right-click build
+        shell: pwsh
+        run: |
+          $file=(Resolve-Path out/pinned/Korean-Roman-IME-Windows-x64-Setup.exe).Path
+          $sha=(Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($sha -ne '9ca921c4a1efc87690bda0b1839ce1abb0c1126dfc1f57abbc757a6e6071f51a') { throw "Pinned installer mismatch $sha" }
+          Write-Host "Exact installed EXE SHA-256 $sha"
+          $p=Start-Process $file -ArgumentList '/S' -PassThru
+          if (!$p.WaitForExit(180000) -or $p.ExitCode -ne 0) { throw 'Exact installer failed' }
+          $app=(Get-ItemProperty HKLM:\Software\KoreanRomanIME).PayloadDir
+          if (!(Test-Path "$app\KoreanRomanTIP.dll")) { throw 'Installed TSF DLL absent' }
+      - name: Real target native keyboard and screen capture
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File qa/capture-exact-installed-real-hosts.ps1 -Surface ${{ matrix.surface }}
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Upload screen evidence even for failed and inconclusive surfaces
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: installed-desktop-evidence-${{ matrix.surface }}
+          path: out/proof
+          if-no-files-found: ignore
