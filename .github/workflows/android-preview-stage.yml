@@ -1,0 +1,63 @@
+name: Android 2.0 preview signing and upgrade (staging only)
+on:
+  push:
+    branches: [qa/android-2.0-staging]
+permissions:
+  contents: read
+jobs:
+  stage:
+    if: github.repository == 'aetherion-nox/Korean-Roman-IME'
+    runs-on: ubuntu-latest
+    timeout-minutes: 18
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build and test Android
+        run: bash gradlew :app:testDebugUnitTest :app:assembleRelease
+      - name: Fetch pinned dictionary data
+        env:
+          KOREAN_IME_CI_APK_DICTIONARY_FALLBACK: '1'
+        run: bash scripts/fetch-release-dictionaries.sh out/dictionaries
+      - name: Verify version and sign both APKs
+        id: sign
+        env:
+          ANDROID_SIGNING_BUNDLE_B64: ${{ secrets.ANDROID_SIGNING_BUNDLE_B64 }}
+        run: |
+          set -euo pipefail
+          umask 077
+          if [ -z "$ANDROID_SIGNING_BUNDLE_B64" ]; then
+            echo "::error::ANDROID_SIGNING_BUNDLE_B64 is not configured"
+            exit 1
+          fi
+          keys=$(mktemp -d)
+          trap 'rm -rf "$keys"' EXIT
+          printf '%s' "$ANDROID_SIGNING_BUNDLE_B64" | base64 --decode |
+            tar -xz -C "$keys" --no-same-owner --no-same-permissions keystore.p12 password.txt alias.txt
+          unset ANDROID_SIGNING_BUNDLE_B64
+          apk=app/build/outputs/apk/release/app-release-unsigned.apk
+          version=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" |
+            sed -n "s/^package:.*versionName='\([^']*\)'.*/\1/p")
+          test "$version" = 2.0.0-beta.1
+          bash scripts/package-android-release.sh "$apk" out/dictionaries "$keys" dist "$version"
+          printf 'tag=v%s\n' "$version" >> "$GITHUB_OUTPUT"
+      - name: Verify both signed variants and test in-place Android upgrade
+        env:
+          RELEASE_TAG: ${{ steps.sign.outputs.tag }}
+        run: bash scripts/verify-android-upgrade.sh
+      - name: Record APK checksums
+        run: (cd dist && sha256sum -- *.apk > SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: signed-android-${{ steps.sign.outputs.tag }}
+          path: dist/
+          if-no-files-found: error
+          retention-days: 7
