@@ -31,6 +31,26 @@ function Wait-PreviewServer($payload) {
     }
     throw "The preview server did not start from $payload"
 }
+# Called only on this disposable runner. Print no endpoint secret.
+function Trace-SettingsHandoff($phase) {
+    $root = Join-Path $env:LOCALAPPDATA 'KoreanRomanIME'
+    $endpoint = Join-Path $root 'engine.endpoint'
+    Write-Host "Settings handoff: $phase"
+    if (Test-Path -LiteralPath $endpoint) {
+        $fields = (Get-Content -LiteralPath $endpoint -Encoding UTF8 -Raw).Trim() -split ' ', 5
+        Write-Host "Endpoint fields=$($fields.Length); port=$($fields[0]); payload=$($fields[4])"
+        $port = 0
+        if ([int]::TryParse($fields[0], [ref]$port)) {
+            Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue |
+                ForEach-Object { Write-Host "Endpoint listener PID=$($_.OwningProcess)" }
+        }
+    } else { Write-Host 'Endpoint file is absent' }
+    Get-Process -Name java,javaw,KoreanRomanSettings -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -like '*Korean Roman IME*' -or $_.Path -like '*KoreanRomanIME*' } |
+        ForEach-Object { Write-Host "Process $($_.Name) PID=$($_.Id) path=$($_.Path)" }
+    $engineLog = Join-Path $root 'engine.log'
+    if (Test-Path -LiteralPath $engineLog) { Get-Content -LiteralPath $engineLog -Tail 16 }
+}
 function Check-SettingsEntry($payload, $label) {
     $shortcut = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Korean Roman IME 2.0 Preview Settings.lnk'
     $entry = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
@@ -39,8 +59,12 @@ function Check-SettingsEntry($payload, $label) {
     if (!$entry.IconLocation.StartsWith("$payload\ime.ico,", [StringComparison]::OrdinalIgnoreCase)) {
         throw "Wrong settings shortcut icon: $($entry.IconLocation)"
     }
+    if ($label -eq 'upgrade') { Trace-SettingsHandoff 'before launch' }
     $setup = Start-Process $entry.TargetPath -ArgumentList '--check' -PassThru
-    if (!$setup.WaitForExit(30000) -or $setup.ExitCode -ne 0) { throw 'Installed Settings launcher did not open' }
+    if (!$setup.WaitForExit(30000) -or $setup.ExitCode -ne 0) {
+        Trace-SettingsHandoff "$label launcher failure"
+        throw 'Installed Settings launcher did not open'
+    }
     $endpoint = Join-Path $env:LOCALAPPDATA 'KoreanRomanIME\engine.endpoint'
     $details = (Get-Content -LiteralPath $endpoint -Encoding UTF8 -Raw).Trim()
     # Do not log the socket authentication token.
