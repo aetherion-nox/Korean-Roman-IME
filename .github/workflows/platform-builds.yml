@@ -1,4 +1,4 @@
-name: Native Windows mode menu acceptance (pinned unfixed installer)
+name: Native Windows mode menu acceptance: reproduce on unfixed installer
 on:
   push:
     branches: [qa/windows-v1.2-mode-settings]
