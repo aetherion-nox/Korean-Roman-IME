@@ -25,6 +25,16 @@ public static class UI {
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport("input.dll",EntryPoint="InstallLayoutOrTip",ExactSpelling=true,CharSet=CharSet.Unicode)]
     public static extern bool InstallLayoutOrTip(string id,uint flags);
+    delegate bool EnumCallback(IntPtr window,IntPtr arg);
+    [DllImport("user32")] static extern bool EnumWindows(EnumCallback callback,IntPtr data);
+    [DllImport("user32")] static extern bool IsWindowVisible(IntPtr window);
+    [DllImport("user32")] public static extern uint GetWindowThreadProcessId(IntPtr window,out uint id);
+    public static uint WindowPid(IntPtr window) { uint id; GetWindowThreadProcessId(window,out id); return id; }
+    public static IntPtr[] VisibleWindows() {
+       var windows = new System.Collections.Generic.List<IntPtr>();
+       EnumWindows(delegate(IntPtr h,IntPtr unused) { if (IsWindowVisible(h)) windows.Add(h); return true; }, IntPtr.Zero);
+       return windows.ToArray();
+    }
     public static IntPtr Tray() { return FindWindow("Shell_TrayWnd",null); }
     public static string Title(IntPtr hwnd) { var s=new StringBuilder(512); GetWindowText(hwnd,s,s.Capacity); return s.ToString(); }
     public static int Activate() {
@@ -163,21 +173,22 @@ try {
         $b = $settings[0].Current.BoundingRectangle
         Mouse -x ([int](($b.Left+$b.Right)/2)) -y ([int](($b.Top+$b.Bottom)/2))
     }
-    for ($i=0;$i -lt 90;$i++) {
-        $front = [UI]::GetForegroundWindow()
-        if ($front -eq [IntPtr]::Zero) { Start-Sleep -Milliseconds 300; continue }
-        $element = [Windows.Automation.AutomationElement]::FromHandle($front)
-        $title = [UI]::Title($front)
-        if ($element -and $title -match '(?i)Korean Roman IME.*Settings|韓語羅馬字輸入法設置|韩语罗马字输入法设置|한국어 로마자 입력기|韓国語ローマ字') {
-            $proc=Get-Process -Id $element.Current.ProcessId
-            if ($proc.ProcessName -match '^javaw?$' -and $proc.Path -like "$env:QA_PAYLOAD\*") {
-                Screenshot ('02-settings-' + $settingsRoute + '.png')
-                Set-Content out/menu-capture/settings-observed.json -Encoding UTF8 -Value (([ordered]@{title=$title; process=$proc.ProcessName; installedPayloadMatch=$true; route=$settingsRoute }) | ConvertTo-Json)
-                Write-Host "Settings opened via $settingsRoute : $title ($($proc.ProcessName))"
-                exit 0
-            }
+    for ($i=0;$i -lt 120;$i++) {
+        foreach ($win in [UI]::VisibleWindows()) {
+            $title = [UI]::Title($win)
+            if ($title -notmatch '(?i)Korean Roman IME.*Settings|韓語羅馬字輸入法設置|韩语罗马字输入法设置|한국어 로마자 입력기|韓国語ローマ字') { continue }
+            $proc = Get-Process -Id ([UI]::WindowPid($win)) -ErrorAction SilentlyContinue
+            $path = if ($proc) { $proc.Path } else { '' }
+            Write-Host "Observed visible Settings candidate with process $($proc.ProcessName): $title"
+            if ($proc.ProcessName -notmatch '^javaw?$' -or !$path -or !$path.StartsWith($env:QA_PAYLOAD + '\',[StringComparison]::OrdinalIgnoreCase)) { continue }
+            $null = [UI]::SetForegroundWindow($win)
+            Start-Sleep -Milliseconds 400
+            Screenshot ('02-settings-' + $settingsRoute + '.png')
+            Set-Content out/menu-capture/settings-observed.json -Encoding UTF8 -Value (([ordered]@{title=$title; process=$proc.ProcessName; installedPayloadMatch=$true; route=$settingsRoute }) | ConvertTo-Json)
+            Write-Host "Settings opened via $settingsRoute : $title ($($proc.ProcessName))"
+            exit 0
         }
-        Start-Sleep -Milliseconds 300
+        Start-Sleep -Milliseconds 250
     }
     Screenshot '02-settings-click-unverified.png'
     throw 'No confirmed Settings window belonging to the pinned payload'
