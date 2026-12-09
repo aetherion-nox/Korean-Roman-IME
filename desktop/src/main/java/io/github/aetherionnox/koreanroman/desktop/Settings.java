@@ -94,12 +94,10 @@ final class Settings {
             });
         });
         var locale = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.TRAILING));
-        if (WindowsUpdate.preview(VERSION)) {
-            var updates = new JButton(t("检查更新"));
-            updates.setName("check-windows-update");
-            updates.addActionListener(event -> checkForUpdates(updates));
-            locale.add(updates);
-        }
+        var updates = new JButton(t("检查更新"));
+        updates.setName("check-windows-update");
+        updates.addActionListener(event -> checkForUpdates(updates));
+        locale.add(updates);
         locale.add(new JLabel(t("界面语言 / Language")));
         locale.add(languages);
         tabs = new JTabbedPane();
@@ -131,8 +129,8 @@ final class Settings {
     private void checkForUpdates(JButton button) {
         button.setEnabled(false);
         button.setText(t("正在检查更新…"));
-        new SwingWorker<java.util.Optional<WindowsUpdate.Release>, Void>() {
-            @Override protected java.util.Optional<WindowsUpdate.Release> doInBackground() throws java.io.IOException {
+        new SwingWorker<WindowsUpdate.Result, Void>() {
+            @Override protected WindowsUpdate.Result doInBackground() throws java.io.IOException {
                 return WindowsUpdate.check(VERSION);
             }
 
@@ -141,18 +139,24 @@ final class Settings {
                 button.setText(t("检查更新"));
                 try {
                     var result = get();
-                    if (result.isEmpty()) {
-                        JOptionPane.showMessageDialog(frame, t("没有找到比 Windows v%s 更新的可下载版本。", VERSION),
-                                t("检查更新"), JOptionPane.INFORMATION_MESSAGE);
+                    var stable = result.stable();
+                    var prerelease = result.prerelease();
+                    String summary = t("当前安装的 Windows 版本：v%s", VERSION) + "\n\n"
+                            + t("正式版：%s", stable.map(release -> "v" + release.version()).orElseGet(() -> t("没有可下载的更新")))
+                            + "\n" + t("预发行版：%s", prerelease.map(release -> "v" + release.version()).orElseGet(() -> t("没有可下载的更新")));
+                    if (stable.isEmpty() && prerelease.isEmpty()) {
+                        JOptionPane.showMessageDialog(frame, summary, t("检查更新"), JOptionPane.INFORMATION_MESSAGE);
                         return;
                     }
-                    var release = result.orElseThrow();
-                    Object[] options = {t("打开发行页面"), t("关闭")};
-                    int answer = JOptionPane.showOptionDialog(frame,
-                            t("发现 Windows v%s（当前：v%s）。更新不会自动安装。", release.version(), VERSION),
+                    var options = new java.util.ArrayList<String>();
+                    var releases = new java.util.ArrayList<WindowsUpdate.Release>();
+                    stable.ifPresent(release -> { options.add(t("打开正式版页面")); releases.add(release); });
+                    prerelease.ifPresent(release -> { options.add(t("打开预发行版页面")); releases.add(release); });
+                    options.add(t("关闭"));
+                    int answer = JOptionPane.showOptionDialog(frame, summary + "\n\n" + t("更新不会自动安装。"),
                             t("检查更新"), JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE,
-                            null, options, options[0]);
-                    if (answer == 0) openUpdatePage(release);
+                            null, options.toArray(), options.get(options.size() - 1));
+                    if (answer >= 0 && answer < releases.size()) openUpdatePage(releases.get(answer));
                 } catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();
                 } catch (java.util.concurrent.ExecutionException | RuntimeException unavailable) {

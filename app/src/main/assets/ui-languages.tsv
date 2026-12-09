@@ -323,3 +323,10 @@ Enter：提交；Shift 单按：韩英切换；CapsLock：韩语字母／英文�
 打开发行页面	開啟發行頁面	Open release page	リリースページを開く	릴리스 페이지 열기
 复制发行页面地址：	複製發行頁面網址：	Copy the release page address:	リリースページのアドレスをコピー：	릴리스 페이지 주소 복사:
 无法检查更新。请稍后重试。	無法檢查更新。請稍後重試。	Could not check for updates. Try again later.	更新を確認できませんでした。後でもう一度お試しください。	업데이트를 확인하지 못했습니다. 나중에 다시 시도하세요.
+当前安装的 Windows 版本：v%s	目前安裝的 Windows 版本：v%s	Installed Windows version: v%s	現在の Windows 版：v%s	현재 Windows 버전: v%s
+正式版：%s	正式版：%s	Stable: %s	正式版：%s	정식 버전: %s
+预发行版：%s	預發行版：%s	Prerelease: %s	プレリリース版：%s	사전 출시 버전: %s
+没有可下载的更新	沒有可下載的更新	No newer version available	新しいバージョンはありません	다운로드할 새 버전 없음
+打开正式版页面	開啟正式版頁面	Open stable release	正式版ページを開く	정식 버전 페이지 열기
+打开预发行版页面	開啟預發行版頁面	Open prerelease	プレリリースページを開く	사전 출시 페이지 열기
+更新不会自动安装。	更新不會自動安裝。	Updates are not installed automatically.	更新は自動でインストールされません。	업데이트는 자동으로 설치되지 않습니다.

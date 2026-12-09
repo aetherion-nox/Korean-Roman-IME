@@ -14,38 +14,57 @@ final class WindowsUpdate {
     private static final String TAG = "windows-v";
     private static final URI RELEASES = URI.create("https://api.github.com/repos/" + REPO + "/releases?per_page=50");
     private static final Pattern VERSION = Pattern.compile(
-            "(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})(?:-beta\\.([1-9][0-9]{0,8}))?");
+            "(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})\\.(0|[1-9][0-9]{0,8})(?:-([0-9A-Za-z-]+(?:\\.[0-9A-Za-z-]+)*))?");
+    private static final Pattern NUMERIC_IDENTIFIER = Pattern.compile("[0-9]+");
     private static final int LIMIT = 2 * 1024 * 1024;
 
     private WindowsUpdate() {}
 
     record Release(String version, URI page) {}
 
-    private record Version(int major, int minor, int patch, int beta) implements Comparable<Version> {
+    record Result(Optional<Release> stable, Optional<Release> prerelease) {}
+
+    private record Version(int major, int minor, int patch, String prerelease) implements Comparable<Version> {
         static Version parse(String text) {
+            if (text.length() > 120) return null;
             var match = VERSION.matcher(text);
             if (!match.matches()) return null;
+            var preview = match.group(4);
+            if (preview != null) {
+                for (String id : identifiers(preview))
+                    if (numeric(id) && id.length() > 1 && id.startsWith("0")) return null;
+            }
             return new Version(Integer.parseInt(match.group(1)), Integer.parseInt(match.group(2)),
-                    Integer.parseInt(match.group(3)), match.group(4) == null
-                            ? Integer.MAX_VALUE : Integer.parseInt(match.group(4)));
+                    Integer.parseInt(match.group(3)), preview);
         }
 
-        boolean preview() { return beta != Integer.MAX_VALUE; }
+        boolean preview() { return prerelease != null; }
+
+        private static String[] identifiers(String preview) { return preview.split("[.]"); }
+
+        private static boolean numeric(String value) { return NUMERIC_IDENTIFIER.matcher(value).matches(); }
 
         @Override public int compareTo(Version other) {
             if (major != other.major) return Integer.compare(major, other.major);
             if (minor != other.minor) return Integer.compare(minor, other.minor);
             if (patch != other.patch) return Integer.compare(patch, other.patch);
-            return Integer.compare(beta, other.beta);
+            if (!preview() || !other.preview()) return Boolean.compare(other.preview(), preview());
+            var left = identifiers(prerelease);
+            var right = identifiers(other.prerelease);
+            for (int i = 0; i < Math.min(left.length, right.length); i++) {
+                boolean leftNumber = numeric(left[i]), rightNumber = numeric(right[i]);
+                if (leftNumber != rightNumber) return leftNumber ? -1 : 1;
+                if (leftNumber && left[i].length() != right[i].length())
+                    return Integer.compare(left[i].length(), right[i].length());
+                int compare = left[i].compareTo(right[i]);
+                if (compare != 0) return compare;
+            }
+            return Integer.compare(left.length, right.length);
         }
     }
 
-    static boolean preview(String installed) {
-        Version version = Version.parse(installed);
-        return version != null && version.preview();
-    }
-
-    static Optional<Release> check(String installed) throws IOException {
+    static Result check(String installed) throws IOException {
+        if (Version.parse(installed) == null) throw new IOException("Unknown installed Windows version");
         var connection = (HttpURLConnection) RELEASES.toURL().openConnection();
         try {
             connection.setInstanceFollowRedirects(false);
@@ -65,11 +84,11 @@ final class WindowsUpdate {
         }
     }
 
-    static Optional<Release> newer(String installed, String json) {
+    static Result newer(String installed, String json) {
         Version current = Version.parse(installed);
         if (current == null) throw new IllegalArgumentException("Unknown installed Windows version");
-        Release result = null;
-        Version best = current;
+        Release stable = null, prerelease = null;
+        Version bestStable = current, bestPrerelease = current;
         for (var item : JsonParser.parseString(json).getAsJsonArray()) {
             if (!item.isJsonObject()) continue;
             JsonObject entry = item.getAsJsonObject();
@@ -77,14 +96,19 @@ final class WindowsUpdate {
             if (!tag.startsWith(TAG) || !flag(entry, "draft", false)) continue;
             String version = tag.substring(TAG.length());
             Version candidate = Version.parse(version);
-            if (candidate == null || candidate.compareTo(best) <= 0
+            if (candidate == null || candidate.compareTo(candidate.preview() ? bestPrerelease : bestStable) <= 0
                     || !flag(entry, "prerelease", candidate.preview())
-                    || (!current.preview() && candidate.preview())
                     || !hasInstaller(entry, version)) continue;
-            best = candidate;
-            result = new Release(version, URI.create("https://github.com/" + REPO + "/releases/tag/" + tag));
+            var release = new Release(version, URI.create("https://github.com/" + REPO + "/releases/tag/" + tag));
+            if (candidate.preview()) {
+                bestPrerelease = candidate;
+                prerelease = release;
+            } else {
+                bestStable = candidate;
+                stable = release;
+            }
         }
-        return Optional.ofNullable(result);
+        return new Result(Optional.ofNullable(stable), Optional.ofNullable(prerelease));
     }
 
     private static boolean hasInstaller(JsonObject entry, String version) {
