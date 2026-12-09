@@ -321,6 +321,7 @@ final class Settings {
         var preview = new JLabel("한글  한국어  공부하다");
         var slider = new JSlider(12, 56, Shortcuts.load(engine.home).fontSize());
         slider.setAlignmentX(0);
+        label.setLabelFor(slider);
         Runnable refresh = () -> {
             label.setText(t("候选谚文字号 %d", slider.getValue()));
             preview.setFont(preview.getFont().deriveFont((float) slider.getValue()));
@@ -329,19 +330,26 @@ final class Settings {
         panel.add(label);
         panel.add(slider);
         panel.add(preview);
-        var controls = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.LEADING, 0, 12));
+        var controls = new JPanel(new FlowLayout(FlowLayout.LEADING, 8, 12));
         controls.setAlignmentX(0);
-        button(controls, "保存字号", () -> {
-            Shortcuts old = Shortcuts.load(engine.home);
-            try {
-                new Shortcuts(old.action(), old.settings(), slider.getValue()).save(engine.home);
-            } catch (java.io.IOException error) {
-                message(language.error(error.getMessage()));
-            }
-        });
+        button(controls, "保存字号", () -> saveCandidateFontSize(slider.getValue()));
+        button(controls, "恢复默认", () -> {
+            if (saveCandidateFontSize(Shortcuts.DEFAULT_FONT))
+                slider.setValue(Shortcuts.DEFAULT_FONT); // Refresh the preview after the write succeeds.
+        }).setName("reset-candidate-font-size");
         panel.add(controls);
         refresh.run();
         return panel;
+    }
+
+    private boolean saveCandidateFontSize(int size) {
+        try {
+            Shortcuts.saveFontSize(engine.home, size);
+            return true;
+        } catch (java.io.IOException error) {
+            message(language.error(error.getMessage()));
+            return false;
+        }
     }
 
     private JPanel fuzzy() {

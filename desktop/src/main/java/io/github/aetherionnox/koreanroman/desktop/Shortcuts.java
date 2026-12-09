@@ -105,6 +105,11 @@ record Shortcuts(int action, int settings, int fontSize) {
         return DEFAULT;
     }
 
+    static void saveFontSize(Path root, int size) throws IOException {
+        var current = load(root);
+        new Shortcuts(current.action(), current.settings(), size).save(root);
+    }
+
     void save(Path root) throws IOException {
         Path temporary = Files.createTempFile(root, "shortcuts-", ".txt");
         try {

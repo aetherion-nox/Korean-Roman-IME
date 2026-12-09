@@ -76,6 +76,29 @@ def main():
          "                                  : m_layout->GetPreeditRange();"),
     ])
 
+    # The Windows settings slider stores a logical pixel height rather than
+    # Weasel points. Retain normal point scaling for the numeric labels and
+    # comments, but match the stable GDI height for body/preedit at each DPI.
+    edit(root / "WeaselUI/DirectWriteResources.cpp", [
+        ("const wstring& fontface, int fontpoint,\n",
+         "const wstring& fontface, int fontpoint, float fontPixels,\n"),
+        ("fontpoint * dpiScaleFontPoint, L\"\",",
+         "fontPixels, L\"\","),
+        ("""  init_font(font_face, font_point, pTextFormat, wrapping);
+  init_font(font_face, font_point, pPreeditTextFormat, wrapping_preedit);
+  init_font(label_font_face, label_font_point, pLabelTextFormat, wrapping);
+  init_font(comment_font_face, comment_font_point, pCommentTextFormat,
+            wrapping);""",
+         """  const float bodyPixels = static_cast<float>(MulDiv(
+      font_point, static_cast<int>(dpiScaleLayout * 96.0f + 0.5f), 96));
+  init_font(font_face, font_point, bodyPixels, pTextFormat, wrapping);
+  init_font(font_face, font_point, bodyPixels, pPreeditTextFormat, wrapping_preedit);
+  init_font(label_font_face, label_font_point, label_font_point * dpiScaleFontPoint,
+            pLabelTextFormat, wrapping);
+  init_font(comment_font_face, comment_font_point, comment_font_point * dpiScaleFontPoint,
+            pCommentTextFormat, wrapping);"""),
+    ])
+
     if args.standalone:
         standalone.apply(root, edit)
 

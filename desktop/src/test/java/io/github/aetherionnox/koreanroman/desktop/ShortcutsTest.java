@@ -22,6 +22,17 @@ public class ShortcutsTest {
         assertEquals("Ctrl + Tab", Shortcuts.label(keys.action()));
     }
 
+    @Test public void resettingFontPersistsLegacySizeWithoutChangingCustomChords() throws Exception {
+        var root = storage.newFolder().toPath();
+        var keys = new Shortcuts(Shortcuts.parse("Ctrl + Tab"), Shortcuts.parse("Shift + F10"), 54);
+        keys.save(root);
+        Shortcuts.saveFontSize(root, 29);
+        assertEquals(new Shortcuts(keys.action(), keys.settings(), 29), Shortcuts.load(root));
+        Shortcuts.saveFontSize(root, Shortcuts.DEFAULT_FONT);
+        assertEquals(new Shortcuts(keys.action(), keys.settings(), 26), Shortcuts.load(root));
+        assertEquals("v2 265 1145 26\n", java.nio.file.Files.readString(root.resolve("shortcuts.txt")));
+    }
+
     @Test public void migratesLegacyShortcutsWithoutRewritingTheFile() throws Exception {
         var root = storage.newFolder().toPath();
         var file = root.resolve("shortcuts.txt");

@@ -71,4 +71,40 @@ public class InputSettingsPanelTest {
         SwingUtilities.invokeAndWait(() -> ((JButton) resets.get(0)).doClick());
         assertEquals(new Shortcuts(Shortcuts.SPACE, Shortcuts.DEFAULT.settings(), 34), Shortcuts.load(home));
     }
+
+    @Test public void appearanceResetChangesPreviewAndPersistsOnlyFontWithoutSaveClick() throws Exception {
+        Path home = storage.newFolder().toPath();
+        var custom = new Shortcuts(Shortcuts.parse("Ctrl + Tab"), Shortcuts.parse("Shift + F10"), 54);
+        custom.save(home);
+        var settings = new Settings(new Engine(home, Path.of("app/src/main/assets")));
+        var ui = Settings.class.getDeclaredField("language");
+        ui.setAccessible(true);
+        ui.set(settings, UiText.ENGLISH);
+        var appearance = Settings.class.getDeclaredMethod("appearance");
+        appearance.setAccessible(true);
+        SwingUtilities.invokeAndWait(() -> {
+            try {
+                var items = children((JPanel) appearance.invoke(settings));
+                var slider = items.stream().filter(javax.swing.JSlider.class::isInstance)
+                        .map(javax.swing.JSlider.class::cast).findFirst().orElseThrow();
+                var preview = items.stream().filter(c -> c instanceof javax.swing.JLabel label
+                        && label.getText().startsWith("\ud55c\uae00"))
+                        .map(javax.swing.JLabel.class::cast).findFirst().orElseThrow();
+                var reset = items.stream().filter(c -> "reset-candidate-font-size".equals(c.getName()))
+                        .map(JButton.class::cast).findFirst().orElseThrow();
+                assertEquals("Reset", reset.getText());
+                assertEquals(54, slider.getValue());
+                assertEquals(54f, preview.getFont().getSize2D(), 0.0f);
+                slider.setValue(37); // An unsaved edit is discarded by reset.
+                assertEquals(custom, Shortcuts.load(home));
+                assertEquals(37f, preview.getFont().getSize2D(), 0.0f);
+                reset.doClick();
+                assertEquals(26, slider.getValue());
+                assertEquals(26f, preview.getFont().getSize2D(), 0.0f);
+                assertEquals(new Shortcuts(custom.action(), custom.settings(), 26), Shortcuts.load(home));
+            } catch (ReflectiveOperationException error) {
+                throw new AssertionError(error);
+            }
+        });
+    }
 }
