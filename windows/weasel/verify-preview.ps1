@@ -125,11 +125,22 @@ $stockBefore = Read-StockClass
 $stableBefore = (Get-ItemProperty $stableKey).PayloadDir
 # Reproduce the stale-UI report with the stable Java Settings already running.
 $engineEndpoint = Join-Path $userRoot 'engine.endpoint'
-$stop = Start-Process "$first\KoreanRomanSettings.exe" -ArgumentList '--stop' -PassThru
-if (!$stop.WaitForExit(15000)) { throw 'Cannot stop the clean test broker' }
-for ($n = 0; $n -lt 30 -and (Test-Path $engineEndpoint); $n++) { Start-Sleep -Milliseconds 200 }
-if (Test-Path $engineEndpoint) { throw 'Clean test broker did not stop' }
-Start-Sleep -Milliseconds 600
+# End the first phase on the disposable runner, by exact installed paths.
+# Otherwise the still-active preview can bring its broker back before the
+# previous stable Settings has been started. This is fixture cleanup only.
+$firstExecutables = @("$first\KoreanRomanWeaselServer.exe", "$first\runtime\bin\javaw.exe", "$first\runtime\bin\java.exe")
+Get-Process -Name KoreanRomanWeaselServer,javaw,java -ErrorAction SilentlyContinue |
+    Where-Object { $_.Path -and $firstExecutables -contains $_.Path } |
+    ForEach-Object {
+        Stop-Process -Id $_.Id -Force
+        if (!$_.WaitForExit(15000)) { throw 'First phase process did not exit' }
+    }
+if (Test-Path -LiteralPath $engineEndpoint) {
+    $oldFields = (Get-Content -LiteralPath $engineEndpoint -Encoding UTF8 -Raw).Trim() -split ' ', 5
+    if ($oldFields.Length -eq 5 -and $oldFields[4] -eq "$first\assets") {
+        Remove-Item -LiteralPath $engineEndpoint
+    }
+}
 $oldSettings = Start-Process "$stableBefore\KoreanRomanSettings.exe" -ArgumentList '--check' -PassThru
 if (!$oldSettings.WaitForExit(30000) -or $oldSettings.ExitCode -ne 0) { throw 'Could not seed stable Settings' }
 $oldEndpoint = (Get-Content -LiteralPath $engineEndpoint -Encoding UTF8 -Raw).Trim() -split ' ', 5
