@@ -1,7 +1,7 @@
 name: Windows 2.0 standalone preview installer (QA only)
 on:
   push:
-    branches: [qa/windows-weasel-2.0.0]
+    branches: [qa/windows-weasel-2.0.0, qa/windows-weasel-conjugation-tabs]
     paths:
       - 'windows/weasel/**'
       - windows/broker.cpp

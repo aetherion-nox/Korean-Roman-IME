@@ -325,6 +325,39 @@ try {
         }
         Write-Host 'Notepad standalone-letter panel displayed and both numbered candidates committed exactly.'
         Save-Desktop 'Weasel-Notepad-jamo-committed.png'
+        Clear-Field
+        Type-Roman 'hada'
+        Pump 850
+        $basePanel = Save-Panel 'Weasel-Notepad-forms-before.png'
+        Tap 32
+        Pump 600
+        $initialTab = Save-Panel 'Weasel-Notepad-forms-open.png'
+        if ($initialTab -eq $basePanel) { throw 'Space did not open a distinct conjugation pane' }
+        Tap 39
+        Pump 400
+        $nextTab = Save-Panel 'Weasel-Notepad-forms-next.png'
+        if ($nextTab -eq $initialTab) { throw 'Right arrow did not change the conjugation tab' }
+        Tap 37
+        Pump 400
+        $restoredTab = Save-Panel 'Weasel-Notepad-forms-restored.png'
+        if ($restoredTab -ne $initialTab) { throw 'Returning to the first tab changed its rendered rows' }
+        Tap 27
+        Pump 450
+        Save-Panel 'Weasel-Notepad-forms-escaped.png' | Out-Null
+        Tap 32
+        Pump 450
+        Tap 39
+        Tap 50
+        Pump 575
+        $null = Focused-Editor
+        [NativeQA]::Event(17,0,$false)
+        try { Tap 83 } finally { [NativeQA]::Event(17,0,$true) }
+        Pump 500
+        $form = [string][char]0xd569 + [string][char]0xb2c8 + [string][char]0xb2e4
+        if ([IO.File]::ReadAllText($inputFile) -cne $form) {
+            throw 'Second conjugation form in the adjacent style did not commit the original 합니다 form'
+        }
+        Write-Host 'Installed conjugation UI opened; Left/Right rendered different tabs, restored rows, and selected the exact second form.'
     }
 } catch {
     Save-Desktop "Weasel-$HostApp-error.png"

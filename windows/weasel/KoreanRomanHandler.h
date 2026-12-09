@@ -132,6 +132,9 @@ private:
         korean_weasel::Results value;
         value.composition = std::move(reply.composition);
         value.initializing = reply.initializing;
+        value.originsTab = std::move(reply.originsTab);
+        value.styleHelp = std::move(reply.styleHelp);
+        value.actionHelp = std::move(reply.actionHelp);
         value.candidates.reserve(reply.options.size());
         for (auto& candidate : reply.options) {
             value.candidates.push_back({std::move(candidate.label), std::move(candidate.output), std::move(candidate.style)});
@@ -265,13 +268,15 @@ private:
         status.ascii_mode = s.english;
         status.composing = composing;
         ctx.preedit.str = s.results.composition;
-        ctx.cinfo.currentPage = static_cast<int>(s.pageBegin() / s.pageSize);
+        ctx.cinfo.currentPage = static_cast<int>(s.currentPage());
         ctx.cinfo.highlighted = static_cast<int>(s.selected - s.pageBegin());
-        ctx.cinfo.is_last_page = s.pageEnd() == s.results.candidates.size();
+        ctx.cinfo.is_last_page = s.lastPage();
+        ctx.aux.str = s.menuHeader();
         for (auto i = s.pageBegin(); i < s.pageEnd(); ++i) {
             ctx.cinfo.candies.emplace_back(field(s.results.candidates[i].label.substr(0, 90)));
             ctx.cinfo.labels.emplace_back(std::to_wstring(i - s.pageBegin() + 1));
-            ctx.cinfo.comments.emplace_back(field(s.results.candidates[i].style.substr(0, 24)));
+            ctx.cinfo.comments.emplace_back(s.categories.size() <= 1 ? field(s.results.candidates[i].style.substr(0, 24))
+                                                                : L"");
         }
         refreshPreferences();
         // Use Weasel's normal candidate-window preedit in the standalone preview.
@@ -300,6 +305,7 @@ private:
             const auto n = std::to_wstring(ctx.preedit.str.size());
             if (!line(L"ctx.preedit=" + field(ctx.preedit.str) + L"\n") ||
                 !line(L"ctx.preedit.cursor=0," + n + L"," + n + L"\n")) return false;
+            if (!ctx.aux.str.empty() && !line(L"ctx.aux=" + field(ctx.aux.str) + L"\n")) return false;
             if (!ctx.cinfo.empty() && !line(L"ctx.cand=" + archive(ctx.cinfo) + L"\n")) return false;
         }
         style.font_point = ui_->style().font_point;

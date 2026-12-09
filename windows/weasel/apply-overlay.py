@@ -59,6 +59,23 @@ def main():
     </ClCompile>'''),
     ])
 
+    # An unformatted auxiliary line (the conjugation heading) must not reuse
+    # the document preedit's range and widths. Keep the TSF preedit untouched.
+    edit(root / "WeaselUI/StandardLayout.cpp", [
+        ("  CSize size(0, 0);\n  if (!preedit.empty()) {",
+         "  CSize size(0, 0);\n"
+         "  if (&text == &_context.aux && !preedit.empty() && attrs.empty()) {\n"
+         "    GetTextSizeDW(preedit, preedit.length(), pTextFormat, pDWR, &size);\n"
+         "    return size;\n"
+         "  }\n  if (!preedit.empty()) {"),
+    ])
+    edit(root / "WeaselUI/WeaselPanel.cpp", [
+        ("    weasel::TextRange range = m_layout->GetPreeditRange();",
+         "    weasel::TextRange range = (&text == &m_ctx.aux && text.attributes.empty())\n"
+         "                                  ? weasel::TextRange()\n"
+         "                                  : m_layout->GetPreeditRange();"),
+    ])
+
     if args.standalone:
         standalone.apply(root, edit)
 
