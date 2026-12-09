@@ -1,12 +1,22 @@
 const [port, cmd, input] = process.argv.slice(2);
 const endpoint = 'http://127.0.0.1:' + +port;
-let targets;
-for (let n = 0; n < 36; n++) {
-  try { targets = await (await fetch(endpoint+'/json/list')).json(); break; }
-  catch { await new Promise(r => setTimeout(r, 250)); }
+let target;
+let lastTabState = 'debugging endpoint not ready';
+const deadline = Date.now() + 30000;
+while (Date.now() < deadline) {
+  try {
+    const response = await fetch(endpoint + '/json/list', {signal: AbortSignal.timeout(1200)});
+    if (!response.ok) throw Error('HTTP ' + response.status);
+    const targets = await response.json();
+    target = targets.find(t => t.type === 'page' && t.webSocketDebuggerUrl);
+    if (target) break;
+    lastTabState = 'waiting for a debuggable page; targets: ' + targets.map(t => t.type).join(', ');
+  } catch (e) {
+    lastTabState = String(e);
+  }
+  await new Promise(resolve => setTimeout(resolve, 250));
 }
-const target = targets?.find(t=>t.type==='page');
-if (!target) throw Error('No Chrome tab');
+if (!target) throw Error('No Chrome tab after 30s: ' + lastTabState);
 const ws = new WebSocket(target.webSocketDebuggerUrl);
 const ready = new Promise((res, rej) => {ws.onopen=res;ws.onerror=rej;});
 await ready;

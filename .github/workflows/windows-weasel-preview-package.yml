@@ -4,6 +4,8 @@ on:
     branches: [qa/windows-weasel-2.0.0, qa/windows-weasel-conjugation-tabs]
     paths:
       - 'windows/weasel/**'
+      - 'qa/weasel/**'
+      - qa/chrome-ime-cdp.mjs
       - windows/broker.cpp
       - windows/CMakeLists.txt
       - windows/desktop-launch.h
