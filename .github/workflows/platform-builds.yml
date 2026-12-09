@@ -109,7 +109,8 @@ jobs:
           }
           $baseline = Install-Arm $base
           powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File qa/windows-tsf-transplant-editor.ps1 -Arm baseline
-          if ($LASTEXITCODE -ne 0) { throw 'Installed official baseline UI check failed' }
+          $baselineStatus = $LASTEXITCODE
+          if ($baselineStatus -ne 0) { Write-Warning 'Official baseline UI check failed; still test the candidate independently.' }
           $new = Install-Arm $candidate
           if ($baseline -eq $new -or (Get-FileHash "$new\KoreanRomanTIP.dll").Hash -ne $expectedDll -or
               (Get-FileHash "$new\x86\KoreanRomanTIP.dll").Hash -ne $expectedDll32) { throw 'Unexpected installed candidate DLL identity' }
@@ -118,6 +119,7 @@ jobs:
           $hash = (Get-FileHash $candidate).Hash.ToLowerInvariant()
           "$hash  $(Split-Path $candidate -Leaf)" | Set-Content out/SHA256SUMS.txt -Encoding ascii
           Write-Host "Verified internal candidate SHA-256: $hash"
+          if ($baselineStatus -ne 0) { throw 'Installed official baseline UI check failed' }
       - name: Save synthetic A/B evidence
         if: always() && (github.ref == 'refs/heads/qa/windows-v1.2-tsf-transplant')
         uses: actions/upload-artifact@v4

@@ -159,7 +159,7 @@ try {
     if ($edit.Text -cne ($hangul + $jamo + 'aA')) { throw 'English upper-case was not passed through' }
     if ([NativeQA]::GetKeyState(20) -band 1) { Tap 20 0x3a }
     Tap 16 0x2a
-    Write-Host "Installed $Arm: visible Korean/Jamo panels, exact non-first commit, Escape, and all four input modes."
+    Write-Host "Installed ${Arm}: visible Korean/Jamo panels, exact non-first commit, Escape, and all four input modes."
 } catch {
     Save-Desktop 'Unexpected-WPF-state.png'
     throw
