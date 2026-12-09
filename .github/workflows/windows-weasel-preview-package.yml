@@ -1,7 +1,7 @@
 name: Windows 2.0 standalone preview installer (QA only)
 on:
   push:
-    branches: [qa/windows-weasel-2.0.0, qa/windows-weasel-conjugation-tabs]
+    branches: [qa/windows-weasel-2.0.0, qa/windows-weasel-conjugation-tabs, qa/windows-weasel-legacy-ui]
     paths:
       - 'windows/weasel/**'
       - 'qa/weasel/**'
@@ -131,7 +131,7 @@ jobs:
           python windows/weasel/stage.py --upstream upstream-weasel --native out/native/Release --desktop desktop/build/install/desktop --runtime out/runtime --hanja out/dictionaries/hanja_dict.zip --readings out/dictionaries/japanese --stage out/preview-stage
           if ($LASTEXITCODE -ne 0) { throw 'Preview file staging failed' }
           $stage = (Resolve-Path out/preview-stage).Path
-          $installer = Join-Path $PWD 'out/Korean-Roman-IME-Windows-v2.0.0-beta.2-x64-Setup.exe'
+          $installer = Join-Path $PWD 'out/Korean-Roman-IME-Windows-v2.0.0-beta.3-x64-Setup.exe'
           & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" "/DSTAGE=$stage" "/DOUTPUT=$installer" windows/weasel/installer.nsi
           if ($LASTEXITCODE -ne 0) { throw 'Preview setup build failed' }
           $hash = (Get-FileHash -Algorithm SHA256 $installer).Hash
@@ -150,6 +150,11 @@ jobs:
         run: |
           powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File windows/weasel/verify-preview.ps1
           if ($LASTEXITCODE -ne 0) { throw 'Standalone package did not pass the Windows Server probe' }
+      - name: Verify legacy widths in actual installed desktop screenshots
+        shell: pwsh
+        run: |
+          python qa/weasel/check-legacy-images.py
+          if ($LASTEXITCODE -ne 0) { throw 'The captured desktop did not use the legacy candidate geometry' }
       - name: Archive QA evidence without publishing a release
         if: always()
         uses: actions/upload-artifact@v4

@@ -269,14 +269,16 @@ private:
         status.composing = composing;
         ctx.preedit.str = s.results.composition;
         ctx.cinfo.currentPage = static_cast<int>(s.currentPage());
+        // Standard Weasel IPC already carries totalPages; no protocol change.
+        if (s.rowEnd() > s.rowBegin())
+            ctx.cinfo.totalPages = 1 + static_cast<int>((s.rowEnd() - s.rowBegin() - 1) / s.pageSize);
         ctx.cinfo.highlighted = static_cast<int>(s.selected - s.pageBegin());
         ctx.cinfo.is_last_page = s.lastPage();
         ctx.aux.str = s.menuHeader();
         for (auto i = s.pageBegin(); i < s.pageEnd(); ++i) {
             ctx.cinfo.candies.emplace_back(field(s.results.candidates[i].label.substr(0, 90)));
             ctx.cinfo.labels.emplace_back(std::to_wstring(i - s.pageBegin() + 1));
-            ctx.cinfo.comments.emplace_back(s.categories.size() <= 1 ? field(s.results.candidates[i].style.substr(0, 24))
-                                                                : L"");
+            ctx.cinfo.comments.emplace_back(field(s.results.candidates[i].style.substr(0, 24)));
         }
         refreshPreferences();
         // Use Weasel's normal candidate-window preedit in the standalone preview.

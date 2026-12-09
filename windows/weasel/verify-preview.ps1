@@ -4,7 +4,7 @@ $tip = '{31C1E6F7-406A-4F5D-8791-4EBCF914E218}'
 $profile = '{CCCA4756-C519-4A68-B4A3-CF8FE6D48E95}'
 $key = 'HKLM:\Software\KoreanRomanIMEWeasel'
 $failures = [Collections.Generic.List[string]]::new()
-$setup = (Resolve-Path 'out/Korean-Roman-IME-Windows-v2.0.0-beta.2-x64-Setup.exe').Path
+$setup = (Resolve-Path 'out/Korean-Roman-IME-Windows-v2.0.0-beta.3-x64-Setup.exe').Path
 New-Item -ItemType Directory -Force out/screens | Out-Null
 function Run-Installer($exe, $installerArgs) {
     $p = Start-Process $exe -ArgumentList $installerArgs -PassThru

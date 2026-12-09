@@ -19,6 +19,61 @@ def edit(path, replacements):
     signature = b"\xef\xbb\xbf" if contents.startswith(b"\xef\xbb\xbf") else b""
     path.write_bytes(signature + text.encode("utf-8").replace(b"\n", separator))
 
+def apply_legacy_panel(root, source):
+    for file in ("LegacyCandidatePanel.h", "legacy-panel-layout.h"):
+        shutil.copyfile(source / file, root / "WeaselUI" / file)
+    edit(root / "WeaselUI/WeaselPanel.h", [
+        ('#include "GdiplusBlur.h"', '#include "GdiplusBlur.h"\n#include "LegacyCandidatePanel.h"'),
+        ('  weasel::Layout* m_layout;', """  weasel::Layout* m_layout;
+  koreanlegacy::LegacyLayout* m_legacyLayout = nullptr; // Same object as m_layout, if non-null.
+  koreanlegacy::LegacyPainter m_legacyPainter;"""),
+    ])
+    edit(root / "WeaselUI/WeaselPanel.cpp", [
+        ("delete m_layout;", """{
+    // Upstream Layout does not have a virtual destructor.
+    if (m_legacyLayout) delete m_legacyLayout;
+    else delete m_layout;
+  }"""),
+        ("  m_layout = NULL;", "  m_layout = NULL;\n  m_legacyLayout = nullptr;"),
+        ("  Layout* layout = NULL;", """  m_legacyLayout = nullptr;
+  if (koreanlegacy::enabled(m_ctx, m_status)) {
+    m_legacyLayout = new koreanlegacy::LegacyLayout(m_style, m_ctx, m_status, pDWR, m_inputPos);
+    m_layout = m_legacyLayout;
+    return;
+  }
+  Layout* layout = NULL;"""),
+        ("  // prepare memDC\n  CDCHandle", """  if (!hide_candidates && m_legacyLayout && rcw.Width() > 0 && rcw.Height() > 0) {
+    // The window, cursor positioning and candidate callbacks still belong
+    // to Weasel. Only the opaque pixel buffer is rendered like Windows 1.2.
+    BITMAPINFO info{};
+    info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    info.bmiHeader.biWidth = rcw.Width();
+    info.bmiHeader.biHeight = -rcw.Height();
+    info.bmiHeader.biPlanes = 1;
+    info.bmiHeader.biBitCount = 32;
+    void* rgba = nullptr;
+    HDC canvas = ::CreateCompatibleDC(dc);
+    HBITMAP bitmap = canvas ? ::CreateDIBSection(canvas, &info, DIB_RGB_COLORS, &rgba, nullptr, 0)
+                            : nullptr;
+    if (bitmap) {
+      HGDIOBJ old = ::SelectObject(canvas, bitmap);
+      const auto& g = m_legacyLayout->geometry;
+      if (g.width == rcw.Width() && g.height() == rcw.Height() &&
+          m_legacyPainter.paint(canvas, static_cast<DWORD*>(rgba), *m_legacyLayout, m_ctx, m_style.font_point))
+        _LayerUpdate(rcw, canvas);
+      ::SelectObject(canvas, old);
+      ::DeleteObject(bitmap);
+    }
+    if (canvas) ::DeleteDC(canvas);
+    return;
+  }
+  // prepare memDC
+  CDCHandle"""),
+        ("    rect.InflateRect(DPI_SCALE(m_style.hilite_padding_x),",
+         "    if (!m_legacyLayout) rect.InflateRect(DPI_SCALE(m_style.hilite_padding_x),"),
+    ])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("weasel_root", type=Path)
@@ -101,6 +156,7 @@ def main():
 
     if args.standalone:
         standalone.apply(root, edit)
+        apply_legacy_panel(root, source)
 
 if __name__ == "__main__":
     main()
