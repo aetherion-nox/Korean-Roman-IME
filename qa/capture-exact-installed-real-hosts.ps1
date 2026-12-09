@@ -295,6 +295,39 @@ try {
             $proof.escape=if($proof.escapedValue -ceq $expected -and [UI]::Candidate() -eq [IntPtr]::Zero){'committed text preserved; app candidate HWND closed'}else{'not verified; see actual screenshot'}
         }
     }
+    if(!$proof.commit -and $Surface -eq 'search'){
+        Chord 0x11 0x1d 0x41 0x1e
+        Tap 0x08 0x0e
+        Start-Sleep -Milliseconds 350
+        Focus
+        TypeRoman
+        Capture '08-escape-before-failed-commit-surface.png'
+        $proof.escapePanelBefore=([UI]::Candidate() -ne [IntPtr]::Zero)
+        $proof.escapeTextBefore=Value (State)
+        Tap 0x1b 1
+        Start-Sleep -Milliseconds 700
+        Capture '09-escape-after-failed-commit-surface.png'
+        $after=State
+        $proof.escapePanelAfter=([UI]::Candidate() -ne [IntPtr]::Zero)
+        $proof.escapeForegroundAfter=$after.process
+        $proof.escapeTextAfter=Value $after
+        $proof.escape='separate trial; before/after popup and focus logged'
+    } elseif (!$proof.commit -and $Surface -eq 'explorer') {
+        $preNames=(@(Get-ChildItem -LiteralPath $folder|Select-Object -ExpandProperty Name) -join '|')
+        Tap 0x71 0x3c
+        Start-Sleep -Milliseconds 500
+        $rename=State
+        if($rename.process -eq 'explorer' -and $rename.control -match 'Edit'){
+            TypeRoman
+            Capture '08-escape-before-failed-commit-surface.png'
+            $proof.escapeEditBefore=Value (State)
+            Tap 0x1b 1
+            Start-Sleep -Milliseconds 700
+            Capture '09-escape-after-failed-commit-surface.png'
+            $postNames=(@(Get-ChildItem -LiteralPath $folder|Select-Object -ExpandProperty Name) -join '|')
+            $proof.escape=if($preNames -ceq $postNames -and (State).control -notmatch 'Edit'){'ordinary Explorer F2 rename canceled; disk name preserved (no Korean composition visible)'}else{'not verified'}
+        }
+    }
     if(!$proof.commit){throw 'Exact non-first Korean commit not verified'}
     if(!$proof.candidateHwnd){throw 'Exact commit verified but no visible app-owned candidate HWND; inspect desktop screenshot for host popup'}
 } catch{
