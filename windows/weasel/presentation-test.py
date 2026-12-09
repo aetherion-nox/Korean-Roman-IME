@@ -12,7 +12,8 @@ for file in ('WeaselTSF/WeaselTSF.rc', 'WeaselServer/WeaselServer.rc'):
 
 assert (root / 'resource/weasel.ico').read_bytes() == (Path(__file__).resolve().parents[1] / 'ime.ico').read_bytes()
 language_bar = (root / 'WeaselTSF/LanguageBar.cpp').read_text(encoding='utf-8-sig')
-assert 'return koreanimemode::DrawIcon' in language_bar
+assert 'return koreanimemode::DrawIcon(KoreanDisplayMode(), phIcon);' in language_bar
+assert 'SysAllocString(koreanimemode::Glyphs[KoreanDisplayMode()])' in language_bar
 assert 'lastSchemaIsJamo = stat.schema_id == L"korean_jamo"' in language_bar
 icon = (root / 'WeaselTSF/KoreanModeIcon.h').read_text(encoding='utf-8')
 assert '{L"한", L"자모", L"a", L"A"}' in icon

@@ -156,7 +156,7 @@ def apply_presentation(root, edit):
         ('{IDI_ZH, IDI_ZH, IDI_EN, IDI_RELOAD}', '{IDI_WEASEL, IDI_WEASEL, IDI_WEASEL, IDI_WEASEL}'),
     ])
     edit(root / 'WeaselTSF/LanguageBar.h', [
-        ('bool ascii_mode;', 'bool ascii_mode;\n  bool lastSchemaIsJamo = false;'),
+        ('bool ascii_mode;', 'bool ascii_mode;\n  bool lastSchemaIsJamo = false;\n  unsigned KoreanDisplayMode() const;'),
     ])
 
     def langbar(text):
@@ -170,10 +170,20 @@ def apply_presentation(root, edit):
         text = text.replace('void CLangBarItemButton::UpdateWeaselStatus(weasel::Status stat) {',
                             'void CLangBarItemButton::UpdateWeaselStatus(weasel::Status stat) {\n'
                             '  lastSchemaIsJamo = stat.schema_id == L"korean_jamo";')
-        return replace_between(text, 'STDAPI CLangBarItemButton::GetIcon', 'STDAPI CLangBarItemButton::GetText', '''STDAPI CLangBarItemButton::GetIcon(HICON* phIcon) {
-  const unsigned mode = ascii_mode ? ((GetKeyState(VK_CAPITAL) & 1) ? 3u : 2u)
-                                  : (lastSchemaIsJamo ? 1u : 0u);
-  return koreanimemode::DrawIcon(mode, phIcon);
+        text = text.replace('TF_LBI_STATUS | TF_LBI_ICON', 'TF_LBI_STATUS | TF_LBI_ICON | TF_LBI_TEXT')
+        return replace_between(text, 'STDAPI CLangBarItemButton::GetIcon', 'STDAPI CLangBarItemButton::AdviseSink', '''unsigned CLangBarItemButton::KoreanDisplayMode() const {
+  return ascii_mode ? ((GetKeyState(VK_CAPITAL) & 1) ? 3u : 2u)
+                    : (lastSchemaIsJamo ? 1u : 0u);
+}
+
+STDAPI CLangBarItemButton::GetIcon(HICON* phIcon) {
+  return koreanimemode::DrawIcon(KoreanDisplayMode(), phIcon);
+}
+
+STDAPI CLangBarItemButton::GetText(BSTR* pbstrText) {
+  if (!pbstrText) return E_POINTER;
+  *pbstrText = SysAllocString(koreanimemode::Glyphs[KoreanDisplayMode()]);
+  return *pbstrText ? S_OK : E_OUTOFMEMORY;
 }
 
 ''')

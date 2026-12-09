@@ -43,7 +43,6 @@ public:
         do { ++lastSession_; } while (!lastSession_ || sessions_.contains(lastSession_));
         auto& s = sessions_[lastSession_];
         s.state.english = english_;
-        koreanMode_.sync(s.state);
         if (raw) s.tsf = std::wstring(raw).find(L"client_type=tsf") != std::wstring::npos;
         respond(s, emit);
         return lastSession_;
@@ -85,12 +84,10 @@ public:
         if (auto* info = get(id)) {
             if (english_ && !info->state.english) info->state.clear();
             info->state.english = english_;
-            koreanMode_.sync(info->state);
         }
     }
     void FocusOut(DWORD, DWORD id) override {
         if (auto* info = get(id)) info->shiftTap = false;
-        koreanMode_.keyUp();
         if (active_ == id) { active_ = 0; ui_->Hide(); }
     }
     void UpdateInputPosition(RECT const& rect, DWORD id) override {
@@ -106,14 +103,12 @@ private:
         korean_weasel::Session state;
         bool tsf = false;
         bool styleSent = false;
-        bool jamoStyleSent = false;
         bool shiftTap = false;
     };
     weasel::UI* ui_;
     const bool tsfInlinePreedit_;
     DWORD active_ = 0, lastSession_ = 0;
     bool english_ = false;
-    korean_weasel::KoreanMode koreanMode_;
     std::map<DWORD, SessionInfo> sessions_;
     std::function<void()> updateUi_;
     ULONGLONG prefsRefresh_ = 0;
@@ -211,11 +206,7 @@ private:
             }
             return false;
         }
-        if (released) {
-            if (ch == ibus::F6 || ch == ibus::Caps_Lock) koreanMode_.keyUp();
-            return false; // Preserve the inherited Weasel Caps Lock handling.
-        }
-        koreanMode_.sync(s);
+        if (released) return false;
         info.shiftTap = false;
         refreshPreferences();
         const auto& prefs = shortcuts_;
@@ -228,11 +219,10 @@ private:
             if (openMenu(s)) return true;
         }
         if (command) return false;
-        if (ch == ibus::F6 || (ch == ibus::Caps_Lock && !(key.mask & ibus::SHIFT_MASK))) {
-            const bool handled = koreanMode_.toggleKey(false, !s.english,
-                [&] { return !s.composing() || s.commit(); });
-            koreanMode_.sync(s);
-            return handled;
+        if ((ch == ibus::F6 || ch == ibus::Caps_Lock) && !s.english) {
+            if (s.composing() && !s.commit()) return true;
+            s.jamo = !s.jamo;
+            return true;
         }
         if (s.english) return false;
         if (ch == ibus::Escape && s.composing()) {
@@ -249,9 +239,7 @@ private:
         if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') ||
             (s.composing() && ch >= 0x21 && ch <= 0x7e &&
              separators_.find(static_cast<wchar_t>(ch)) != std::wstring::npos)) {
-            const auto typed = static_cast<wchar_t>(ch);
-            return s.append(s.jamo ? korean_weasel::jamoRomanChar(typed, (key.mask & ibus::SHIFT_MASK) != 0)
-                                   : typed, lookup);
+            return s.append(static_cast<wchar_t>(ch), lookup);
         }
         if (ch >= 0x21 && ch <= 0x7e) return s.commit(std::wstring(1, static_cast<wchar_t>(ch)));
         return false;
@@ -265,27 +253,6 @@ private:
         std::wstringstream stream;
         { boost::archive::text_woarchive writer(stream); writer << value; }
         return stream.str();
-    }
-    // Mirror stable Windows' system-colored list and Malgun Gothic candidate
-    // text in letter mode, using Weasel's candidate transport/positioning.
-    static void applyJamoStyle(weasel::UIStyle& style) {
-        auto system = [](int color) { return static_cast<int>(GetSysColor(color) | 0xff000000u); };
-        style.font_face = L"Malgun Gothic";
-        style.label_font_face = L"Segoe UI";
-        style.label_font_point = 9;
-        style.label_text_format = L"%s";
-        style.min_width = style.max_width = 375;
-        style.round_corner = style.round_corner_ex = 0;
-        style.margin_x = style.margin_y = 0;
-        style.spacing = style.candidate_spacing = 0;
-        style.hilite_padding_x = 8;
-        style.hilite_padding_y = 7;
-        style.back_color = style.candidate_back_color = system(COLOR_WINDOW);
-        style.border_color = system(COLOR_WINDOWFRAME);
-        style.text_color = style.candidate_text_color = style.label_text_color = system(COLOR_WINDOWTEXT);
-        style.hilited_back_color = style.hilited_candidate_back_color = system(COLOR_HIGHLIGHT);
-        style.hilited_text_color = style.hilited_candidate_text_color = style.hilited_label_text_color
-            = system(COLOR_HIGHLIGHTTEXT);
     }
     bool respond(SessionInfo& info, const EatLine& emit) {
         if (!emit) return false;
@@ -317,8 +284,7 @@ private:
             ui_->style().font_point = size;
             for (auto& pair : sessions_) pair.second.styleSent = false;
         }
-        const bool jamoStyle = s.jamo && !s.english;
-        bool sendStyle = !info.styleSent || jamoStyle != info.jamoStyleSent;
+        bool sendStyle = !info.styleSent;
         bool sendCommit = !s.pendingCommit.empty();
         auto line = [&](std::wstring value) { return emit(value); };
         if (!line(std::wstring(L"action=status,config") + (composing ? L",ctx" : L"") +
@@ -337,11 +303,9 @@ private:
             if (!ctx.cinfo.empty() && !line(L"ctx.cand=" + archive(ctx.cinfo) + L"\n")) return false;
         }
         style.font_point = ui_->style().font_point;
-        if (jamoStyle) applyJamoStyle(style);
         if (sendStyle && !line(L"style=" + archive(style) + L"\n")) return false;
         if (!line(L".\n")) return false;
         info.styleSent = true;
-        info.jamoStyleSent = jamoStyle;
         s.pendingCommit.clear();
         // TSF draws client-side UI (including host-integrated Search); the
         // legacy IMM client needs a candidate panel drawn by the server.

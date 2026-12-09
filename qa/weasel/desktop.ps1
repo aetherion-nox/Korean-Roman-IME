@@ -280,11 +280,11 @@ try {
         Write-Host "Notepad cancellation preserved text; a second choice appended exactly <$actual>."
         Save-Desktop 'Weasel-Notepad-continuation.png'
         # Exercise stable letter mode through the installed TIP, not a broker-only test.
-        Tap 20 0x3A
+        Tap 117 0x40
         Type-Roman 'ga'
         Pump 850
         if ([NativeQA]::VisibleCandidate($server.Id) -eq [IntPtr]::Zero) {
-            throw 'Standalone-letter candidate panel did not appear after Caps Lock'
+            throw 'Standalone-letter candidate panel did not appear after F6'
         }
         Save-Desktop 'Weasel-Notepad-jamo-visible.png'
         Tap 49
@@ -311,7 +311,7 @@ try {
         if ($secondRow -cne ($jamoText + 'ga')) {
             throw "Standalone-letter second candidate did not commit original Roman input: <$secondRow>"
         }
-        Tap 20 0x3A
+        Tap 117 0x40
         Type-Roman 'hanguk'
         Pump 850
         Tap 50
