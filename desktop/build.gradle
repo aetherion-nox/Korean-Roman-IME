@@ -9,6 +9,8 @@ java {
 
 sourceSets.main.java.srcDir rootProject.file('engine/src/main/java')
 sourceSets.test.java.srcDir rootProject.file('app/src/test/java')
+// This platform adapter is compiled and tested only by the Android app.
+sourceSets.test.java.exclude '**/AndroidReleasesTest.java'
 
 application {
     mainClass = 'io.github.aetherionnox.koreanroman.desktop.Main'
