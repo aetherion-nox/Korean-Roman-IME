@@ -19,6 +19,7 @@ def stage(args):
         (args.upstream / "output/WeaselServer.exe", "KoreanRomanWeaselServer.exe"),
         (args.native / "KoreanRomanWeaselSettings.exe", "KoreanRomanSettings.exe"),
         (args.native / "KoreanRomanWeaselStart.exe", "KoreanRomanWeaselStart.exe"),
+        (root / "windows/ime.ico", "ime.ico"),
         (root / "LICENSE", "LICENSE-Korean-Roman-IME.txt"),
         (args.upstream / "LICENSE.txt", "LICENSE-Weasel.txt"),
     ):
@@ -28,6 +29,7 @@ def stage(args):
     shutil.copytree(args.runtime, payload / "runtime")
     assets = payload / "assets"
     assets.mkdir()
+    shutil.copy2(root / "windows/ime.png", assets / "ime.png")
     shutil.copy2(args.hanja, assets / "builtin-hanja.zip")
     for name in ("japanese-exact.tsv", "japanese-folded.tsv"):
         shutil.copy2(args.readings / name, assets / name)

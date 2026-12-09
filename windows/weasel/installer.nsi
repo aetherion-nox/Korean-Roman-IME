@@ -15,6 +15,8 @@ Unicode true
 !define UNINSTALL_KEY "Software\Microsoft\Windows\CurrentVersion\Uninstall\KoreanRomanIMEWeasel"
 Name "${PRODUCT}"
 OutFile "${OUTPUT}"
+Icon "${STAGE}\ime.ico"
+UninstallIcon "${STAGE}\ime.ico"
 InstallDir "$PROGRAMFILES64\Korean Roman IME 2.0 Preview"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma

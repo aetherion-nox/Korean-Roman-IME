@@ -24,7 +24,24 @@ int main() {
     a.pendingCommit.clear();
     assert(!a.update(L"hangukx", query));
     assert(a.update(L"h", query) && a.erase(query) && !a.composing());
-    b.jamo = true;
+    // Stable mode follows the user across editors; a repeated toggle key must
+    // not immediately undo the mode change.
+    static_assert(jamoRomanChar(L'G', false) == L'g');
+    static_assert(jamoRomanChar(L'g', true) == L'G');
+    static_assert(jamoRomanChar(L'\'', true) == L'\'');
+    KoreanMode mode;
+    assert(!mode.jamo());
+    assert(mode.toggleKey(false));
+    assert(mode.toggleKey(false) && mode.jamo());
+    assert(mode.toggleKey(true) && mode.jamo());
+    assert(mode.sync(b) && b.jamo);
+    assert(mode.toggleKey(false) && !mode.jamo());
+    assert(mode.toggleKey(true));
+    assert(!mode.toggleKey(false, false)); // Do not consume Caps in English.
+    assert(b.jamo);
+    assert(!mode.toggleKey(true, false));
+    assert(mode.toggleKey(false) && mode.jamo());
+    assert(mode.toggleKey(true));
     assert(b.append(L'h', query) && b.results.composition == L"jamo");
     assert(b.move(false) && b.commit(L",") && b.pendingCommit == L"result1,");
     assert(a.update(L"hanguk", query));

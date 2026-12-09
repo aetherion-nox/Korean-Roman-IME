@@ -1,5 +1,6 @@
 """Give the Korean TSF/server build a distinct identity from both installed IMEs."""
 import re
+import shutil
 from pathlib import Path
 from uuid import UUID
 
@@ -80,11 +81,7 @@ def apply(root: Path, edit):
 ''')
         return text.replace(r"Software\\Rime\\Weasel", BETA_REGISTRY).replace(r"%TEMP%\\rime.weasel",r"%TEMP%\\KoreanRomanIMEWeasel")
     rewrite(root / "include/WeaselUtility.h", utility)
-    rewrite(root / "WeaselTSF/LanguageBar.cpp", lambda text: text
-        .replace(r"Software\\WOW6432Node\\Rime\\Weasel", BETA_REGISTRY)
-        .replace(r"Software\\Rime\\Weasel", BETA_REGISTRY)
-        .replace(r"%AppData%\\Rime", r"%LocalAppData%\\KoreanRomanIME")
-        .replace(r'\\start_service.bat', r'\\KoreanRomanWeaselServer.exe'))
+    apply_presentation(root, edit)
     rewrite(root / "RimeWithWeasel/WeaselUtility.cpp", lambda text: text
         .replace(r"Software\\Rime\\Weasel", BETA_REGISTRY)
         .replace(r"%AppData%\\Rime", r"%LocalAppData%\\KoreanRomanIME"))
@@ -94,9 +91,6 @@ def apply(root: Path, edit):
   auto settings = [] { StartSettings(GetModuleHandleW(nullptr)); return true; };
   m_server.AddMenuHandler(ID_WEASELTRAY_QUIT, [this] { return m_server.Stop() == 0; });
   m_server.AddMenuHandler(ID_WEASELTRAY_SETTINGS, settings);
-  m_server.AddMenuHandler(ID_WEASELTRAY_DICT_MANAGEMENT, settings);
-  m_server.AddMenuHandler(ID_WEASELTRAY_INSTALLDIR, std::bind(explore, install_dir()));
-  m_server.AddMenuHandler(ID_WEASELTRAY_USERCONFIG, std::bind(explore, WeaselUserDataPath()));
 }
 ''')
     edit(root / "WeaselServer/WeaselServer.cpp", [
@@ -141,4 +135,55 @@ def apply(root: Path, edit):
     # server; the engine's compatible per-user data is still intentionally shared.
     edit(root / "WeaselServer/WeaselServer.vcxproj", [
         ("UNICODE;_UNICODE;NOMINMAX;", "UNICODE;_UNICODE;NOMINMAX;KOREAN_ROMAN_WEASEL_PREVIEW;"),
+    ])
+
+
+def apply_presentation(root, edit):
+    original = Path(__file__).resolve().parent
+    shutil.copyfile(original / 'KoreanModeIcon.h', root / 'WeaselTSF/KoreanModeIcon.h')
+    shutil.copyfile(original.parent / 'ime.ico', root / 'resource/weasel.ico')
+    for relative in ('WeaselTSF/WeaselTSF.rc', 'WeaselServer/WeaselServer.rc'):
+        target = root / relative
+        resource = target.read_bytes().decode('utf-16')
+        lines = [line for line in resource.splitlines(keepends=True)
+                 if not line.lstrip().startswith('MENUITEM ')
+                 or re.search(r',\s*ID_WEASELTRAY_SETTINGS\s*$', line)]
+        if sum('ID_WEASELTRAY_SETTINGS' in line and 'MENUITEM' in line for line in lines) != 3:
+            raise RuntimeError(f'Unexpected menus in {relative}')
+        target.write_bytes(''.join(lines).encode('utf-16'))
+    edit(root / 'WeaselServer/WeaselTrayIcon.cpp', [
+        ('icon.LoadIconW(IDI_ZH);', 'icon.LoadIconW(IDI_WEASEL);'),
+        ('{IDI_ZH, IDI_ZH, IDI_EN, IDI_RELOAD}', '{IDI_WEASEL, IDI_WEASEL, IDI_WEASEL, IDI_WEASEL}'),
+    ])
+    edit(root / 'WeaselTSF/LanguageBar.h', [
+        ('bool ascii_mode;', 'bool ascii_mode;\n  bool lastSchemaIsJamo = false;'),
+    ])
+
+    def langbar(text):
+        text = text.replace('#include "LanguageBar.h"', '#include "LanguageBar.h"\n#include "KoreanModeIcon.h"')
+        text = text.replace(r"Software\\WOW6432Node\\Rime\\Weasel", BETA_REGISTRY)
+        text = text.replace(r"Software\\Rime\\Weasel", BETA_REGISTRY)
+        text = text.replace(r"%AppData%\\Rime", r"%LocalAppData%\\KoreanRomanIME")
+        text = text.replace(r'\\start_service.bat', r'\\KoreanRomanWeaselServer.exe')
+        text = text.replace(' |\n                   TF_LBI_STYLE_SHOWNINTRAY', '')
+        text = text.replace('L"WeaselTSF Button"', 'L"Korean Roman IME"')
+        text = text.replace('void CLangBarItemButton::UpdateWeaselStatus(weasel::Status stat) {',
+                            'void CLangBarItemButton::UpdateWeaselStatus(weasel::Status stat) {\n'
+                            '  lastSchemaIsJamo = stat.schema_id == L"korean_jamo";')
+        return replace_between(text, 'STDAPI CLangBarItemButton::GetIcon', 'STDAPI CLangBarItemButton::GetText', '''STDAPI CLangBarItemButton::GetIcon(HICON* phIcon) {
+  const unsigned mode = ascii_mode ? ((GetKeyState(VK_CAPITAL) & 1) ? 3u : 2u)
+                                  : (lastSchemaIsJamo ? 1u : 0u);
+  return koreanimemode::DrawIcon(mode, phIcon);
+}
+
+''')
+    rewrite(root / 'WeaselTSF/LanguageBar.cpp', langbar)
+
+    # Reuse the schema identifier to send Jamo status without changing IPC layout.
+    # The same stable mode icon renderer runs in the focused TSF thread.
+    edit(root / 'WeaselServer/KoreanRomanHandler.h', [
+        ('status.schema_id = L"korean_roman";',
+         'status.schema_id = s.jamo ? L"korean_jamo" : L"korean_roman";'),
+        ('line(L"status.schema_id=korean_roman\\n")',
+         'line(L"status.schema_id=" + status.schema_id + L"\\n")'),
     ])

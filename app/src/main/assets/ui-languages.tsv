@@ -316,3 +316,10 @@ Space：候选操作／活用；Enter：提交；Shift 单按：韩英切换；C
 更改按键后自动保存。例如 Space、Ctrl + Tab、Alt + CapsLock。	更改按鍵後自動儲存。例如 Space、Ctrl + Tab、Alt + CapsLock。	Key changes are saved automatically. For example: Space, Ctrl + Tab, or Alt + CapsLock.	キーの変更は自動保存されます。例：Space、Ctrl + Tab、Alt + CapsLock。	키를 바꾸면 자동으로 저장됩니다. 예: Space, Ctrl + Tab, Alt + CapsLock.
 Enter：提交；Shift 单按：韩英切换；CapsLock：韩语字母／英文大小写	Enter：提交；Shift 單按：韓英切換；CapsLock：韓文字母／英文大小寫	Enter: commit. Tap Shift: Korean/English. Caps Lock: Hangul letters/English case.	Enter：確定。Shift 単押し：韓英切替。Caps Lock：ハングル字母／英字大小。	Enter: 확정. Shift 단독: 한영 전환. Caps Lock: 한글 자모/영문 대소문자.
 两个快捷键必须不同。	兩個快速鍵必須不同。	The two shortcuts must be different.	二つのショートカットは別のキーにしてください。	두 단축키는 서로 달라야 합니다.
+检查更新	檢查更新	Check for updates	更新を確認	업데이트 확인
+正在检查更新…	正在檢查更新…	Checking for updates…	更新を確認中…	업데이트 확인 중…
+没有找到比 Windows v%s 更新的可下载版本。	沒有找到比 Windows v%s 更新的可下載版本。	No downloadable Windows release newer than v%s was found.	Windows v%s より新しいダウンロード可能なリリースは見つかりませんでした。	Windows v%s보다 새로운 다운로드 가능 버전이 없습니다.
+发现 Windows v%s（当前：v%s）。更新不会自动安装。	找到 Windows v%s（目前：v%s）。更新不會自動安裝。	Windows v%s is available (installed: v%s). Updates are not installed automatically.	Windows v%s が利用できます（現在：v%s）。更新は自動でインストールされません。	Windows v%s를 사용할 수 있습니다(현재: v%s). 업데이트는 자동으로 설치되지 않습니다.
+打开发行页面	開啟發行頁面	Open release page	リリースページを開く	릴리스 페이지 열기
+复制发行页面地址：	複製發行頁面網址：	Copy the release page address:	リリースページのアドレスをコピー：	릴리스 페이지 주소 복사:
+无法检查更新。请稍后重试。	無法檢查更新。請稍後重試。	Could not check for updates. Try again later.	更新を確認できませんでした。後でもう一度お試しください。	업데이트를 확인하지 못했습니다. 나중에 다시 시도하세요.

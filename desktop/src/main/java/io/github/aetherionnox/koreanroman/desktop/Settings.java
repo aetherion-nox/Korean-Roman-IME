@@ -94,6 +94,12 @@ final class Settings {
             });
         });
         var locale = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.TRAILING));
+        if (WindowsUpdate.preview(VERSION)) {
+            var updates = new JButton(t("检查更新"));
+            updates.setName("check-windows-update");
+            updates.addActionListener(event -> checkForUpdates(updates));
+            locale.add(updates);
+        }
         locale.add(new JLabel(t("界面语言 / Language")));
         locale.add(languages);
         tabs = new JTabbedPane();
@@ -120,6 +126,54 @@ final class Settings {
         frame.revalidate();
         frame.repaint();
         rebuilding = false;
+    }
+
+    private void checkForUpdates(JButton button) {
+        button.setEnabled(false);
+        button.setText(t("正在检查更新…"));
+        new SwingWorker<java.util.Optional<WindowsUpdate.Release>, Void>() {
+            @Override protected java.util.Optional<WindowsUpdate.Release> doInBackground() throws java.io.IOException {
+                return WindowsUpdate.check(VERSION);
+            }
+
+            @Override protected void done() {
+                button.setEnabled(true);
+                button.setText(t("检查更新"));
+                try {
+                    var result = get();
+                    if (result.isEmpty()) {
+                        JOptionPane.showMessageDialog(frame, t("没有找到比 Windows v%s 更新的可下载版本。", VERSION),
+                                t("检查更新"), JOptionPane.INFORMATION_MESSAGE);
+                        return;
+                    }
+                    var release = result.orElseThrow();
+                    Object[] options = {t("打开发行页面"), t("关闭")};
+                    int answer = JOptionPane.showOptionDialog(frame,
+                            t("发现 Windows v%s（当前：v%s）。更新不会自动安装。", release.version(), VERSION),
+                            t("检查更新"), JOptionPane.DEFAULT_OPTION, JOptionPane.INFORMATION_MESSAGE,
+                            null, options, options[0]);
+                    if (answer == 0) openUpdatePage(release);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                } catch (java.util.concurrent.ExecutionException | RuntimeException unavailable) {
+                    JOptionPane.showMessageDialog(frame, t("无法检查更新。请稍后重试。"),
+                            t("检查更新"), JOptionPane.WARNING_MESSAGE);
+                }
+            }
+        }.execute();
+    }
+
+    private void openUpdatePage(WindowsUpdate.Release release) {
+        try {
+            if (java.awt.Desktop.isDesktopSupported()
+                    && java.awt.Desktop.getDesktop().isSupported(java.awt.Desktop.Action.BROWSE)) {
+                java.awt.Desktop.getDesktop().browse(release.page());
+                return;
+            }
+        } catch (java.io.IOException | RuntimeException unavailable) {
+            // The available update is still valid if no browser can be launched.
+        }
+        JOptionPane.showInputDialog(frame, t("复制发行页面地址："), release.page().toString());
     }
 
     private String t(String key, Object... args) { return language.text(key, args); }

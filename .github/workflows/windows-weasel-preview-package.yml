@@ -77,11 +77,18 @@ jobs:
         with:
           path: upstream-weasel/deps/boost_1_84_0/stage/lib
           key: ${{ steps.boost.outputs.cache-primary-key }}
+      - name: Generate the original Korean Roman IME product icon
+        run: |
+          python -m pip install pillow svgpathtools
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python scripts/windows-icon.py
       - name: Build the independent Korean TSF x64/x86 and server
         shell: pwsh
         run: |
           python windows/weasel/apply-overlay.py upstream-weasel --standalone
           if ($LASTEXITCODE -ne 0) { throw 'Cannot apply the upstream overlay' }
+          python windows/weasel/presentation-test.py upstream-weasel
+          if ($LASTEXITCODE -ne 0) { throw 'Branding overlay verification failed' }
           Push-Location upstream-weasel
           try {
             cscript.exe //nologo render.js weasel.props BOOST_ROOT PLATFORM_TOOLSET VERSION_MAJOR VERSION_MINOR VERSION_PATCH PRODUCT_VERSION FILE_VERSION

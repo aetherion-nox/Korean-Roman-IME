@@ -279,6 +279,52 @@ try {
         }
         Write-Host "Notepad cancellation preserved text; a second choice appended exactly <$actual>."
         Save-Desktop 'Weasel-Notepad-continuation.png'
+        # Exercise stable letter mode through the installed TIP, not a broker-only test.
+        Tap 20 0x3A
+        Type-Roman 'ga'
+        Pump 850
+        if ([NativeQA]::VisibleCandidate($server.Id) -eq [IntPtr]::Zero) {
+            throw 'Standalone-letter candidate panel did not appear after Caps Lock'
+        }
+        Save-Desktop 'Weasel-Notepad-jamo-visible.png'
+        Tap 49
+        Pump 575
+        $null = Focused-Editor
+        [NativeQA]::Event(17,0,$false)
+        try { Tap 83 } finally { [NativeQA]::Event(17,0,$true) }
+        Pump 500
+        $letters = [string][char]0x3131 + [string][char]0x314F # ㄱㅏ, not 가 (one syllable).
+        $jamoText = [IO.File]::ReadAllText($inputFile)
+        if ($jamoText -cne ($actual + $letters)) {
+            throw "Standalone-letter candidate did not commit exact separate letters: <$jamoText>"
+        }
+        # Same list's second row must preserve original Latin input.
+        Type-Roman 'ga'
+        Pump 850
+        Tap 50
+        Pump 575
+        $null = Focused-Editor
+        [NativeQA]::Event(17,0,$false)
+        try { Tap 83 } finally { [NativeQA]::Event(17,0,$true) }
+        Pump 500
+        $secondRow = [IO.File]::ReadAllText($inputFile)
+        if ($secondRow -cne ($jamoText + 'ga')) {
+            throw "Standalone-letter second candidate did not commit original Roman input: <$secondRow>"
+        }
+        Tap 20 0x3A
+        Type-Roman 'hanguk'
+        Pump 850
+        Tap 50
+        Pump 575
+        $null = Focused-Editor
+        [NativeQA]::Event(17,0,$false)
+        try { Tap 83 } finally { [NativeQA]::Event(17,0,$true) }
+        Pump 500
+        if ([IO.File]::ReadAllText($inputFile) -cne ($secondRow + $expected)) {
+            throw 'Leaving standalone-letter mode did not restore normal Korean candidates'
+        }
+        Write-Host 'Notepad standalone-letter panel displayed and both numbered candidates committed exactly.'
+        Save-Desktop 'Weasel-Notepad-jamo-committed.png'
     }
 } catch {
     Save-Desktop "Weasel-$HostApp-error.png"

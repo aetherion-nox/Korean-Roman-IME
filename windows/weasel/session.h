@@ -116,4 +116,35 @@ struct Session {
     }
     bool choose(std::size_t index) { return highlight(index) && commit(); }
 };
+// In stable Korean-letter mode only physical Shift controls Roman casing;
+// Caps Lock is a mode key and must not uppercase the raw candidate.
+constexpr wchar_t jamoRomanChar(wchar_t ch, bool shifted) {
+    if (!shifted && ch >= L'A' && ch <= L'Z') return ch + (L'a' - L'A');
+    if (shifted && ch >= L'a' && ch <= L'z') return ch - (L'a' - L'A');
+    return ch;
+}
+
+// Choice of standalone letters follows the active user, not an ephemeral
+// Weasel session ID. Never swap a live candidate list to a different mode.
+class KoreanMode {
+    bool jamo_ = false, held_ = false;
+public:
+    bool jamo() const { return jamo_; }
+    void keyUp() { held_ = false; }
+    template<class BeforeSwitch>
+    bool toggleKey(bool released, bool enabled, BeforeSwitch&& beforeSwitch) {
+        if (released) { keyUp(); return enabled; }
+        if (!enabled) return false;
+        if (!std::exchange(held_, true) && beforeSwitch()) jamo_ = !jamo_;
+        return true;
+    }
+    bool toggleKey(bool released, bool enabled = true) {
+        return toggleKey(released, enabled, [] { return true; });
+    }
+    bool sync(Session& session) const {
+        if (session.composing() || session.jamo == jamo_) return false;
+        session.jamo = jamo_;
+        return true;
+    }
+};
 }
