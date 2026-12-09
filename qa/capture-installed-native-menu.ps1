@@ -1,4 +1,4 @@
-param([switch]$DisplayHost)
+﻿param([switch]$DisplayHost)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName PresentationFramework, UIAutomationClient, UIAutomationTypes, System.Drawing
 Add-Type -TypeDefinition @'
@@ -25,6 +25,7 @@ public static class UI {
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [DllImport("input.dll",EntryPoint="InstallLayoutOrTip",ExactSpelling=true,CharSet=CharSet.Unicode)]
     public static extern bool InstallLayoutOrTip(string id,uint flags);
+    public static IntPtr Tray() { return FindWindow("Shell_TrayWnd",null); }
     public static string Title(IntPtr hwnd) { var s=new StringBuilder(512); GetWindowText(hwnd,s,s.Capacity); return s.ToString(); }
     public static int Activate() {
       var service=new Guid("F0303CA7-DA96-4EB2-AAE9-9AAD5B668009");
@@ -55,7 +56,7 @@ if ($DisplayHost) {
         $null = [UI]::LoadKeyboardLayout('00000412',1)
         $hr = [UI]::Activate()
         if ($hr -ne 0) { throw ('ActivateProfile returned 0x{0:X8}' -f $hr) }
-        Set-Content out/menu-capture/host-ready.txt 'Activated original Korean TSF profile'
+        Set-Content out/menu-capture/host-ready.txt $h.ToInt64()
     })
     $null = $w.ShowDialog()
     exit
@@ -88,12 +89,73 @@ function Mouse([int]$x,[int]$y,[switch]$Right) {
     }
 }
 New-Item -ItemType Directory -Force out/menu-capture | Out-Null
-$child = Start-Process powershell.exe -ArgumentList "-NoProfile -STA -ExecutionPolicy Bypass -File ""$PSCommandPath"" -DisplayHost" -WindowStyle Hidden -PassThru
+$child = Start-Process powershell.exe -ArgumentList "-NoProfile -STA -ExecutionPolicy Bypass -File ""$PSCommandPath"" -DisplayHost" -WindowStyle Hidden -RedirectStandardOutput out/menu-capture/host-stdout.txt -RedirectStandardError out/menu-capture/host-stderr.txt -PassThru
 try {
     $h = [IntPtr]::Zero
     for ($i=0;$i -lt 60;$i++) {
-        $h = [UI]::FindWindow($null,$hostTitle)
-        if ($h -ne [IntPtr]::Zero -and (Test-Path out/menu-capture/host-ready.txt)) { break }
+        if (Test-Path out/menu-capture/host-ready.txt) {
+            $value = (Get-Content -Raw out/menu-capture/host-ready.txt).Trim()
+            if ($value -match '^\d+
+        Start-Sleep -Milliseconds 250
+    }
+    if ($h -eq [IntPtr]::Zero -or !(Test-Path out/menu-capture/host-ready.txt)) { throw 'Original Korean profile activation was not verified' }
+    $null = [UI]::SetForegroundWindow($h)
+    Start-Sleep -Milliseconds 550
+    if ([UI]::GetForegroundWindow() -ne $h) { throw 'WPF synthetic host not foreground' }
+
+    $tray = [UI]::Tray()
+    $trayRect = New-Object 'UI+Rect'
+    if ($tray -eq [IntPtr]::Zero -or ![UI]::GetWindowRect($tray,[ref]$trayRect)) { throw 'No real Windows taskbar' }
+    $x = $trayRect.Right - 164
+    $y = [int](($trayRect.Top + $trayRect.Bottom)/2)
+    $location = 'previous verified mode-indicator taskbar position'
+    try {
+        $shell = [Windows.Automation.AutomationElement]::FromHandle($tray)
+        $all = $shell.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)
+        $found = @($all | Where-Object { $_.Current.Name -match '^Korean Roman IME$' -and !$_.Current.IsOffscreen -and !$_.Current.BoundingRectangle.IsEmpty })
+        if ($found.Count -eq 1) {
+            $b=$found[0].Current.BoundingRectangle
+            # Adjacent product selector is not the actual Hangul mode glyph.
+            if ($b.Left -le $x -and $b.Right -ge $x) { $y=[int](($b.Top+$b.Bottom)/2); $location='UIA-confirmed Korean Roman IME taskbar control' }
+        }
+    } catch {}
+    Write-Host "Physical right-click at ($x,$y), $location"
+    Mouse -x $x -y $y -Right
+    Start-Sleep -Milliseconds 750
+    Screenshot '01-right-click-as-observed.png'
+    $items = @(MenuItems)
+    $names = @($items | ForEach-Object { $_.Current.Name })
+    $settings = @($items | Where-Object { ($_.Current.Name -replace '&','') -match '^(Settings|Open Settings)(\s*\.{3}|\s*…)?$' })
+    $mode = @($items | Where-Object { ($_.Current.Name -replace '&','') -match '(Toggle|Switch).*(English|Korean)' })
+    Set-Content out/menu-capture/menu-observed.json -Encoding UTF8 -Value (([ordered]@{ x=$x; y=$y; location=$location; items=$names; exactPreviewMenu=($settings.Count -eq 1 -and $mode.Count -ge 1) }) | ConvertTo-Json)
+    if ($settings.Count -ne 1 -or $mode.Count -lt 1) {
+        throw ('Right-click did not expose the verified IME-owned Settings and mode items. Visible menu items: ' + ($names -join ' | '))
+    }
+    Copy-Item out/menu-capture/01-right-click-as-observed.png out/menu-capture/01-verified-native-ime-menu.png
+    $b = $settings[0].Current.BoundingRectangle
+    Mouse -x ([int](($b.Left+$b.Right)/2)) -y ([int](($b.Top+$b.Bottom)/2))
+    for ($i=0;$i -lt 90;$i++) {
+        $front = [UI]::GetForegroundWindow()
+        $element = [Windows.Automation.AutomationElement]::FromHandle($front)
+        $title = [UI]::Title($front)
+        if ($element -and $title -match '(?i)Korean Roman IME.*Settings|韓語羅馬字輸入法設置|韩语罗马字输入法设置|한국어 로마자 입력기|韓国語ローマ字') {
+            $proc=Get-Process -Id $element.Current.ProcessId
+            if ($proc.ProcessName -match '^javaw?$' -and $proc.Path -like "$env:QA_PAYLOAD\*") {
+                Screenshot '02-settings-opened-by-native-menu.png'
+                Set-Content out/menu-capture/settings-observed.json -Encoding UTF8 -Value (([ordered]@{title=$title; process=$proc.ProcessName; installedPayloadMatch=$true; clicked=$settings.Count }) | ConvertTo-Json)
+                Write-Host "Settings opened from the same menu: $title ($($proc.ProcessName))"
+                exit 0
+            }
+        }
+        Start-Sleep -Milliseconds 300
+    }
+    Screenshot '02-settings-click-unverified.png'
+    throw 'The clicked Settings item did not open a verified Settings window belonging to the pinned payload'
+} finally {
+    Stop-Process -Id $child.Id -ErrorAction SilentlyContinue
+}) { $h = [IntPtr]::new([long]$value); break }
+        }
+        if ($child.HasExited) { throw "WPF fixture exited: $($child.ExitCode)" }
         Start-Sleep -Milliseconds 250
     }
     if ($h -eq [IntPtr]::Zero -or !(Test-Path out/menu-capture/host-ready.txt)) { throw 'Original Korean profile activation was not verified' }
