@@ -1,4 +1,5 @@
 #include "legacy-panel-layout.h"
+#include "legacy-panel-actions.h"
 #include <cassert>
 #include <iostream>
 using namespace koreanlegacy;
@@ -17,5 +18,19 @@ int main() {
     assert(label(L"Form \u00b7 Past \u00b7 \ud588\uc5b4\uc694", true, true).text == L"\ud588\uc5b4\uc694");
     assert(label(L"Origin \u00b7 \ud558\ub2e4", true, false).detail == L"Origin");
     assert(label(L"Plain", false, false).text == L"Plain");
+    static_assert(tabCount(L"First   \u2502   Second   \u2502   Third") == 3);
+    static_assert(tabAt(styles, 3, 0, 56) == -1 && tabAt(styles, 3, 0, 57) == 0);
+    static_assert(tabAt(styles, 3, 824, 97) == 2 && tabAt(styles, 3, 824, 98) == -1);
+    constexpr Geometry odd{5, 3, 1, 4, 2, 0, 96};
+    static_assert(tabBounds(odd, 1, 2).left == 2 && tabAt(odd, 2, 2, 1) == 1);
+    static_assert(rowAt(normal, 374, 359) == 8 && rowAt(normal, 374, 360) == -1);
+    static_assert(rowAt(normal, -1, 30) == -1 && rowAt(styles, 40, 97) == -1);
+    static_assert(encodeAction(Action::Tab, 16) == 0);
+    static_assert(decodeAction(8).type == Action::None);
+    static_assert(decodeAction(encodeAction(Action::Tab, 2)).index == 2);
+    static_assert(decodeAction(encodeAction(Action::OpenMenu, 8)).type == Action::OpenMenu);
+    static_assert(decodeAction(actionBase + 2 * actionSlots).type == Action::None);
+    assert(footerText(1, 3, 23) == L"2 / 3   \u00b7   23");
+    assert(footerText(1, 3, 0) == L"2 / 3"); // Older preview server.
     std::cout << "Legacy candidate layout and text projection passed\n";
 }

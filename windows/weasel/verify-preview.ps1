@@ -36,6 +36,21 @@ function Preview-Endpoint($payload) {
     $slot = Split-Path -Leaf $payload
     Join-Path $env:LOCALAPPDATA "KoreanRomanIME\engine-weasel-$slot.endpoint"
 }
+function Close-ProbeSettingsWindow($payload) {
+    if (!$payload) { return }
+    $process = Get-Process -Name javaw -ErrorAction SilentlyContinue |
+        Where-Object { $_.Path -eq "$payload\runtime\bin\javaw.exe" -and $_.MainWindowHandle -ne 0 } |
+        Select-Object -First 1
+    if ($process) {
+        if (!$process.CloseMainWindow()) { throw 'Unable to close the Settings test window' }
+        for ($n = 0; $n -lt 20; $n++) {
+            $process.Refresh()
+            if ($process.HasExited -or $process.MainWindowHandle -eq 0) { return }
+            Start-Sleep -Milliseconds 100
+        }
+        throw 'The Settings test window stayed visible'
+    }
+}
 function Check-SettingsEntry($payload, $label) {
     $shortcut = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Korean Roman IME 2.0 Preview Settings.lnk'
     $entry = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
@@ -65,12 +80,15 @@ function Check-CurrentPreview($payload, $label, [switch]$DesktopApps) {
     if ($LASTEXITCODE -ne 0) { throw 'Installed branding failed' }
     & qa/weasel/installed-native-menus.ps1 -Payload $payload
     Check-SettingsEntry $payload $label
+    # Do not leave a Settings window competing for the test app's keyboard focus.
+    Close-ProbeSettingsWindow $payload
+    if ($label -eq 'upgrade') { Close-ProbeSettingsWindow $stableBefore }
     $previous = @('0804','A3F4CDED-B1E9-41EE-9CA6-7B4D0DE6CB0A','3D02CAB6-2B8E-4781-BA20-1C9267529467',
       "Get-Process -Name WeaselServer")
     $next = @('0412',$tip.Trim('{}'),$profile.Trim('{}'),"Get-Process -Name KoreanRomanWeaselServer")
     $probes = @(@{ Name = 'chrome'; Root = 'chrome'; Arguments = @('-UseKoreanEngine') })
     if ($DesktopApps) {
-        $probes += @{ Name = 'notepad'; Root = 'desktop'; Arguments = @('Notepad','-UseKoreanEngine','-VerifyClassicContinuation') }
+        $probes += @{ Name = 'notepad'; Root = 'desktop'; Arguments = @('Notepad','-UseKoreanEngine','-VerifyClassicContinuation','-VerifyLegacyMouse') }
         $probes += @{ Name = 'search'; Root = 'desktop'; Arguments = @('Search','-UseKoreanEngine') }
     }
     foreach ($probe in $probes) {

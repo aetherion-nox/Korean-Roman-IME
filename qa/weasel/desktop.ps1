@@ -1,4 +1,4 @@
-param([Parameter(Mandatory)][ValidateSet('Notepad','Search')][string]$HostApp,[switch]$UseKoreanEngine,[switch]$VerifyClassicContinuation)
+param([Parameter(Mandatory)][ValidateSet('Notepad','Search')][string]$HostApp,[switch]$UseKoreanEngine,[switch]$VerifyClassicContinuation,[switch]$VerifyLegacyMouse)
 [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding($false)
 $OutputEncoding = [Console]::OutputEncoding
 $ErrorActionPreference = 'Stop'
@@ -50,6 +50,7 @@ public static class NativeQA {
     [StructLayout(LayoutKind.Sequential)]
     public struct Rect { public int Left, Top, Right, Bottom; }
     [DllImport("user32")] public static extern bool GetWindowRect(IntPtr hwnd, out Rect rect);
+    [DllImport("user32")] public static extern uint GetDpiForWindow(IntPtr window);
     [DllImport("user32")] public static extern int GetSystemMetrics(int which);
     [DllImport("user32")] public static extern bool SetProcessDPIAware();
     [DllImport("user32")] private static extern bool AttachThreadInput(uint a, uint b, bool attach);
@@ -121,6 +122,28 @@ function Save-Panel([string]$name) {
     if (![NativeQA]::GetWindowRect($handle,[ref]$rect)) { throw 'Candidate bounds unavailable' }
     Save-Rect $name $rect.Left $rect.Top ($rect.Right-$rect.Left) ($rect.Bottom-$rect.Top)
     (Get-FileHash (Join-Path $script:out $name)).Hash
+}
+function Click-LegacyPanel([switch]$RightmostTab,[switch]$RightClickFirstRow) {
+    $handle = [NativeQA]::VisibleCandidate($server.Id)
+    $rect = New-Object 'NativeQA+Rect'
+    if ($handle -eq [IntPtr]::Zero -or ![NativeQA]::GetWindowRect($handle,[ref]$rect)) {
+        throw 'Missing clickable candidate window'
+    }
+    $dpi = [NativeQA]::GetDpiForWindow($handle)
+    if (!$dpi) { $dpi = 96 }
+    $before = [NativeQA]::GetForegroundWindow()
+    $x = if ($RightmostTab) { $rect.Right - 12 } else { $rect.Left + 42 }
+    $y = $rect.Top + [int]($(if ($RightmostTab) { 51 } else { 16 }) * $dpi / 96)
+    if (![NativeQA]::SetCursorPos($x, $y)) { throw 'Could not position mouse over candidate window' }
+    if ($RightClickFirstRow) {
+        [NativeQA]::mouse_event(8,0,0,0,[UIntPtr]::Zero)
+        [NativeQA]::mouse_event(16,0,0,0,[UIntPtr]::Zero)
+    } else {
+        [NativeQA]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+        [NativeQA]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+    }
+    Pump 525
+    if ([NativeQA]::GetForegroundWindow() -ne $before) { throw 'Candidate interaction stole keyboard focus' }
 }
 $server = Get-Process -Name WeaselServer -ErrorAction Stop | Select-Object -First 1
 $script:out = (Resolve-Path 'out/screens').Path
@@ -341,6 +364,24 @@ try {
         Pump 400
         $restoredTab = Save-Panel 'Weasel-Notepad-forms-restored.png'
         if ($restoredTab -ne $initialTab) { throw 'Returning to the first tab changed its rendered rows' }
+        if ($VerifyLegacyMouse) {
+            # Use actual mouse input and compare to the same rows selected via
+            # the already tested keyboard path, without assuming a tab count.
+            foreach ($unused in 1..12) { Tap 39 }
+            $lastByKeyboard = Save-Panel 'Weasel-Notepad-forms-last-keyboard.png'
+            Tap 37
+            $previousByKeyboard = Save-Panel 'Weasel-Notepad-forms-prev-keyboard.png'
+            if ($lastByKeyboard -eq $previousByKeyboard) { throw 'No distinct last category to click' }
+            Click-LegacyPanel -RightmostTab
+            $lastByMouse = Save-Panel 'Weasel-Notepad-forms-last-mouse.png'
+            if ($lastByMouse -ne $lastByKeyboard) { throw 'Click did not select the rightmost conjugation tab' }
+            Tap 27
+            Pump 425
+            Click-LegacyPanel -RightClickFirstRow
+            $openedByMouse = Save-Panel 'Weasel-Notepad-forms-right-click.png'
+            if ($openedByMouse -ne $initialTab) { throw 'Right-click did not open the candidate action panel' }
+            Write-Host 'Real left-click selected the intended tab; right-click opened forms without moving focus.'
+        }
         Tap 27
         Pump 450
         Save-Panel 'Weasel-Notepad-forms-escaped.png' | Out-Null

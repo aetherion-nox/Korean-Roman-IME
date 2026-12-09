@@ -20,10 +20,34 @@ def edit(path, replacements):
     path.write_bytes(signature + text.encode("utf-8").replace(b"\n", separator))
 
 def apply_legacy_panel(root, source):
-    for file in ("LegacyCandidatePanel.h", "legacy-panel-layout.h"):
+    for file in ("LegacyCandidatePanel.h", "legacy-panel-layout.h", "legacy-panel-actions.h"):
         shutil.copyfile(source / file, root / "WeaselUI" / file)
+    # Optional context metadata; old binaries simply ignore unknown ctx keys.
+    # Do not add fields to the serialized CandidateInfo archive.
+    edit(root / "include/WeaselIPCData.h", [
+        ("    cinfo.clear();", "    cinfo.clear();\n    koreanTotalCandidates = 0;"),
+        ("    if (preedit == ctx.preedit && aux == ctx.aux && cinfo == ctx.cinfo)",
+         "    if (preedit == ctx.preedit && aux == ctx.aux && cinfo == ctx.cinfo &&\n"
+         "        koreanTotalCandidates == ctx.koreanTotalCandidates)"),
+        ("  Text aux;\n  CandidateInfo cinfo;",
+         "  Text aux;\n  CandidateInfo cinfo;\n  int koreanTotalCandidates = 0;"),
+    ])
+    edit(root / "WeaselIPC/ContextUpdater.cpp", [
+        ('  if (k[1] == L"cand") {', """  if (k.size() == 2 && k[1] == L"korean_total_candidates") {
+    if (value.empty() || value.size() > 9 ||
+        value.find_first_not_of(L"0123456789") != std::wstring::npos) return;
+    m_pTarget->p_context->koreanTotalCandidates = _wtoi(value.c_str());
+    return;
+  }
+  if (k[1] == L"cand") {"""),
+    ])
     edit(root / "WeaselUI/WeaselPanel.h", [
         ('#include "GdiplusBlur.h"', '#include "GdiplusBlur.h"\n#include "LegacyCandidatePanel.h"'),
+        ("  MESSAGE_HANDLER(WM_LBUTTONDOWN, OnLeftClickedDown)",
+         "  MESSAGE_HANDLER(WM_LBUTTONDOWN, OnLeftClickedDown)\n"
+         "  MESSAGE_HANDLER(WM_RBUTTONUP, OnLegacyRightClicked)"),
+        ("  LRESULT OnMouseWheel(", "  LRESULT OnLegacyRightClicked(UINT, WPARAM, LPARAM, BOOL&);\n"
+         "  LRESULT OnMouseWheel("),
         ('  weasel::Layout* m_layout;', """  weasel::Layout* m_layout;
   koreanlegacy::LegacyLayout* m_legacyLayout = nullptr; // Same object as m_layout, if non-null.
   koreanlegacy::LegacyPainter m_legacyPainter;"""),
@@ -69,6 +93,34 @@ def apply_legacy_panel(root, source):
   }
   // prepare memDC
   CDCHandle"""),
+        ("  ::KillTimer(m_hWnd, AUTOREV_TIMER);\n  bar_scale_ = 1.0;",
+         """  if (m_legacyLayout && _UICallback) {
+    const int tab = koreanlegacy::tabAt(m_legacyLayout->geometry, m_legacyLayout->tabCount,
+                                       point.x, point.y);
+    if (tab >= 0) {
+      size_t action = koreanlegacy::encodeAction(koreanlegacy::Action::Tab, tab);
+      if (action) _UICallback(nullptr, &action, nullptr, nullptr);
+      bHandled = true;
+      return 0;
+    }
+  }
+  ::KillTimer(m_hWnd, AUTOREV_TIMER);
+  bar_scale_ = 1.0f;"""),
+        ("LRESULT WeaselPanel::OnLeftClickedDown(",
+         """LRESULT WeaselPanel::OnLegacyRightClicked(UINT, WPARAM, LPARAM lParam, BOOL& handled) {
+  handled = false;
+  if (!m_legacyLayout || hide_candidates || !_UICallback || m_legacyLayout->menu ||
+      m_status.schema_id != L"korean_roman") return 0;
+  const int row = koreanlegacy::rowAt(m_legacyLayout->geometry, GET_X_LPARAM(lParam), GET_Y_LPARAM(lParam));
+  if (row < 0) return 0;
+  size_t action = koreanlegacy::encodeAction(koreanlegacy::Action::OpenMenu, row);
+  if (!action) return 0;
+  _UICallback(nullptr, &action, nullptr, nullptr);
+  handled = true;
+  return 0;
+}
+
+LRESULT WeaselPanel::OnLeftClickedDown("""),
         ("    rect.InflateRect(DPI_SCALE(m_style.hilite_padding_x),",
          "    if (!m_legacyLayout) rect.InflateRect(DPI_SCALE(m_style.hilite_padding_x),"),
     ])
@@ -85,7 +137,7 @@ def main():
         raise SystemExit(f"Expected upstream Weasel {UPSTREAM}; saw {rev}")
     source = Path(__file__).resolve().parent
     server = root / "WeaselServer"
-    for file in ("KoreanRomanHandler.h", "session.h"):
+    for file in ("KoreanRomanHandler.h", "session.h", "legacy-panel-actions.h"):
         shutil.copyfile(source / file, server / file)
     for file in ("broker.cpp", "broker.h"):
         shutil.copyfile(source.parent / file, server / file)

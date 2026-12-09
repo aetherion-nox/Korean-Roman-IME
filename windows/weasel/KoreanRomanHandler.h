@@ -2,6 +2,7 @@
 #pragma once
 
 #include "session.h"
+#include "legacy-panel-actions.h"
 #include "broker.h"
 #include <WeaselIPC.h>
 #include <WeaselUI.h>
@@ -73,7 +74,22 @@ public:
     }
     bool HighlightCandidateOnCurrentPage(size_t index, DWORD id, EatLine emit) override {
         auto* info = get(id);
-        return info && info->state.highlight(index) && respond(*info, emit);
+        if (!info) return false;
+        const auto action = koreanlegacy::decodeAction(index);
+        if (action.type != koreanlegacy::Action::None) {
+            auto& state = info->state;
+            if (active_ != id || !state.composing() || state.english || state.jamo ||
+                !state.pendingCommit.empty()) return false;
+            if (action.type == koreanlegacy::Action::Tab && state.menuOpen() && state.categories.size() > 1) {
+                state.selectCategory(action.index);
+            } else if (action.type == koreanlegacy::Action::OpenMenu && !state.menuOpen() &&
+                       state.highlight(action.index)) {
+                openMenu(state);
+            }
+            // Supply a fresh snapshot for an out-of-range click; never commit it.
+            return respond(*info, emit);
+        }
+        return info->state.highlight(index) && respond(*info, emit);
     }
     bool ChangePage(bool backward, DWORD id, EatLine emit) override {
         auto* info = get(id);
@@ -309,6 +325,9 @@ private:
                 !line(L"ctx.preedit.cursor=0," + n + L"," + n + L"\n")) return false;
             if (!ctx.aux.str.empty() && !line(L"ctx.aux=" + field(ctx.aux.str) + L"\n")) return false;
             if (!ctx.cinfo.empty() && !line(L"ctx.cand=" + archive(ctx.cinfo) + L"\n")) return false;
+            if (!s.menuOpen() && ctx.cinfo.totalPages > 1 &&
+                !line(L"ctx.korean_total_candidates=" + std::to_wstring(s.results.candidates.size()) + L"\n"))
+                return false;
         }
         style.font_point = ui_->style().font_point;
         if (sendStyle && !line(L"style=" + archive(style) + L"\n")) return false;

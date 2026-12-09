@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-only
 #pragma once
 #include <algorithm>
+#include <string>
 #include <string_view>
 
 namespace koreanlegacy {
@@ -14,6 +15,37 @@ struct Geometry {
     }
     constexpr int height() const { return header + rowHeight * count + footer; }
 };
+inline constexpr std::wstring_view tabSeparator = L"   \u2502   ";
+constexpr std::wstring_view tabsFromHeader(std::wstring_view header) {
+    const auto after = header.find(L'\n');
+    return after == std::wstring_view::npos ? std::wstring_view{} : header.substr(after + 1);
+}
+constexpr int tabCount(std::wstring_view categories) {
+    if (categories.empty()) return 0;
+    int count = 1;
+    for (auto at = categories.find(tabSeparator); at != std::wstring_view::npos;
+         at = categories.find(tabSeparator, at + tabSeparator.size())) ++count;
+    return count;
+}
+constexpr Box tabBounds(const Geometry& g, int tab, int count) {
+    return {g.width * tab / count, g.heading, g.width * (tab + 1) / count, g.header};
+}
+constexpr int tabAt(const Geometry& g, int tabs, int x, int y) {
+    if (tabs < 2 || g.width < tabs || x < 0 || x >= g.width || y < g.heading || y >= g.header)
+        return -1;
+    // Exact inverse of the floor-division bounds used for drawing.
+    return ((x + 1) * tabs - 1) / g.width;
+}
+constexpr int rowAt(const Geometry& g, int x, int y) {
+    if (g.rowHeight <= 0 || x < 0 || x >= g.width || y < g.header ||
+        y >= g.header + g.rowHeight * g.count) return -1;
+    return (y - g.header) / g.rowHeight;
+}
+inline std::wstring footerText(int pageIndex, int pages, int candidateCount) {
+    auto page = std::to_wstring(pageIndex + 1) + L" / " + std::to_wstring(pages);
+    if (candidateCount > 0) page += L"   \u00b7   " + std::to_wstring(candidateCount);
+    return page;
+}
 constexpr int scaled(int logical, int dpi) {
     return (logical * dpi + 48) / 96; // Positive MulDiv(logical, dpi, 96).
 }
