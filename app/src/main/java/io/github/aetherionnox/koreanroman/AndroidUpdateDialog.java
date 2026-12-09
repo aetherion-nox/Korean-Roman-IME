@@ -133,10 +133,11 @@ final class AndroidUpdateDialog {
                 var names = new ArrayList<String>();
                 JSONArray assets = entry.optJSONArray("assets");
                 if (assets != null) {
-                    for (int j = 0; j < assets.length(); j++)
+                    for (int j = 0; j < assets.length(); j++) {
                         JSONObject asset = assets.getJSONObject(j);
                         if ("uploaded".equals(asset.optString("state")) && asset.optLong("size", 0) > 0)
                             names.add(asset.optString("name"));
+                    }
                 }
                 releases.add(new AndroidReleases.Release(entry.optString("tag_name"),
                         entry.optBoolean("prerelease"), entry.optBoolean("draft"), names));
