@@ -43,7 +43,10 @@ public:
         do { ++lastSession_; } while (!lastSession_ || sessions_.contains(lastSession_));
         auto& s = sessions_[lastSession_];
         s.state.english = english_;
-        if (raw) s.tsf = std::wstring(raw).find(L"client_type=tsf") != std::wstring::npos;
+        if (raw) {
+            s.tsf = std::wstring_view(raw).find(L"client_type=tsf") != std::wstring_view::npos;
+            s.popupPreeditProbe = korean_weasel::isWechatSession(raw);
+        }
         respond(s, emit);
         return lastSession_;
     }
@@ -102,6 +105,7 @@ private:
     struct SessionInfo {
         korean_weasel::Session state;
         bool tsf = false;
+        bool popupPreeditProbe = false;
         bool styleSent = false;
         bool shiftTap = false;
     };
@@ -276,7 +280,7 @@ private:
         refreshPreferences();
         // Use Weasel's normal candidate-window preedit in the standalone preview.
         // Select this on the server before emitting both config and UI style.
-        const bool inlinePreedit = info.tsf && tsfInlinePreedit_;
+        const bool inlinePreedit = info.tsf && tsfInlinePreedit_ && !info.popupPreeditProbe;
         auto style = ui_->style();
         style.inline_preedit = inlinePreedit;
         const auto size = static_cast<int>(shortcuts_.fontSize);

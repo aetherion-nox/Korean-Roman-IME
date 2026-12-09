@@ -4,6 +4,12 @@
 using namespace korean_weasel;
 
 int main() {
+    assert(isWechatSession(L"action=session\nsession.client_app=Weixin.exe\nsession.client_type=tsf\n.\n"));
+    assert(isWechatSession(L"session.client_app=WeChat.EXE\r\n"));
+    assert(!isWechatSession(L"session.client_app=chrome.exe\n"));
+    assert(!isWechatSession(L"session.client_app=wechat.exe.bak\n"));
+    assert(!isWechatSession(L"prefix.session.client_app=wechat.exe\n"));
+    assert(!isWechatSession(L".\nsession.client_app=wechat.exe\n"));
     Session a, b;
     auto query = [](const std::wstring& in, bool jamo) -> std::optional<Results> {
         if (in == L"hangukx") return std::nullopt;

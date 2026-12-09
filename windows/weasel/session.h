@@ -3,10 +3,38 @@
 #include <cstddef>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
 namespace korean_weasel {
+// A/B probe only: test stock Weasel's default popup preedit for these clients
+// without changing the preedit policy for Chrome, Search, or other apps.
+constexpr bool isWechatSession(std::wstring_view raw) {
+    constexpr std::wstring_view key = L"session.client_app=";
+    while (!raw.empty()) {
+        auto end = raw.find(L'\n');
+        auto line = raw.substr(0, end);
+        if (!line.empty() && line.back() == L'\r') line.remove_suffix(1);
+        if (line == L".") break;
+        if (line.starts_with(key)) {
+            line.remove_prefix(key.size());
+            constexpr std::wstring_view weixin = L"weixin.exe", wechat = L"wechat.exe";
+            if (line.size() != weixin.size()) return false;
+            wchar_t name[10]{};
+            for (size_t i = 0; i < line.size(); ++i) {
+                const auto c = line[i];
+                name[i] = c >= L'A' && c <= L'Z' ? c + (L'a' - L'A') : c;
+            }
+            const std::wstring_view lower(name, line.size());
+            return lower == weixin || lower == wechat;
+        }
+        if (end == std::wstring_view::npos) break;
+        raw.remove_prefix(end + 1);
+    }
+    return false;
+}
+
 struct Candidate {
     std::wstring label, output, style;
 };
