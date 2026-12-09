@@ -32,24 +32,9 @@ function Wait-PreviewServer($payload) {
     throw "The preview server did not start from $payload"
 }
 # Called only on this disposable runner. Print no endpoint secret.
-function Trace-SettingsHandoff($phase) {
-    $root = Join-Path $env:LOCALAPPDATA 'KoreanRomanIME'
-    $endpoint = Join-Path $root 'engine.endpoint'
-    Write-Host "Settings handoff: $phase"
-    if (Test-Path -LiteralPath $endpoint) {
-        $fields = (Get-Content -LiteralPath $endpoint -Encoding UTF8 -Raw).Trim() -split ' ', 5
-        Write-Host "Endpoint fields=$($fields.Length); port=$($fields[0]); payload=$($fields[4])"
-        $port = 0
-        if ([int]::TryParse($fields[0], [ref]$port)) {
-            Get-NetTCPConnection -LocalPort $port -State Listen -ErrorAction SilentlyContinue |
-                ForEach-Object { Write-Host "Endpoint listener PID=$($_.OwningProcess)" }
-        }
-    } else { Write-Host 'Endpoint file is absent' }
-    Get-Process -Name java,javaw,KoreanRomanSettings -ErrorAction SilentlyContinue |
-        Where-Object { $_.Path -like '*Korean Roman IME*' -or $_.Path -like '*KoreanRomanIME*' } |
-        ForEach-Object { Write-Host "Process $($_.Name) PID=$($_.Id) path=$($_.Path)" }
-    $engineLog = Join-Path $root 'engine.log'
-    if (Test-Path -LiteralPath $engineLog) { Get-Content -LiteralPath $engineLog -Tail 16 }
+function Preview-Endpoint($payload) {
+    $slot = Split-Path -Leaf $payload
+    Join-Path $env:LOCALAPPDATA "KoreanRomanIME\engine-weasel-$slot.endpoint"
 }
 function Check-SettingsEntry($payload, $label) {
     $shortcut = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Korean Roman IME 2.0 Preview Settings.lnk'
@@ -59,13 +44,11 @@ function Check-SettingsEntry($payload, $label) {
     if (!$entry.IconLocation.StartsWith("$payload\ime.ico,", [StringComparison]::OrdinalIgnoreCase)) {
         throw "Wrong settings shortcut icon: $($entry.IconLocation)"
     }
-    if ($label -eq 'upgrade') { Trace-SettingsHandoff 'before launch' }
     $setup = Start-Process $entry.TargetPath -ArgumentList '--check' -PassThru
     if (!$setup.WaitForExit(30000) -or $setup.ExitCode -ne 0) {
-        Trace-SettingsHandoff "$label launcher failure"
         throw 'Installed Settings launcher did not open'
     }
-    $endpoint = Join-Path $env:LOCALAPPDATA 'KoreanRomanIME\engine.endpoint'
+    $endpoint = Preview-Endpoint $payload
     $details = (Get-Content -LiteralPath $endpoint -Encoding UTF8 -Raw).Trim()
     # Do not log the socket authentication token.
     $fields = $details -split ' ', 5
@@ -149,30 +132,18 @@ $stockBefore = Read-StockClass
 $stableBefore = (Get-ItemProperty $stableKey).PayloadDir
 # Reproduce the stale-UI report with the stable Java Settings already running.
 $engineEndpoint = Join-Path $userRoot 'engine.endpoint'
-# End the first phase on the disposable runner, by exact installed paths.
-# Otherwise the still-active preview can bring its broker back before the
-# previous stable Settings has been started. This is fixture cleanup only.
-$firstExecutables = @("$first\KoreanRomanWeaselServer.exe", "$first\runtime\bin\javaw.exe", "$first\runtime\bin\java.exe")
-Get-Process -Name KoreanRomanWeaselServer,javaw,java -ErrorAction SilentlyContinue |
-    Where-Object { $_.Path -and $firstExecutables -contains $_.Path } |
-    ForEach-Object {
-        Stop-Process -Id $_.Id -Force
-        if (!$_.WaitForExit(15000)) { throw 'First phase process did not exit' }
-    }
-if (Test-Path -LiteralPath $engineEndpoint) {
-    $oldFields = (Get-Content -LiteralPath $engineEndpoint -Encoding UTF8 -Raw).Trim() -split ' ', 5
-    if ($oldFields.Length -eq 5 -and $oldFields[4] -eq "$first\assets") {
-        Remove-Item -LiteralPath $engineEndpoint
-    }
-}
 $oldSettings = Start-Process "$stableBefore\KoreanRomanSettings.exe" -ArgumentList '--check' -PassThru
 if (!$oldSettings.WaitForExit(30000) -or $oldSettings.ExitCode -ne 0) { throw 'Could not seed stable Settings' }
 $oldEndpoint = (Get-Content -LiteralPath $engineEndpoint -Encoding UTF8 -Raw).Trim() -split ' ', 5
 if ($oldEndpoint.Length -ne 4) { throw 'Expected an earlier Settings endpoint without payload identification' }
+$stableEndpointHash = (Get-FileHash -LiteralPath $engineEndpoint).Hash
 Run-Installer $setup '/S'
 $second = (Get-ItemProperty $key).PayloadDir
 if ($first -eq $second) { throw 'The reinstall overwrote the previously registered DLL path' }
 Check-CurrentPreview $second 'upgrade' -DesktopApps
+if ((Get-FileHash -LiteralPath $engineEndpoint).Hash -ne $stableEndpointHash) {
+    throw 'Preview settings or typing disturbed the running stable broker'
+}
 Check-Preserved $stockBefore $stableBefore
 $installedRoot = Split-Path (Split-Path $second)
 # The default NSIS uninstaller relaunches itself and the parent exits early.
@@ -196,6 +167,10 @@ foreach ($view in 'Registry64','Registry32') {
     } finally { $machine.Dispose() }
 }
 Check-Preserved $stockBefore $stableBefore
+if ((Get-FileHash -LiteralPath $engineEndpoint).Hash -ne $stableEndpointHash) {
+    throw 'Removing the preview disturbed the running stable broker'
+}
+Write-Host 'Preview settings and typing left the running stable broker intact.'
 Write-Host 'Original Weasel, stable Korean IME and existing user-data sentinel survived preview setup and removal.'
 if ($failures.Count) { throw ("Candidate acceptance failures: " + ($failures -join ', ')) }
 # Keep the exact cleanly tested bytes as a staging artifact, not a GitHub Release.

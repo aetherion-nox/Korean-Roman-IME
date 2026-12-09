@@ -80,8 +80,15 @@ Section "${PRODUCT}"
     Abort "Windows failed to register the preview input method."
   ${EndIf}
 
+  ; Stop only a previous isolated preview broker, never the legacy shared one.
+  ReadRegDWORD $1 HKLM "${PRODUCT_KEY}" "IsolatedBroker"
+  ${If} $1 == 1
+  ${AndIf} ${FileExists} "$OldPayload\KoreanRomanSettings.exe"
+    ExecWait '"$OldPayload\KoreanRomanSettings.exe" --stop'
+  ${EndIf}
   ; The stable Korean IME and stock Weasel use neither of these keys.
   WriteRegStr HKLM "${PRODUCT_KEY}" "PayloadDir" "$Payload"
+  WriteRegDWORD HKLM "${PRODUCT_KEY}" "IsolatedBroker" 1
   WriteRegStr HKLM "${PRODUCT_KEY}" "WeaselRoot" "$Payload"
   SetRegView 32
   WriteRegStr HKLM "${PRODUCT_KEY}" "WeaselRoot" "$Payload"
@@ -107,6 +114,11 @@ Section "Uninstall"
   SetRegView 64
   SetShellVarContext all
   ReadRegStr $Payload HKLM "${PRODUCT_KEY}" "PayloadDir"
+  ReadRegDWORD $0 HKLM "${PRODUCT_KEY}" "IsolatedBroker"
+  ${If} $0 == 1
+  ${AndIf} ${FileExists} "$Payload\KoreanRomanSettings.exe"
+    ExecWait '"$Payload\KoreanRomanSettings.exe" --stop'
+  ${EndIf}
   ${If} ${FileExists} "$Payload\KoreanRomanWeaselServer.exe"
     ExecWait '"$Payload\KoreanRomanWeaselServer.exe" /q'
   ${EndIf}

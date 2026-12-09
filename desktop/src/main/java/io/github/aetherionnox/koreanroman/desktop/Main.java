@@ -47,15 +47,21 @@ public final class Main {
     public static void main(String[] args) throws IOException {
         if (args.length != 2) throw new IllegalArgumentException("Expected data and asset directories");
         Path root = Path.of(args[0]), assets = Path.of(args[1]);
+        // The stable IME retains "engine". Each Windows preview payload gets
+        // its own IPC and lock files, not a separate user-data directory.
+        String stem = System.getProperty("koreanroman.broker", "engine");
+        if (!stem.equals("engine") && !stem.matches("engine-weasel-[A-Za-z0-9.-]{1,48}"))
+            throw new IllegalArgumentException("Invalid broker namespace");
+        Path endpoint = root.resolve(stem + ".endpoint");
         Files.createDirectories(root);
-        try (var lockFile = FileChannel.open(root.resolve("engine.lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
+        try (var lockFile = FileChannel.open(root.resolve(stem + ".lock"), StandardOpenOption.CREATE, StandardOpenOption.WRITE);
              var lock = lockFile.tryLock()) {
             if (lock == null) return;
-            try (var log = new PrintStream(Files.newOutputStream(root.resolve("engine.log")),
+            try (var log = new PrintStream(Files.newOutputStream(root.resolve(stem + ".log")),
                     true, StandardCharsets.UTF_8)) {
                 var original = System.err;
                 System.setErr(log);
-                try { serve(root, assets); }
+                try { serve(root, assets, endpoint); }
                 catch (IOException | RuntimeException failure) {
                     failure.printStackTrace(log);
                     throw failure;
@@ -64,31 +70,31 @@ public final class Main {
         }
     }
 
-    private static void serve(Path root, Path assets) throws IOException {
+    private static void serve(Path root, Path assets, Path endpoint) throws IOException {
         byte[] key = new byte[32];
         new SecureRandom().nextBytes(key);
         String token = HexFormat.of().formatHex(key);
         var executor = new ThreadPoolExecutor(2, 2, 20, TimeUnit.SECONDS, new ArrayBlockingQueue<>(32));
         try (var server = new ServerSocket(0, 32, InetAddress.getByName("127.0.0.1"))) {
             Engine engine = new Engine(root, assets);
-            Path temporary = root.resolve("engine.endpoint.new");
+            Path temporary = endpoint.resolveSibling(endpoint.getFileName() + ".new");
             // First four fields remain compatible with already installed native clients.
             Files.writeString(temporary, server.getLocalPort() + " " + token + " 0.1.4 4 "
                     + assets + "\n", StandardCharsets.UTF_8);
-            Files.move(temporary, root.resolve("engine.endpoint"), StandardCopyOption.REPLACE_EXISTING,
+            Files.move(temporary, endpoint, StandardCopyOption.REPLACE_EXISTING,
                     StandardCopyOption.ATOMIC_MOVE);
             while (!server.isClosed()) {
                 Socket client = server.accept();
-                try { executor.execute(() -> handle(client, token, engine, root)); }
+                try { executor.execute(() -> handle(client, token, engine, endpoint)); }
                 catch (RejectedExecutionException tooMany) { client.close(); }
             }
         } finally {
             executor.shutdownNow();
-            Files.deleteIfExists(root.resolve("engine.endpoint"));
+            Files.deleteIfExists(endpoint);
         }
     }
 
-    private static void handle(Socket client, String token, Engine engine, Path root) {
+    private static void handle(Socket client, String token, Engine engine, Path endpoint) {
         try (client) {
             client.setSoTimeout(1500);
             var input = new DataInputStream(new BufferedInputStream(client.getInputStream()));
@@ -105,7 +111,7 @@ public final class Main {
             } else if (operation == SHUTDOWN) {
                 output.writeInt(PROTOCOL);
                 output.flush();
-                try { Files.deleteIfExists(root.resolve("engine.endpoint")); }
+                try { Files.deleteIfExists(endpoint); }
                 finally { System.exit(0); }
             } else if (operation == QUERY || operation == MENU || operation == COMPOSE || operation == CONJUGATE
                     || operation == JAMO || operation == CANDIDATE_ACTIONS || grid) {

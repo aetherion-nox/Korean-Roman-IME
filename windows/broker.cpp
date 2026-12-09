@@ -43,9 +43,25 @@ bool Launch(const std::filesystem::path& executable, std::wstring arguments, DWO
     return true;
 }
 
-bool StartEngine(const std::filesystem::path& installation, const std::filesystem::path& user) {
+std::wstring BrokerStem(const std::filesystem::path& installation) {
+#ifdef KOREAN_ROMAN_WEASEL_PREVIEW
+    // Preview payload folders are versioned by Setup. Do not share the stable
+    // broker (or an earlier preview's JVM); keep shared dictionaries/settings.
+    const auto slot = installation.filename().wstring();
+    if (!slot.empty() && slot.size() <= 48 &&
+        slot.find_first_not_of(L"0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ.-") == std::wstring::npos)
+        return L"engine-weasel-" + slot;
+    return {};
+#else
+    return L"engine";
+#endif
+}
+
+bool StartEngine(const std::filesystem::path& installation, const std::filesystem::path& user,
+                 const std::wstring& stem) {
     return Launch(installation / L"runtime/bin/javaw.exe",
-        L"-Xms16m -Xmx384m -cp \"" + (installation / L"engine/lib/*").wstring()
+        L"-Xms16m -Xmx384m -Dkoreanroman.broker=" + stem
+        + L" -cp \"" + (installation / L"engine/lib/*").wstring()
         + L"\" io.github.aetherionnox.koreanroman.desktop.Main \"" + user.wstring()
         + L"\" \"" + (installation / L"assets").wstring() + L"\"", CREATE_NO_WINDOW);
 }
@@ -123,11 +139,11 @@ bool GetString(SOCKET socket, std::wstring& result) {
                                result.data(), length) == length;
 }
 
-std::optional<Reply> Exchange(const std::filesystem::path& user, const Request& request,
+std::optional<Reply> Exchange(const std::filesystem::path& endpointPath, const Request& request,
         bool legacy = false, bool* connected = nullptr, const std::string& expectedSettingsAssets = {}) {
     unsigned port = 0;
     std::string token;
-    std::ifstream endpoint(user / L"engine.endpoint");
+    std::ifstream endpoint(endpointPath);
     if (!(endpoint >> port >> token)
         || port == 0 || port > 65535 || token.size() != 64
         || token.find_first_not_of("0123456789abcdef") != std::string::npos) return std::nullopt;
@@ -285,25 +301,28 @@ std::optional<Reply> AskBroker(HMODULE module, const Request& request, std::stop
     auto user = UserDirectory();
     auto installation = ActivePayload(module);
     if (user.empty() || installation.empty()) return std::nullopt;
+    const auto stem = BrokerStem(installation);
+    if (stem.empty()) return std::nullopt;
+    const auto endpoint = user / (stem + L".endpoint");
     std::string expectedSettingsAssets;
 #ifdef KOREAN_ROMAN_WEASEL_PREVIEW
     if (request.operation == 7) expectedSettingsAssets = Utf8((installation / L"assets").wstring());
 #endif
     bool connected = false;
-    if (auto result = Exchange(user, request, false, &connected, expectedSettingsAssets)) return result;
+    if (auto result = Exchange(endpoint, request, false, &connected, expectedSettingsAssets)) return result;
     if (connected || request.operation == 5 || stop.stop_requested()) return std::nullopt;
     Request shutdown;
     shutdown.operation = 5;
-    if (Exchange(user, shutdown, expectedSettingsAssets.empty())) {
+    if (Exchange(endpoint, shutdown, expectedSettingsAssets.empty())) {
         // The old engine acknowledges before releasing its per-user lock.
-        for (int i = 0; i < 40 && std::filesystem::exists(user / L"engine.endpoint") && !stop.stop_requested(); ++i)
+        for (int i = 0; i < 40 && std::filesystem::exists(endpoint) && !stop.stop_requested(); ++i)
             std::this_thread::sleep_for(50ms);
         std::this_thread::sleep_for(200ms);
     }
-    if (!StartEngine(installation, user)) return std::nullopt;
+    if (!StartEngine(installation, user, stem)) return std::nullopt;
     for (int i = 0; i < 60 && !stop.stop_requested(); ++i) {
         std::this_thread::sleep_for(100ms);
-        if (auto result = Exchange(user, request, false, &connected, expectedSettingsAssets)) return result;
+        if (auto result = Exchange(endpoint, request, false, &connected, expectedSettingsAssets)) return result;
         if (connected) return std::nullopt;
     }
     return std::nullopt;
