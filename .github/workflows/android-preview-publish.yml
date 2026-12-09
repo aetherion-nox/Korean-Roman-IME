@@ -1,0 +1,66 @@
+name: Publish the verified Android 2.0.0 beta
+on:
+  push:
+    branches: [qa/android-2.0-staging]
+    paths: [qa/android/publish-preview.json]
+permissions:
+  contents: read
+concurrency:
+  group: android-2.0-beta-publish
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.repository == 'aetherion-nox/Korean-Roman-IME'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Publish only the two APKs that passed signed upgrade
+        shell: bash
+        run: |
+          set -euo pipefail
+          test "$(date -u +%s)" -ge "$(date -u -d '2026-12-09 03:35:00Z' +%s)"
+          request=qa/android/publish-preview.json
+          sha=$(jq -er '.commit | select(test("^[0-9a-f]{40}$"))' "$request")
+          run=$(jq -er '.run | select(type=="number" and .>0 and floor==.)' "$request")
+          tag=v2.0.0-beta.1
+          bundled="Korean-Roman-IME-$tag-with-dictionary.apk"
+          small="Korean-Roman-IME-$tag-without-dictionary.apk"
+          expected_with=$(jq -er '.with_dictionary_sha256 | select(test("^[0-9a-f]{64}$"))' "$request")
+          expected_without=$(jq -er '.without_dictionary_sha256 | select(test("^[0-9a-f]{64}$"))' "$request")
+          gh api "repos/$GH_REPO/actions/runs/$run" | jq -e --arg sha "$sha" --arg repo "$GH_REPO" '
+            .head_sha == $sha and .head_branch == "qa/android-2.0-staging"
+            and .conclusion == "success" and .event == "push"
+            and .head_repository.full_name == $repo
+            and .path == ".github/workflows/android-preview-stage.yml"'
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to replace it." >&2
+            exit 1
+          fi
+          gh run download "$run" -n "signed-android-$tag" -D out/verified
+          cd out/verified
+          test "$(sha256sum "$bundled" | cut -d' ' -f1)" = "$expected_with"
+          test "$(sha256sum "$small" | cut -d' ' -f1)" = "$expected_without"
+          sha256sum -c SHA256SUMS.txt
+          cat > notes.md <<'EOF'
+          ## Android 2.0.0 Beta 1
+          - 设置页新增「检查更新」，分别列出 Android 的正式版和预发布版，并标明是否比已安装版本新。
+          - 只有主动检查时才访问 GitHub；不会自动下载或安装。
+          - 提供带词典版和轻量版。两者均使用原签名，已在 Android 模拟器验证从 1.2.2 原位升级。
+          - 这是 Android 预发布版，不替换正式版推荐。Windows 版不在本次发布范围内。
+          EOF
+          gh release create "$tag" "$bundled" "$small" SHA256SUMS.txt --target "$sha" \
+            --draft --prerelease --latest=false --title "Android v2.0.0-beta.1" --notes-file notes.md
+          gh release view "$tag" --json isDraft,isPrerelease,assets | jq -e --arg a "$bundled" --arg b "$small" '
+            .isDraft and .isPrerelease and
+            ([.assets[] | select(.size > 0) | .name] | sort) == ([$a, $b, "SHA256SUMS.txt"] | sort)'
+          gh release edit "$tag" --draft=false --prerelease --latest=false
+          gh release view "$tag" --json url,isDraft,isPrerelease | jq -e 'select(.isPrerelease and (.isDraft|not))'
