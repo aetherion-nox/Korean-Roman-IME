@@ -29,6 +29,22 @@ public static class UI {
     [DllImport("user32")] static extern bool EnumWindows(EnumCallback callback,IntPtr data);
     [DllImport("user32")] static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32")] public static extern uint GetWindowThreadProcessId(IntPtr window,out uint id);
+    [StructLayout(LayoutKind.Sequential)] struct KeyboardEvent { public ushort vk, scan; public uint flags,time; public UIntPtr extra; }
+    [StructLayout(LayoutKind.Sequential)] struct MouseEvent { public int x,y; public uint data,flags,time; public UIntPtr extra; }
+    [StructLayout(LayoutKind.Explicit)] struct EventUnion {
+        [FieldOffset(0)] public KeyboardEvent keyboard;
+        [FieldOffset(0)] public MouseEvent mouse;
+    }
+    [StructLayout(LayoutKind.Sequential)] struct InputEvent { public uint type; public EventUnion data; }
+    [DllImport("user32",SetLastError=true)] static extern uint SendInput(uint count,InputEvent[] input,int size);
+    [DllImport("user32")] public static extern short GetAsyncKeyState(int key);
+    public static void ScanKey(ushort scan,bool release) {
+        var e=new InputEvent{ type=1 };
+        e.data.keyboard.scan=scan;
+        e.data.keyboard.flags=(uint)(release ? 10 : 8);
+        if(SendInput(1,new[]{e},Marshal.SizeOf(typeof(InputEvent)))!=1)
+            throw new System.ComponentModel.Win32Exception();
+    }
     public static uint WindowPid(IntPtr window) { uint id; GetWindowThreadProcessId(window,out id); return id; }
     public static IntPtr[] VisibleWindows() {
        var windows = new System.Collections.Generic.List<IntPtr>();
@@ -118,12 +134,21 @@ try {
 
     Screenshot '00-focused-host-before-shortcut.png'
     Write-Host 'Physically typing left Ctrl + left Alt + comma in the focused synthetic WPF editor'
-    [UI]::keybd_event(0xA2,0x1D,0,[UIntPtr]::Zero)
-    [UI]::keybd_event(0xA4,0x38,0,[UIntPtr]::Zero)
-    [UI]::keybd_event(0xBC,0x33,0,[UIntPtr]::Zero)
-    [UI]::keybd_event(0xBC,0x33,2,[UIntPtr]::Zero)
-    [UI]::keybd_event(0xA4,0x38,2,[UIntPtr]::Zero)
-    [UI]::keybd_event(0xA2,0x1D,2,[UIntPtr]::Zero)
+    [UI]::ScanKey(0x1D,$false)
+    try {
+        Start-Sleep -Milliseconds 120
+        [UI]::ScanKey(0x38,$false)
+        try {
+            Start-Sleep -Milliseconds 120
+            if (!( [UI]::GetAsyncKeyState(0xA2) -band 0x8000 ) -or !( [UI]::GetAsyncKeyState(0xA4) -band 0x8000 )) {
+                throw 'Expected left modifiers were not down'
+            }
+            [UI]::ScanKey(0x33,$false)
+            Start-Sleep -Milliseconds 100
+            [UI]::ScanKey(0x33,$true)
+            Start-Sleep -Milliseconds 130
+        } finally { [UI]::ScanKey(0x38,$true) }
+    } finally { [UI]::ScanKey(0x1D,$true) }
     $settingsRoute = 'verified-default-Ctrl-Alt-comma-shortcut'
     for ($i=0;$i -lt 120;$i++) {
         foreach ($win in [UI]::VisibleWindows()) {
