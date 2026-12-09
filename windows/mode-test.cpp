@@ -2,14 +2,22 @@
 #include <array>
 
 int wmain() {
-    bool opened = false, toggled = false;
-    ModeItem item([&] { toggled = true; }, [&] { opened = true; });
-    if (FAILED(item.OnMenuSelect(1)) || !opened) return 5;
-    if (FAILED(item.OnMenuSelect(2)) || !toggled) return 6;
+    int opened = 0;
+    int popup = 0;
+    POINT location{};
+    ModeItem item([&](POINT point) { ++popup; location = point; }, [&] { ++opened; });
+    if (FAILED(item.OnMenuSelect(SettingsCommand)) || opened != 1) return 5;
+    if (FAILED(item.OnMenuSelect(SettingsCommand + 1)) || opened != 1) return 6;
+    if (FAILED(item.OnClick(TF_LBI_CLK_LEFT, {7, 9}, nullptr)) || popup != 0) return 41;
+    if (FAILED(item.OnClick(TF_LBI_CLK_RIGHT, {7, 9}, nullptr)) || popup != 1 ||
+            location.x != 7 || location.y != 9) return 42;
+    item.detach();
+    if (FAILED(item.OnClick(TF_LBI_CLK_RIGHT, {9, 7}, nullptr)) || popup != 1 ||
+            FAILED(item.OnMenuSelect(SettingsCommand)) || opened != 1) return 43;
     TF_LANGBARITEMINFO info{};
     if (FAILED(item.GetInfo(&info)) || info.guidItem != GUID_LBI_INPUTMODE) return 1;
     if ((info.dwStyle & TF_LBI_STYLE_SHOWNINTRAY) != 0) return 31;
-    if ((info.dwStyle & TF_LBI_STYLE_BTN_MENU) == 0) return 32;
+    if (info.dwStyle != (TF_LBI_STYLE_BTN_BUTTON | TF_LBI_STYLE_BTN_MENU)) return 32;
     constexpr const wchar_t* expected[] = {L"한", L"자모", L"a", L"A"};
     // Compare the rendered GDI pixels, not ICO assets. The production
     // mode item creates a fresh HICON for each specific mode.

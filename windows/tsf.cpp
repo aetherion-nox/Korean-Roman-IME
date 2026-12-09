@@ -40,6 +40,8 @@ constexpr CLSID ServiceId{0xf0303ca7, 0xda96, 0x4eb2, {0xaa,0xe9,0x9a,0xad,0x5b,
 constexpr GUID ProfileId{0x171d3698, 0x0eb7, 0x4a4e, {0xbd,0x62,0xca,0x66,0x51,0x06,0xac,0x94}};
 constexpr LANGID Korean = MAKELANGID(LANG_KOREAN, SUBLANG_KOREAN);
 constexpr wchar_t DisplayName[] = L"Korean Roman IME";
+constexpr UINT SettingsCommand = 1;
+constexpr wchar_t ModeSettingsLabel[] = L"Settings";
 constexpr wchar_t WindowClass[] = L"KoreanRomanIME.Candidates.cffd653c";
 constexpr UINT ResponseMessage = WM_APP + 1, PanelDpiMessage = WM_APP + 3, CandidateActionMessage = WM_APP + 4;
 constexpr UINT_PTR RefreshTimer = 1, ModeTimer = 2;
@@ -247,7 +249,8 @@ struct Worker {
 class ModeItem final : public ITfLangBarItemButton, public ITfSource {
     std::atomic<ULONG> references{1};
     Com<ITfLangBarItemSink> sink;
-    std::function<void()> toggle, settingsAction;
+    std::function<void(POINT)> showMenu;
+    std::function<void()> settingsAction;
     unsigned mode = 0;
     static constexpr const wchar_t* Glyphs[] = {L"한", L"자모", L"a", L"A"};
     static constexpr const wchar_t* Names[] = {
@@ -255,8 +258,8 @@ class ModeItem final : public ITfLangBarItemButton, public ITfSource {
     };
 
 public:
-    explicit ModeItem(std::function<void()> action, std::function<void()> settings = {})
-        : toggle(std::move(action)), settingsAction(std::move(settings)) { ++objects; }
+    explicit ModeItem(std::function<void(POINT)> menu, std::function<void()> settings)
+        : showMenu(std::move(menu)), settingsAction(std::move(settings)) { ++objects; }
     ~ModeItem() { --objects; }
     void update(unsigned value) {
         if (mode == value) return;
@@ -266,7 +269,7 @@ public:
     void notify() {
         if (sink) sink->OnUpdate(TF_LBI_ICON | TF_LBI_TEXT | TF_LBI_TOOLTIP);
     }
-    void detach() { toggle = {}; settingsAction = {}; sink = {}; }
+    void detach() { showMenu = {}; settingsAction = {}; sink = {}; }
 
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** result) override {
         if (!result) return E_POINTER;
@@ -292,7 +295,7 @@ public:
         // Do not set TF_LBI_STYLE_SHOWNINTRAY: that places a second IME button in the
         // notification area. Mode stays on the native input indicator; settings open
         // from the language-bar item menu or ITfFnConfigure.
-        info->dwStyle = TF_LBI_STYLE_BTN_MENU;
+        info->dwStyle = TF_LBI_STYLE_BTN_BUTTON | TF_LBI_STYLE_BTN_MENU;
         lstrcpynW(info->szDescription, DisplayName, static_cast<int>(std::size(info->szDescription)));
         return S_OK;
     }
@@ -304,24 +307,25 @@ public:
     HRESULT STDMETHODCALLTYPE Show(BOOL) override { return S_OK; }
     HRESULT STDMETHODCALLTYPE GetTooltipString(BSTR* text) override { return copyText(text, Names[mode]); }
     HRESULT STDMETHODCALLTYPE GetText(BSTR* text) override { return copyText(text, Glyphs[mode]); }
-    HRESULT STDMETHODCALLTYPE OnClick(TfLBIClick, POINT, const RECT*) override {
-        // Menu-style items open through InitMenu/OnMenuSelect instead of OnClick.
+    HRESULT STDMETHODCALLTYPE OnClick(TfLBIClick click, POINT point, const RECT*) override {
+        try {
+            // TSF's menu-only style does not call OnClick. Use the normal
+            // button callback for a native right-click; leave left-click to the host.
+            auto action = showMenu;
+            if (click == TF_LBI_CLK_RIGHT && action) action(point);
+        } catch (...) { return E_FAIL; }
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE InitMenu(ITfMenu* menu) override {
         if (!menu) return E_POINTER;
-        constexpr wchar_t settings[] = L"Korean Roman IME Settings";
-        HRESULT result = menu->AddMenuItem(1, 0, nullptr, nullptr, settings,
-            static_cast<ULONG>(std::size(settings) - 1), nullptr);
-        if (FAILED(result)) return result;
-        constexpr wchar_t toggleMode[] = L"Toggle English / Korean";
-        return menu->AddMenuItem(2, 0, nullptr, nullptr, toggleMode,
-            static_cast<ULONG>(std::size(toggleMode) - 1), nullptr);
+        return menu->AddMenuItem(SettingsCommand, 0, nullptr, nullptr, ModeSettingsLabel,
+            static_cast<ULONG>(std::size(ModeSettingsLabel) - 1), nullptr);
     }
     HRESULT STDMETHODCALLTYPE OnMenuSelect(UINT id) override {
+        if (id != SettingsCommand) return S_OK;
         try {
-            if (id == 1 && settingsAction) settingsAction();
-            else if (id == 2 && toggle) toggle();
+            auto action = settingsAction;
+            if (action) action();
         } catch (...) { return E_FAIL; }
         return S_OK;
     }
@@ -788,25 +792,37 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
         writeMode();
     }
 
-    void showSettingsMenu() {
+    void showSettingsMenu(POINT point) {
+        // Use the text context's host as menu owner (the same TSF/Win32 route
+        // used by Weasel 0.17.4), rather than focusing the candidate panel.
+        HWND owner = nullptr;
+        Com<ITfDocumentMgr> focused;
+        Com<ITfContext> focusedContext;
+        Com<ITfContextView> view;
+        if (manager && SUCCEEDED(manager->GetFocus(focused.put())) && focused &&
+                SUCCEEDED(focused->GetTop(focusedContext.put())) && focusedContext &&
+                SUCCEEDED(focusedContext->GetActiveView(view.put())) && view)
+            view->GetWnd(&owner);
+        if (!owner) owner = sameProcessOwner();
+        if (!owner || GetWindowThreadProcessId(owner, nullptr) != GetCurrentThreadId()) return;
+        if (point.x == -1 && point.y == -1 && !GetCursorPos(&point)) return;
         HMENU menu = CreatePopupMenu();
-        if (!menu) { StartSettings(module); return; }
-        AppendMenuW(menu, MF_STRING, 1, L"Korean Roman IME Settings");
-        POINT point{};
-        GetCursorPos(&point);
-        SetForegroundWindow(window);
-        UINT action = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY,
-                                     point.x, point.y, 0, window, nullptr);
+        if (!menu) return;
+        UINT action = 0;
+        if (AppendMenuW(menu, MF_STRING, SettingsCommand, ModeSettingsLabel)) {
+            action = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY,
+                                      point.x, point.y, owner, nullptr);
+        }
         DestroyMenu(menu);
-        PostMessageW(window, WM_NULL, 0, 0);
-        if (action == 1) StartSettings(module);
+        if (IsWindow(owner)) PostMessageW(owner, WM_NULL, 0, 0);
+        if (action == SettingsCommand) StartSettings(module);
     }
 
     void installModeItem() {
         Com<ITfCompartmentMgr> compartments;
         if (SUCCEEDED(manager->GetGlobalCompartment(compartments.put())))
             compartments->GetCompartment(SharedModeId, sharedMode.put());
-        *modeItem.put() = new ModeItem([this] { syncMode(); toggleEnglish(); }, [this] { showSettingsMenu(); });
+        *modeItem.put() = new ModeItem([this](POINT point) { showSettingsMenu(point); }, [] { StartSettings(module); });
         if (SUCCEEDED(manager.as(languageBar)))
             modeRegistered = SUCCEEDED(languageBar->AddItem(modeItem.get()));
         syncMode();

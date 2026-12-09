@@ -1,41 +1,121 @@
-name: Native Windows mode menu acceptance: reproduce on unfixed installer
+name: Verify Windows native mode Settings internally
 on:
   push:
     branches: [qa/windows-v1.2-mode-settings]
 permissions:
   contents: read
-  actions: read
 jobs:
-  capture:
+  windows:
     runs-on: windows-2022
-    timeout-minutes: 12
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/download-artifact@v4
         with:
-          repository: aetherion-nox/Korean-Roman-IME
-          github-token: ${{ github.token }}
-          run-id: 48267253087
-          name: windows-x64-installer
-          path: out/pinned
-      - name: Verify original QA bytes, then install only in this disposable Windows VM
+          fetch-depth: 0
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Check original Windows presentation and engine are unchanged
+        run: python qa/check-tsf-transplant-baseline.py
+      - name: Build the shared engine and run tests
+        run: .\gradlew.bat :desktop:test :desktop:installDist
+      - name: Read Windows product version
+        id: version
+        run: |
+          $version = (Get-Content windows/VERSION -Raw).Trim()
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw 'Invalid Windows release version' }
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - name: Generate Windows icon from Android vector
+        run: |
+          python -m pip install pillow svgpathtools
+          python scripts/windows-icon.py
+      - name: Build native TSF DLL and settings launcher
+        run: |
+          cmake -S windows -B out/native -A x64
+          cmake --build out/native --config Release
+          ctest --test-dir out/native -C Release --output-on-failure
+          cmake --install out/native --config Release --prefix out/bin
+          cmake -S windows -B out/native32 -A Win32
+          cmake --build out/native32 --config Release --target KoreanRomanTIP KoreanRomanKeyTest
+      - name: Fetch the same dictionary sources used by Android
+        shell: bash
+        env:
+          KOREAN_IME_CI_APK_DICTIONARY_FALLBACK: '1'
+        run: bash scripts/fetch-release-dictionaries.sh out/dictionaries
+      - name: Package an offline installer
+        run: |
+          choco install nsis --yes --no-progress
+          jlink --add-modules java.desktop,java.sql,java.naming,java.prefs,jdk.charsets,jdk.crypto.ec --output out/runtime
+          python scripts/stage-windows.py --native out/bin --native32 out/native32/Release --desktop desktop/build/install/desktop --runtime out/runtime --hanja out/dictionaries/hanja_dict.zip --readings out/dictionaries/japanese --stage out/stage
+          $stage = (Resolve-Path out/stage).Path
+          $output = Join-Path $PWD 'out/Korean-Roman-IME-Windows-x64-Setup.exe'
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" "/DSTAGE=$stage" "/DOUTPUT=$output" "/DVERSION=${{ steps.version.outputs.version }}" windows/installer.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify upgrade with a locked DLL, settings and uninstall
+        run: |
+          $previous = Join-Path $PWD 'out/previous.exe'
+          curl.exe --fail --silent --show-error --location --retry 2 -o $previous https://github.com/aetherion-nox/Korean-Roman-IME/releases/download/windows-v0.1.5/Korean-Roman-IME-Windows-v0.1.5-x64-Setup.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((Get-FileHash $previous).Hash -ne '2e768714e57968c50fff94788fa04e4fd6369ca760b231e7b26efc4b9d2d0ff0') {
+            throw 'Previous installer integrity check failed'
+          }
+          windows/verify-registration.ps1 -Installer out/Korean-Roman-IME-Windows-x64-Setup.exe -PreviousInstaller $previous -KeyTest out/native/Release/KoreanRomanKeyTest.exe -KeyTest32 out/native32/Release/KoreanRomanKeyTest.exe
+      - name: A/B official 1.2.0 and the exact prepared installer in real WPF editor
         shell: pwsh
         run: |
-          $file = (Resolve-Path out/pinned/Korean-Roman-IME-Windows-x64-Setup.exe).Path
-          $sha = (Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash
-          if ($sha -ne '316e69f4c51f09c8fd981cb9ef96fdd089b913e22c03b41638a0a0abe37102be') { throw 'Pinned installer mismatch' }
-          $p=Start-Process $file -ArgumentList '/S' -PassThru
-          if (!$p.WaitForExit(180000) -or $p.ExitCode -ne 0) { throw 'Exact QA installer failed' }
-          $payload=(Get-ItemProperty HKLM:\Software\KoreanRomanIME).PayloadDir
-          "QA_PAYLOAD=$payload" >> $env:GITHUB_ENV
-      - name: Physically open the native context menu and click its visible Settings row
+          $base = Join-Path $PWD 'out/official-windows-v1.2.0.exe'
+          curl.exe --fail --silent --show-error --location --retry 2 -o $base 'https://github.com/aetherion-nox/Korean-Roman-IME/releases/download/windows-v1.2.0/Korean-Roman-IME-Windows-v1.2.0-x64-Setup.exe'
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash $base).Hash -ne 'f1fa3c8b4767832c07803db4169100e0f092dab6a603ac79e4f79769c3526f91') { throw 'Official baseline checksum failed' }
+          $candidate = Join-Path $PWD 'out/Korean-Roman-IME-Windows-x64-Setup.exe'
+          $expectedDll = (Get-FileHash out/bin/KoreanRomanTIP.dll).Hash
+          $expectedDll32 = (Get-FileHash out/native32/Release/KoreanRomanTIP.dll).Hash
+          function Install-Arm($file) {
+              $p = Start-Process -FilePath $file -ArgumentList '/S' -PassThru
+              if (!$p.WaitForExit(180000) -or $p.ExitCode -ne 0) { throw "Install failed: $file" }
+              return (Get-ItemProperty HKLM:\Software\KoreanRomanIME).PayloadDir
+          }
+          $baseline = Install-Arm $base
+          powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File qa/windows-tsf-transplant-editor.ps1 -Arm baseline
+          $baselineStatus = $LASTEXITCODE
+          if ($baselineStatus -ne 0) { Write-Warning 'Official baseline UI check failed; still test the candidate independently.' }
+          $new = Install-Arm $candidate
+          if ($baseline -eq $new -or (Get-FileHash "$new\KoreanRomanTIP.dll").Hash -ne $expectedDll -or
+              (Get-FileHash "$new\x86\KoreanRomanTIP.dll").Hash -ne $expectedDll32) { throw 'Unexpected installed candidate DLL identity' }
+          powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File qa/windows-tsf-transplant-editor.ps1 -Arm candidate
+          if ($LASTEXITCODE -ne 0) { throw 'Installed candidate UI check failed' }
+          $hash = (Get-FileHash $candidate).Hash.ToLowerInvariant()
+          "$hash  $(Split-Path $candidate -Leaf)" | Set-Content out/SHA256SUMS.txt -Encoding ascii
+          Write-Host "Verified internal candidate SHA-256: $hash"
+          if ($baselineStatus -ne 0) { throw 'Installed official baseline UI check failed' }
+      - name: Physically right-click the native mode indicator and open its sole Settings item
         shell: pwsh
         run: |
+          $env:QA_PAYLOAD = (Get-ItemProperty HKLM:\Software\KoreanRomanIME).PayloadDir
           powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File qa/capture-installed-native-menu.ps1
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-      - name: Upload actual captures and observations, including inconclusive runs
+      - name: Save real native menu evidence even if the server does not deliver the click
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: exact-windows-v1.2-native-menu-capture
+          name: installed-native-mode-settings-evidence
           path: out/menu-capture
+          if-no-files-found: ignore
+      - name: Save synthetic A/B evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: installed-tsf-ab-evidence
+          path: out/screens
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-installer
+          path: |
+            out/Korean-Roman-IME-Windows-x64-Setup.exe
+            out/SHA256SUMS.txt

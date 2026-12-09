@@ -12,6 +12,7 @@ allowed = {
     ".github/workflows/platform-builds.yml",
     "docs/windows-tsf-transplant-qa.md",
     "qa/check-tsf-transplant-baseline.py",
+    "qa/capture-installed-native-menu.ps1",
     "qa/windows-tsf-transplant-editor.ps1",
     "windows/CMakeLists.txt",
     "windows/key-test.cpp",
@@ -25,9 +26,10 @@ assert changed <= allowed, f"Unexpected legacy product files changed: {changed -
 old = git("show", BASE + ":windows/tsf.cpp")
 new = git("show", "HEAD:windows/tsf.cpp")
 regions = {
-    "four original icon glyphs, menu and renderer": (b"class ModeItem ", b"class CandidateElement "),
+    "four original mode glyphs and names": (b"    static constexpr const wchar_t* Glyphs[]", b"public:\n    explicit ModeItem"),
+    "original mode icon renderer": (b"    HRESULT STDMETHODCALLTYPE GetIcon(HICON*", b"    HRESULT STDMETHODCALLTYPE AdviseSink("),
     "candidate UI bridge and native integration": (b"class CandidateElement ", b"class TextService "),
-    "mode read/write and language-bar registration": (b"    void updateModeIcon()", b"    static bool blocked("),
+    "mode read/write": (b"    void updateModeIcon()", b"    void showSettingsMenu("),
     "popup layout, paint, click, and existing settings": (b"    int pageSize = PageSize;", b"    std::wstring character("),
     "conjugation command request and category ordering": (b"    void openMenu(unsigned operation)", b"    void onReply()"),
 }
@@ -36,4 +38,4 @@ for name, (start, end) in regions.items():
         first = value.index(start)
         return value[first:value.index(end, first)]
     assert region(old) == region(new), name
-print("Legacy UI, icons/menu, UI bridge, settings, conjugation and engine preserved.")
+print("Legacy candidate UI, four icon glyphs/renderer, original settings, conjugation and engine preserved; only the native mode menu route changed.")
