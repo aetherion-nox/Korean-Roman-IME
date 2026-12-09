@@ -16,7 +16,7 @@ int wmain(int argc, wchar_t** argv) {
     factory->Release();
     if (FAILED(created)) return 4;
 
-    auto wants = [&](WPARAM key) {
+    auto test = [&](WPARAM key) {
         BOOL eaten = FALSE;
         return SUCCEEDED(sink->OnTestKeyDown(nullptr, key, 0, &eaten)) && eaten;
     };
@@ -24,25 +24,23 @@ int wmain(int argc, wchar_t** argv) {
         BOOL eaten = FALSE;
         return SUCCEEDED(sink->OnKeyDown(nullptr, key, 0, &eaten)) && eaten;
     };
-    auto modifierDown = [&](WPARAM key) {
-        BOOL eaten = TRUE;
-        return SUCCEEDED(sink->OnKeyDown(nullptr, key, 0, &eaten)) && !eaten;
-    };
-    auto up = [&](WPARAM key) {
-        BOOL tested = FALSE, eaten = TRUE;
-        return SUCCEEDED(sink->OnTestKeyUp(nullptr, key, 0, &tested)) && tested
-            && SUCCEEDED(sink->OnKeyUp(nullptr, key, 0, &eaten)) && !eaten;
+    auto shiftUp = [&] {
+        BOOL tested = TRUE, eaten = TRUE;
+        return SUCCEEDED(sink->OnTestKeyUp(nullptr, VK_SHIFT, 0, &tested)) && !tested
+            && SUCCEEDED(sink->OnKeyUp(nullptr, VK_SHIFT, 0, &eaten)) && !eaten;
     };
 
-    bool valid = wants('A') && wants(VK_CAPITAL) && down(VK_CAPITAL);
-    valid = valid && wants(VK_SHIFT) && modifierDown(VK_SHIFT) && up(VK_SHIFT);
-    valid = valid && !wants('A') && !wants(VK_CAPITAL) && !wants(VK_SPACE);
-    valid = valid && !wants(VK_OEM_MINUS) && !wants(VK_OEM_PLUS) && !wants(VK_SUBTRACT) && !wants(VK_ADD);
+    // No text store in this DLL-loading test: ordinary letters must not be
+    // swallowed just because TSF asked to test one.
+    bool valid = !test('A') && test(VK_CAPITAL) && down(VK_CAPITAL);
+    valid = valid && !test(VK_SHIFT) && !down(VK_SHIFT) && shiftUp();
+    valid = valid && !test('A') && !test(VK_CAPITAL) && !test(VK_SPACE);
+    valid = valid && !test(VK_OEM_MINUS) && !test(VK_OEM_PLUS) && !test(VK_SUBTRACT) && !test(VK_ADD);
     valid = valid && !down(VK_OEM_MINUS) && !down(VK_OEM_PLUS) && !down(VK_SUBTRACT) && !down(VK_ADD);
-    valid = valid && wants(VK_SHIFT) && modifierDown(VK_SHIFT) && !wants('A') && up(VK_SHIFT);
-    valid = valid && !wants('A'); // Shift used with another key keeps English mode.
-    valid = valid && wants(VK_SHIFT) && modifierDown(VK_SHIFT) && up(VK_SHIFT) && wants('A') && down(VK_CAPITAL);
-    valid = valid && !wants(VK_OEM_MINUS) && !wants(VK_OEM_PLUS); // No composition: ordinary punctuation.
+    valid = valid && !test(VK_SHIFT) && !down(VK_SHIFT) && !test('A') && shiftUp();
+    valid = valid && !test(VK_CAPITAL); // Shift used with another key keeps English mode.
+    valid = valid && !test(VK_SHIFT) && !down(VK_SHIFT) && shiftUp() && test(VK_CAPITAL) && down(VK_CAPITAL);
+    valid = valid && !test(VK_OEM_MINUS) && !test(VK_OEM_PLUS); // No composition: ordinary punctuation.
     sink->Release();
     FreeLibrary(library);
     if (valid) std::puts("Native Shift taps, Shift chords, English pass-through and Korean Caps Lock routing passed.");

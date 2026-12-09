@@ -18,6 +18,7 @@
 #include "broker.h"
 #include "panel-navigation.h"
 #include "tsf-commit-policy.h"
+#include "tsf-key-dispatch.h"
 #ifdef KOREAN_ROMAN_SEARCH_RPC
 #include "search-rpc.h"
 #endif
@@ -690,6 +691,7 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
     int baseSelection = 0;
     bool english = false, jamo = false, shiftTap = false, shiftHeld = false;
     unsigned generation = 0;
+    ime::KeyDispatch keyDispatch;
     Shortcuts shortcuts;
     CandidatePagingKeys candidatePagingKeys;
     std::wstring separationKeys = L"'";
@@ -1026,17 +1028,33 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
             && acpStart == expectedAcpStart && acpLength == expectedAcpLength;
     }
 
+    static HRESULT commitLiveSelection(ITfContext* target, TfEditCookie cookie, const std::wstring& text) {
+        // Weasel's write path edits the writable selected range and collapses
+        // the caret under one edit lock. No synthetic keyboard input.
+        if (text.empty()) return S_OK;
+        TF_SELECTION selection{};
+        ULONG count = 0;
+        const HRESULT hr = target->GetSelection(cookie, TF_DEFAULT_SELECTION, 1, &selection, &count);
+        Com<ITfRange> range;
+        *range.put() = selection.range;
+        if (FAILED(hr) || count != 1 || !range)
+            return insertAtSelection(target, cookie, text);
+        const HRESULT result = writeAtRange(target, cookie, range.get(), text);
+        // Don't repeat an ambiguous SetText failure, which could duplicate output.
+        return result == E_NOTIMPL ? insertAtSelection(target, cookie, text) : result;
+    }
+
     static HRESULT commitDetached(ITfContext* target, TfEditCookie cookie, ITfRange* anchor,
                                   const std::wstring& text, bool hasAcp, LONG acpStart, LONG acpLength,
                                   bool trace) {
-        if (!anchor) return insertAtSelection(target, cookie, text);
+        if (!anchor) return commitLiveSelection(target, cookie, text);
         if (text.empty()) return S_OK;
         const bool matched = selectionMatches(target, cookie, anchor, hasAcp, acpStart, acpLength);
         if (!matched) {
             // Qt may fail range compares even when the caret did not move. Prefer the
             // live selection over aborting, so Hangul can still enter the composer.
             traceEdit(trace, L"detached selection mismatch; insert at current caret", S_FALSE);
-            return insertAtSelection(target, cookie, text);
+            return commitLiveSelection(target, cookie, text);
         }
         Com<ITfRange> range;
         HRESULT result = anchor->Clone(range.put());
@@ -1050,6 +1068,8 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
         result = writeAtRange(target, cookie, range.get(), text);
         if (SUCCEEDED(result)) return result;
         traceEdit(trace, L"detached SetText", result);
+        // An ambiguous store failure must not cause a second text write.
+        if (result != E_NOTIMPL) return result;
         if (SUCCEEDED(range->Collapse(cookie, TF_ANCHOR_START))) {
             TF_SELECTION selected{};
             selected.range = range.get();
@@ -1158,12 +1178,17 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
         if (popupOnly && !finish) return true;
         const unsigned revision = ++*preeditEpoch;
         bool ran = false;
-        auto result = edit(context.get(), TF_ES_READWRITE, [&](TfEditCookie cookie) {
-            ran = true;
-            return updateText(cookie, text, finish);
-        });
-        traceEdit(tsfTrace, finish ? L"sync commit" : L"sync preedit", result);
-        if (SUCCEEDED(result)) return true;
+        const bool hostSchedulesCommit = popupOnly && finish;
+        if (hostSchedulesCommit && text.empty()) return true;
+        HRESULT result = TF_E_SYNCHRONOUS;
+        if (!hostSchedulesCommit) {
+            result = edit(context.get(), TF_ES_READWRITE, [&](TfEditCookie cookie) {
+                ran = true;
+                return updateText(cookie, text, finish);
+            });
+            traceEdit(tsfTrace, finish ? L"sync commit" : L"sync preedit", result);
+            if (SUCCEEDED(result)) return true;
+        }
         auto failure = result == TF_E_SYNCHRONOUS ? ime::CommitFailure::SynchronousLockDenied
             : result == TS_E_NOLOCK ? ime::CommitFailure::NoLock
             : result == E_FAIL ? ime::CommitFailure::Unspecified : ime::CommitFailure::Other;
@@ -1195,10 +1220,11 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
         });
         if (!session) return false;
         HRESULT accepted = E_FAIL;
-        HRESULT requested = target->RequestEditSession(client, session, TF_ES_ASYNC | TF_ES_READWRITE, &accepted);
+        const DWORD timing = hostSchedulesCommit ? TF_ES_ASYNCDONTCARE : TF_ES_ASYNC;
+        HRESULT requested = target->RequestEditSession(client, session, timing | TF_ES_READWRITE, &accepted);
         session->Release();
         traceEdit(tsfTrace, finish ? L"queue commit" : L"queue preedit", FAILED(requested) ? requested : accepted);
-        return SUCCEEDED(requested) && accepted == TF_S_ASYNC;
+        return SUCCEEDED(requested) && (accepted == TF_S_ASYNC || (hostSchedulesCommit && SUCCEEDED(accepted)));
     }
 
     void endCandidateElement() {
@@ -2085,7 +2111,12 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
                         position(cookie, detachedSelection.get());
                         return cloned;
                     });
-                    if (FAILED(captured) || !detachedSelection) { reset(); return false; }
+                    if (FAILED(captured) || !detachedSelection) {
+                        // Read lock is optional. Start popup composition and let
+                        // the host grant a fresh edit lock for actual selection.
+                        detachedSelection = {};
+                        detachedHasAcp = false;
+                    }
                 }
                 popupOnly = true;
                 if (!hasAnchor) fallbackAnchor(target);
@@ -2257,6 +2288,7 @@ public:
     }
 
     HRESULT STDMETHODCALLTYPE Deactivate() override {
+        keyDispatch.reset();
         try { if (context) finish(rendered); } catch (...) { }
         ++*focusEpoch;
         reset();
@@ -2288,49 +2320,64 @@ public:
         return S_OK;
     }
 
+    static ime::KeyCall tsfCall(ITfContext* target, WPARAM key, LPARAM flags, bool release) {
+        return {static_cast<std::uintptr_t>(key), (static_cast<std::uintptr_t>(flags) >> 16) & 0xc1ffu,
+                static_cast<std::uintptr_t>(GetMessageTime()), reinterpret_cast<std::uintptr_t>(target), release};
+    }
+    bool handleKeyDown(ITfContext* target, WPARAM key, LPARAM flags) {
+        if (!shiftKey(key)) shiftTap = false;
+        bool consumed = false;
+        if (wants(target, key, flags)) consumed = process(target, key, flags);
+        else if (!input.empty() && !modifierKey(key) && !caretAway
+                 && !(menu && (key == VK_LEFT || key == VK_RIGHT || key == VK_UP || key == VK_DOWN))
+                 && (commandModified() || key == VK_LEFT || key == VK_RIGHT
+                     || key == VK_HOME || key == VK_END || key == VK_DELETE)) finish(rendered);
+        if (tsfTrace && !tracedKeyDown && !modifierKey(key)) {
+            tracedKeyDown = true;
+            traceEdit(true, L"first TSF key processed by the service", consumed ? S_OK : S_FALSE);
+        }
+        return consumed;
+    }
+    bool handleKeyUp(WPARAM key) {
+        if (shiftKey(key) && shiftHeld) {
+            const bool toggle = shiftTap && !commandModified();
+            shiftHeld = shiftTap = false;
+            if (toggle) toggleEnglish();
+        }
+        return false; // Deliver Shift key-up to the application.
+    }
     HRESULT STDMETHODCALLTYPE OnTestKeyDown(ITfContext* target, WPARAM key, LPARAM flags, BOOL* eaten) override {
         if (!eaten) return E_POINTER;
         try {
-            if (!shiftKey(key)) shiftTap = false;
-            *eaten = wants(target, key, flags);
             if (tsfTrace && !tracedKeyTest && !modifierKey(key)) {
                 tracedKeyTest = true;
                 traceEdit(true, english ? L"first TSF key tested in internal English mode" :
-                    L"first TSF key tested in internal Korean/Jamo mode", *eaten ? S_OK : S_FALSE);
+                    L"first TSF key tested in internal Korean/Jamo mode", S_OK);
             }
-        } catch (...) { *eaten = FALSE; }
+            *eaten = keyDispatch.test(tsfCall(target, key, flags, false), [&] { return handleKeyDown(target, key, flags); });
+        } catch (...) { keyDispatch.reset(); *eaten = FALSE; }
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE OnKeyDown(ITfContext* target, WPARAM key, LPARAM flags, BOOL* eaten) override {
         if (!eaten) return E_POINTER;
-        *eaten = FALSE;
         try {
-            if (wants(target, key, flags)) *eaten = process(target, key, flags);
-            else if (!input.empty() && !modifierKey(key) && !caretAway
-                    && !(menu && (key == VK_LEFT || key == VK_RIGHT || key == VK_UP || key == VK_DOWN))
-                    && (commandModified() || key == VK_LEFT || key == VK_RIGHT
-                        || key == VK_HOME || key == VK_END || key == VK_DELETE)) finish(rendered);
-            if (tsfTrace && !tracedKeyDown && !modifierKey(key)) {
-                tracedKeyDown = true;
-                traceEdit(true, L"first TSF key delivered to the service", *eaten ? S_OK : S_FALSE);
-            }
-        } catch (...) { }
+            *eaten = keyDispatch.deliver(tsfCall(target, key, flags, false), [&] { return handleKeyDown(target, key, flags); });
+        } catch (...) { keyDispatch.reset(); *eaten = FALSE; }
         return S_OK;
     }
-    HRESULT STDMETHODCALLTYPE OnTestKeyUp(ITfContext*, WPARAM key, LPARAM, BOOL* eaten) override {
+    HRESULT STDMETHODCALLTYPE OnTestKeyUp(ITfContext* target, WPARAM key, LPARAM flags, BOOL* eaten) override {
         if (!eaten) return E_POINTER;
-        *eaten = shiftKey(key) && shiftHeld;
+        try {
+            *eaten = keyDispatch.test(tsfCall(target, key, flags, true), [&] { return handleKeyUp(key); });
+        } catch (...) { keyDispatch.reset(); *eaten = FALSE; }
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE OnKeyUp(ITfContext* target, WPARAM key, LPARAM flags, BOOL* eaten) override {
-        HRESULT result = OnTestKeyUp(target, key, flags, eaten);
-        if (SUCCEEDED(result) && *eaten) {
-            const bool toggle = shiftTap && !commandModified();
-            shiftHeld = shiftTap = false;
-            if (toggle) toggleEnglish();
-            *eaten = FALSE; // Deliver the matching key-up to the application.
-        }
-        return result;
+        if (!eaten) return E_POINTER;
+        try {
+            *eaten = keyDispatch.deliver(tsfCall(target, key, flags, true), [&] { return handleKeyUp(key); });
+        } catch (...) { keyDispatch.reset(); *eaten = FALSE; }
+        return S_OK;
     }
     HRESULT STDMETHODCALLTYPE OnPreservedKey(ITfContext*, REFGUID, BOOL* eaten) override {
         if (!eaten) return E_POINTER;
@@ -2339,6 +2386,7 @@ public:
     }
     HRESULT STDMETHODCALLTYPE OnSetFocus(BOOL foreground) override {
         this->foreground = foreground != FALSE;
+        keyDispatch.reset();
         tracedKeyTest = tracedKeyDown = tracedBrokerFailure = false;
         if (!this->foreground) {
             ++*focusEpoch;
@@ -2356,6 +2404,7 @@ public:
     HRESULT STDMETHODCALLTYPE OnSetFocus(ITfDocumentMgr* next, ITfDocumentMgr* previous) override {
         try {
             if (next != previous) {
+                keyDispatch.reset();
                 Com<ITfContext> top;
                 if (!context || !next || FAILED(next->GetTop(top.put())) || !sameContext(top.get(), context.get())) {
                     traceEdit(tsfTrace, L"focus context changed", S_OK);
@@ -2372,6 +2421,7 @@ public:
     HRESULT STDMETHODCALLTYPE OnUninitDocumentMgr(ITfDocumentMgr*) override { return S_OK; }
     HRESULT STDMETHODCALLTYPE OnPushContext(ITfContext*) override { return S_OK; }
     HRESULT STDMETHODCALLTYPE OnPopContext(ITfContext* popped) override {
+        keyDispatch.reset();
         if (context && sameContext(context.get(), popped)) {
             ++*focusEpoch;
             reset();

@@ -1,4 +1,5 @@
 #include "tsf.cpp"
+#include <array>
 
 int wmain() {
     bool opened = false, toggled = false;
@@ -10,6 +11,9 @@ int wmain() {
     if ((info.dwStyle & TF_LBI_STYLE_SHOWNINTRAY) != 0) return 31;
     if ((info.dwStyle & TF_LBI_STYLE_BTN_MENU) == 0) return 32;
     constexpr const wchar_t* expected[] = {L"한", L"자모", L"a", L"A"};
+    // Compare the rendered GDI pixels, not ICO assets. The production
+    // mode item creates a fresh HICON for each specific mode.
+    std::array<std::array<DWORD, 32 * 32>, std::size(expected)> glyphs{};
     for (unsigned mode = 0; mode < std::size(expected); ++mode) {
         item.update(mode);
         BSTR text = nullptr;
@@ -19,7 +23,27 @@ int wmain() {
         if (!matches) return 3;
         HICON icon = nullptr;
         if (FAILED(item.GetIcon(&icon)) || !icon) return 4;
+        ICONINFO details{};
+        if (!GetIconInfo(icon, &details)) { DestroyIcon(icon); return 33; }
         DestroyIcon(icon);
+        BITMAPINFO pixels{};
+        pixels.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+        pixels.bmiHeader.biWidth = 32;
+        pixels.bmiHeader.biHeight = -32;
+        pixels.bmiHeader.biPlanes = 1;
+        pixels.bmiHeader.biBitCount = 32;
+        HDC dc = GetDC(nullptr);
+        const int scanlines = dc && details.hbmColor
+            ? GetDIBits(dc, details.hbmColor, 0, 32, glyphs[mode].data(), &pixels, DIB_RGB_COLORS) : 0;
+        if (dc) ReleaseDC(nullptr, dc);
+        if (details.hbmColor) DeleteObject(details.hbmColor);
+        if (details.hbmMask) DeleteObject(details.hbmMask);
+        if (scanlines != 32) return 34;
+        const auto color = glyphs[mode][0] & 0x00ffffffu;
+        if (std::all_of(glyphs[mode].begin(), glyphs[mode].end(),
+                [&](DWORD pixel) { return (pixel & 0x00ffffffu) == color; })) return 35;
+        for (unsigned prior = 0; prior < mode; ++prior)
+            if (glyphs[mode] == glyphs[prior]) return 36;
     }
     int requested = -3;
     bool hidden = false;

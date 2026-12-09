@@ -15,6 +15,7 @@ permissions:
 
 jobs:
   android:
+    if: github.ref != 'refs/heads/qa/windows-v1.2-tsf-transplant'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -30,11 +31,13 @@ jobs:
           path: app/build/outputs/apk/release/*.apk
 
   windows:
-    runs-on: windows-latest
+    runs-on: ${{ github.ref == 'refs/heads/qa/windows-v1.2-tsf-transplant' && 'windows-2022' || 'windows-latest' }}
     outputs:
       version: ${{ steps.version.outputs.version }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -43,6 +46,9 @@ jobs:
         with:
           python-version: '3.12'
       - uses: gradle/actions/setup-gradle@v4
+      - name: Check original Windows presentation and engine are unchanged
+        if: github.ref == 'refs/heads/qa/windows-v1.2-tsf-transplant'
+        run: python qa/check-tsf-transplant-baseline.py
       - name: Build the shared engine and run tests
         run: .\gradlew.bat :desktop:test :desktop:installDist
       - name: Read Windows product version
@@ -86,10 +92,45 @@ jobs:
             throw 'Previous installer integrity check failed'
           }
           windows/verify-registration.ps1 -Installer out/Korean-Roman-IME-Windows-x64-Setup.exe -PreviousInstaller $previous -KeyTest out/native/Release/KoreanRomanKeyTest.exe -KeyTest32 out/native32/Release/KoreanRomanKeyTest.exe
+      - name: A/B official 1.2.0 and the exact prepared installer in real WPF editor
+        if: github.ref == 'refs/heads/qa/windows-v1.2-tsf-transplant'
+        shell: pwsh
+        run: |
+          $base = Join-Path $PWD 'out/official-windows-v1.2.0.exe'
+          curl.exe --fail --silent --show-error --location --retry 2 -o $base 'https://github.com/aetherion-nox/Korean-Roman-IME/releases/download/windows-v1.2.0/Korean-Roman-IME-Windows-v1.2.0-x64-Setup.exe'
+          if ($LASTEXITCODE -ne 0 -or (Get-FileHash $base).Hash -ne 'f1fa3c8b4767832c07803db4169100e0f092dab6a603ac79e4f79769c3526f91') { throw 'Official baseline checksum failed' }
+          $candidate = Join-Path $PWD 'out/Korean-Roman-IME-Windows-x64-Setup.exe'
+          $expectedDll = (Get-FileHash out/bin/KoreanRomanTIP.dll).Hash
+          $expectedDll32 = (Get-FileHash out/native32/Release/KoreanRomanTIP.dll).Hash
+          function Install-Arm($file) {
+              $p = Start-Process -FilePath $file -ArgumentList '/S' -PassThru
+              if (!$p.WaitForExit(180000) -or $p.ExitCode -ne 0) { throw "Install failed: $file" }
+              return (Get-ItemProperty HKLM:\Software\KoreanRomanIME).PayloadDir
+          }
+          $baseline = Install-Arm $base
+          powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File qa/windows-tsf-transplant-editor.ps1 -Arm baseline
+          if ($LASTEXITCODE -ne 0) { throw 'Installed official baseline UI check failed' }
+          $new = Install-Arm $candidate
+          if ($baseline -eq $new -or (Get-FileHash "$new\KoreanRomanTIP.dll").Hash -ne $expectedDll -or
+              (Get-FileHash "$new\x86\KoreanRomanTIP.dll").Hash -ne $expectedDll32) { throw 'Unexpected installed candidate DLL identity' }
+          powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File qa/windows-tsf-transplant-editor.ps1 -Arm candidate
+          if ($LASTEXITCODE -ne 0) { throw 'Installed candidate UI check failed' }
+          $hash = (Get-FileHash $candidate).Hash.ToLowerInvariant()
+          "$hash  $(Split-Path $candidate -Leaf)" | Set-Content out/SHA256SUMS.txt -Encoding ascii
+          Write-Host "Verified internal candidate SHA-256: $hash"
+      - name: Save synthetic A/B evidence
+        if: always() && (github.ref == 'refs/heads/qa/windows-v1.2-tsf-transplant')
+        uses: actions/upload-artifact@v4
+        with:
+          name: installed-tsf-ab-evidence
+          path: out/screens
+          if-no-files-found: ignore
       - uses: actions/upload-artifact@v4
         with:
           name: windows-x64-installer
-          path: out/Korean-Roman-IME-Windows-x64-Setup.exe
+          path: |
+            out/Korean-Roman-IME-Windows-x64-Setup.exe
+            out/SHA256SUMS.txt
   publish-windows:
     if: github.ref == 'refs/heads/main' && ((github.event_name == 'workflow_dispatch' && inputs.publish_windows) || (github.event_name == 'push' && github.event.head_commit.message == 'Publish Korean Roman IME v1.2.0'))
     needs: [windows]
