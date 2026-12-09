@@ -2,7 +2,14 @@ name: Windows 2.0 standalone preview installer (QA only)
 on:
   push:
     branches: [qa/windows-weasel-2.0.0]
-    paths: [windows/weasel/**, windows/broker.cpp, windows/CMakeLists.txt, windows/desktop-launch.h, .github/workflows/windows-weasel-preview-package.yml]
+    paths:
+      - 'windows/weasel/**'
+      - windows/broker.cpp
+      - windows/CMakeLists.txt
+      - windows/desktop-launch.h
+      - 'desktop/src/**'
+      - app/src/main/assets/ui-languages.tsv
+      - .github/workflows/windows-weasel-preview-package.yml
 permissions:
   contents: read
 jobs:
