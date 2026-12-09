@@ -27,6 +27,7 @@
 #include <atomic>
 #include <condition_variable>
 #include <cwchar>
+#include <cstring>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -246,6 +247,20 @@ struct Worker {
     }
 };
 
+// Disposable-VM QA: the fixture passes a private output path only to its synthetic WPF host.
+// No user input contents, keys, or settings values are recorded.
+void modeMenuProbe(const char* event) {
+    wchar_t path[MAX_PATH]{};
+    DWORD size = GetEnvironmentVariableW(L"KOREAN_ROMAN_SYNTHETIC_MENU_PROBE", path, MAX_PATH);
+    if (!size || size >= MAX_PATH) return;
+    HANDLE file = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+                              OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return;
+    DWORD unused;
+    WriteFile(file, event, static_cast<DWORD>(std::strlen(event)), &unused, nullptr);
+    CloseHandle(file);
+}
+
 class ModeItem final : public ITfLangBarItemButton, public ITfSource {
     std::atomic<ULONG> references{1};
     Com<ITfLangBarItemSink> sink;
@@ -295,7 +310,8 @@ public:
         // Do not set TF_LBI_STYLE_SHOWNINTRAY: that places a second IME button in the
         // notification area. Mode stays on the native input indicator; settings open
         // from the language-bar item menu or ITfFnConfigure.
-        info->dwStyle = TF_LBI_STYLE_BTN_BUTTON | TF_LBI_STYLE_BTN_MENU;
+        info->dwStyle = TF_LBI_STYLE_BTN_BUTTON; // Documented button route, without the menu-style bit.
+        modeMenuProbe("GetInfo\n");
         lstrcpynW(info->szDescription, DisplayName, static_cast<int>(std::size(info->szDescription)));
         return S_OK;
     }
@@ -308,6 +324,7 @@ public:
     HRESULT STDMETHODCALLTYPE GetTooltipString(BSTR* text) override { return copyText(text, Names[mode]); }
     HRESULT STDMETHODCALLTYPE GetText(BSTR* text) override { return copyText(text, Glyphs[mode]); }
     HRESULT STDMETHODCALLTYPE OnClick(TfLBIClick click, POINT point, const RECT*) override {
+        modeMenuProbe(click == TF_LBI_CLK_RIGHT ? "OnClick RIGHT\n" : "OnClick non-right\n");
         try {
             // TSF's menu-only style does not call OnClick. Use the normal
             // button callback for a native right-click; leave left-click to the host.
@@ -317,11 +334,13 @@ public:
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE InitMenu(ITfMenu* menu) override {
+        modeMenuProbe("InitMenu\n");
         if (!menu) return E_POINTER;
         return menu->AddMenuItem(SettingsCommand, 0, nullptr, nullptr, ModeSettingsLabel,
             static_cast<ULONG>(std::size(ModeSettingsLabel) - 1), nullptr);
     }
     HRESULT STDMETHODCALLTYPE OnMenuSelect(UINT id) override {
+        modeMenuProbe("OnMenuSelect\n");
         if (id != SettingsCommand) return S_OK;
         try {
             auto action = settingsAction;
@@ -804,7 +823,8 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
                 SUCCEEDED(focusedContext->GetActiveView(view.put())) && view)
             view->GetWnd(&owner);
         if (!owner) owner = sameProcessOwner();
-        if (!owner || GetWindowThreadProcessId(owner, nullptr) != GetCurrentThreadId()) return;
+        if (!owner || GetWindowThreadProcessId(owner, nullptr) != GetCurrentThreadId()) { modeMenuProbe("No owning text window\n"); return; }
+        modeMenuProbe("Popup requested\n");
         if (point.x == -1 && point.y == -1 && !GetCursorPos(&point)) return;
         HMENU menu = CreatePopupMenu();
         if (!menu) return;
@@ -815,7 +835,8 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
         }
         DestroyMenu(menu);
         if (IsWindow(owner)) PostMessageW(owner, WM_NULL, 0, 0);
-        if (action == SettingsCommand) StartSettings(module);
+        if (action == SettingsCommand) { modeMenuProbe("Settings chosen\n"); StartSettings(module); }
+        else modeMenuProbe("Popup canceled or failed\n");
     }
 
     void installModeItem() {

@@ -1,4 +1,4 @@
-﻿param([switch]$DisplayHost)
+﻿param([switch]$DisplayHost, [switch]$Floating)
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName PresentationFramework, UIAutomationClient, UIAutomationTypes, System.Drawing
 Add-Type -TypeDefinition @'
@@ -132,6 +132,99 @@ try {
             if ($b.Left -le $x -and $b.Right -ge $x) { $y=[int](($b.Top+$b.Bottom)/2); $location='UIA-confirmed Korean Roman IME taskbar control' }
         }
     } catch {}
+    if ($Floating) {
+        Screenshot '00-floating-before-click.png'
+        $all = [Windows.Automation.AutomationElement]::RootElement.FindAll([Windows.Automation.TreeScope]::Descendants,[Windows.Automation.Condition]::TrueCondition)
+        $valid=@()
+        foreach ($control in $all) {
+            try {
+                $data = $control.Current
+                if (!$data.IsOffscreen -and !$data.BoundingRectangle.IsEmpty -and
+                    $data.BoundingRectangle.Bottom -lt $trayRect.Top -and $data.Name -match '^(Korean input|한|Korean Roman IME)
+    Mouse -x $x -y $y -Right
+    Start-Sleep -Milliseconds 750
+    Screenshot '01-right-click-as-observed.png'
+    $items = @(MenuItems)
+    $names = @($items | ForEach-Object { $_.Current.Name })
+    $settings = @($items | Where-Object { ($_.Current.Name -replace '&','') -eq 'Settings' })
+    Set-Content out/menu-capture/menu-observed.json -Encoding UTF8 -Value (([ordered]@{x=$x;y=$y;location=$location;items=$names}) | ConvertTo-Json)
+    if ($settings.Count -ne 1 -or $items.Count -ne 1) {
+        throw ('Right-click did not yield a one-Settings-item menu: ' + ($names -join ' | '))
+    }
+    $settingsRoute = 'same-verified-native-menu'
+    Copy-Item out/menu-capture/01-right-click-as-observed.png out/menu-capture/01-verified-native-ime-menu.png
+    $b = $settings[0].Current.BoundingRectangle
+    Mouse -x ([int](($b.Left+$b.Right)/2)) -y ([int](($b.Top+$b.Bottom)/2))
+    for ($i=0;$i -lt 120;$i++) {
+        foreach ($win in [UI]::VisibleWindows()) {
+            $title = [UI]::Title($win)
+            if ($title -notmatch '(?i)Korean Roman IME.*Settings|韓語羅馬字輸入法設置|韩语罗马字输入法设置|한국어 로마자 입력기|韓国語ローマ字') { continue }
+            $proc = Get-Process -Id ([UI]::WindowPid($win)) -ErrorAction SilentlyContinue
+            $path = if ($proc) { $proc.Path } else { '' }
+            Write-Host "Observed visible Settings candidate with process $($proc.ProcessName): $title"
+            if ($proc.ProcessName -notmatch '^javaw?$' -or !$path -or !$path.StartsWith($env:QA_PAYLOAD + '\',[StringComparison]::OrdinalIgnoreCase)) { continue }
+            $null = [UI]::SetForegroundWindow($win)
+            Start-Sleep -Milliseconds 400
+            Screenshot ('02-settings-' + $settingsRoute + '.png')
+            Set-Content out/menu-capture/settings-observed.json -Encoding UTF8 -Value (([ordered]@{title=$title; process=$proc.ProcessName; installedPayloadMatch=$true; route=$settingsRoute }) | ConvertTo-Json)
+            Write-Host "Settings opened via $settingsRoute : $title ($($proc.ProcessName))"
+            exit 0
+        }
+        Start-Sleep -Milliseconds 250
+    }
+    Screenshot '02-settings-click-unverified.png'
+    throw 'No confirmed Settings window belonging to the pinned payload'
+} finally {
+    Stop-Process -Id $child.Id -ErrorAction SilentlyContinue
+}) {
+                    $valid += $control
+                    Write-Host "Floating candidate: $($data.Name) $($data.ControlType.ProgrammaticName) $($data.BoundingRectangle)"
+                }
+            } catch [Windows.Automation.ElementNotAvailableException] {}
+        }
+        $exact=@($valid | Where-Object { $_.Current.Name -match '^(Korean input|한)
+    Mouse -x $x -y $y -Right
+    Start-Sleep -Milliseconds 750
+    Screenshot '01-right-click-as-observed.png'
+    $items = @(MenuItems)
+    $names = @($items | ForEach-Object { $_.Current.Name })
+    $settings = @($items | Where-Object { ($_.Current.Name -replace '&','') -eq 'Settings' })
+    Set-Content out/menu-capture/menu-observed.json -Encoding UTF8 -Value (([ordered]@{x=$x;y=$y;location=$location;items=$names}) | ConvertTo-Json)
+    if ($settings.Count -ne 1 -or $items.Count -ne 1) {
+        throw ('Right-click did not yield a one-Settings-item menu: ' + ($names -join ' | '))
+    }
+    $settingsRoute = 'same-verified-native-menu'
+    Copy-Item out/menu-capture/01-right-click-as-observed.png out/menu-capture/01-verified-native-ime-menu.png
+    $b = $settings[0].Current.BoundingRectangle
+    Mouse -x ([int](($b.Left+$b.Right)/2)) -y ([int](($b.Top+$b.Bottom)/2))
+    for ($i=0;$i -lt 120;$i++) {
+        foreach ($win in [UI]::VisibleWindows()) {
+            $title = [UI]::Title($win)
+            if ($title -notmatch '(?i)Korean Roman IME.*Settings|韓語羅馬字輸入法設置|韩语罗马字输入法设置|한국어 로마자 입력기|韓国語ローマ字') { continue }
+            $proc = Get-Process -Id ([UI]::WindowPid($win)) -ErrorAction SilentlyContinue
+            $path = if ($proc) { $proc.Path } else { '' }
+            Write-Host "Observed visible Settings candidate with process $($proc.ProcessName): $title"
+            if ($proc.ProcessName -notmatch '^javaw?$' -or !$path -or !$path.StartsWith($env:QA_PAYLOAD + '\',[StringComparison]::OrdinalIgnoreCase)) { continue }
+            $null = [UI]::SetForegroundWindow($win)
+            Start-Sleep -Milliseconds 400
+            Screenshot ('02-settings-' + $settingsRoute + '.png')
+            Set-Content out/menu-capture/settings-observed.json -Encoding UTF8 -Value (([ordered]@{title=$title; process=$proc.ProcessName; installedPayloadMatch=$true; route=$settingsRoute }) | ConvertTo-Json)
+            Write-Host "Settings opened via $settingsRoute : $title ($($proc.ProcessName))"
+            exit 0
+        }
+        Start-Sleep -Milliseconds 250
+    }
+    Screenshot '02-settings-click-unverified.png'
+    throw 'No confirmed Settings window belonging to the pinned payload'
+} finally {
+    Stop-Process -Id $child.Id -ErrorAction SilentlyContinue
+} })
+        if ($exact.Count -eq 1) { $valid=$exact }
+        if ($valid.Count -ne 1) { throw "Cannot uniquely identify a floating IME button ($($valid.Count) UIA matches)" }
+        $b=$valid[0].Current.BoundingRectangle
+        $x=[int](($b.Left+$b.Right)/2); $y=[int](($b.Top+$b.Bottom)/2)
+        $location='visible native floating language bar button by UIA'
+    }
     Write-Host "Physical right-click at ($x,$y), $location"
     Mouse -x $x -y $y -Right
     Start-Sleep -Milliseconds 750

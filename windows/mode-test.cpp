@@ -17,7 +17,7 @@ int wmain() {
     TF_LANGBARITEMINFO info{};
     if (FAILED(item.GetInfo(&info)) || info.guidItem != GUID_LBI_INPUTMODE) return 1;
     if ((info.dwStyle & TF_LBI_STYLE_SHOWNINTRAY) != 0) return 31;
-    if (info.dwStyle != (TF_LBI_STYLE_BTN_BUTTON | TF_LBI_STYLE_BTN_MENU)) return 32;
+    if (info.dwStyle != TF_LBI_STYLE_BTN_BUTTON) return 32;
     constexpr const wchar_t* expected[] = {L"한", L"자모", L"a", L"A"};
     // Compare the rendered GDI pixels, not ICO assets. The production
     // mode item creates a fresh HICON for each specific mode.
