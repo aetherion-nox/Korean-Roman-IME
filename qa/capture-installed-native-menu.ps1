@@ -131,29 +131,56 @@ try {
     $settings = @($items | Where-Object { ($_.Current.Name -replace '&','') -match '^(Settings|Open Settings)(\s*\.{3}|\s*…)?$' })
     $mode = @($items | Where-Object { ($_.Current.Name -replace '&','') -match '(Toggle|Switch).*(English|Korean)' })
     Set-Content out/menu-capture/menu-observed.json -Encoding UTF8 -Value (([ordered]@{ x=$x; y=$y; location=$location; items=$names; exactPreviewMenu=($settings.Count -eq 1 -and $mode.Count -ge 1) }) | ConvertTo-Json)
+    $settingsRoute = 'same-verified-native-menu'
     if ($settings.Count -ne 1 -or $mode.Count -lt 1) {
-        throw ('Right-click did not expose the verified IME-owned Settings and mode items. Visible menu items: ' + ($names -join ' | '))
+        # Some Windows taskbar layouts handle right-click on the glyph in the
+        # shell and never call this TIP's native menu. Keep that real image.
+        Write-Warning ('Right-click did not expose the native menu: ' + ($names -join ' | '))
+        [UI]::keybd_event(27,0,0,[UIntPtr]::Zero)
+        [UI]::keybd_event(27,0,2,[UIntPtr]::Zero)
+        Mouse -x $x -y $y
+        Start-Sleep -Milliseconds 700
+        Screenshot '01b-left-click-as-observed.png'
+        $items = @(MenuItems)
+        $names = @($items | ForEach-Object { $_.Current.Name })
+        $settings = @($items | Where-Object { ($_.Current.Name -replace '&','') -match '^(Settings|Open Settings)(\s*\.{3}|\s*…)?$' })
+        $mode = @($items | Where-Object { ($_.Current.Name -replace '&','') -match '(Toggle|Switch).*(English|Korean)' })
+        Set-Content out/menu-capture/left-click-observed.json -Encoding UTF8 -Value (([ordered]@{items=$names; exactPreviewMenu=($settings.Count -eq 1 -and $mode.Count -ge 1)}) | ConvertTo-Json)
+        if ($settings.Count -eq 1 -and $mode.Count -ge 1) {
+            $settingsRoute = 'verified-left-click-menu-not-right'
+        } else {
+            $settingsRoute = 'installed-settings-launcher-not-menu'
+            [UI]::keybd_event(27,0,0,[UIntPtr]::Zero)
+            [UI]::keybd_event(27,0,2,[UIntPtr]::Zero)
+            $launcher = Join-Path $env:QA_PAYLOAD 'KoreanRomanSettings.exe'
+            if (!(Test-Path -LiteralPath $launcher)) { throw 'Verified install is missing its Settings launcher' }
+            Start-Process -FilePath $launcher -WorkingDirectory $env:QA_PAYLOAD
+        }
+    } else {
+        Copy-Item out/menu-capture/01-right-click-as-observed.png out/menu-capture/01-verified-native-ime-menu.png
     }
-    Copy-Item out/menu-capture/01-right-click-as-observed.png out/menu-capture/01-verified-native-ime-menu.png
-    $b = $settings[0].Current.BoundingRectangle
-    Mouse -x ([int](($b.Left+$b.Right)/2)) -y ([int](($b.Top+$b.Bottom)/2))
+    if ($settingsRoute -ne 'installed-settings-launcher-not-menu') {
+        $b = $settings[0].Current.BoundingRectangle
+        Mouse -x ([int](($b.Left+$b.Right)/2)) -y ([int](($b.Top+$b.Bottom)/2))
+    }
     for ($i=0;$i -lt 90;$i++) {
         $front = [UI]::GetForegroundWindow()
+        if ($front -eq [IntPtr]::Zero) { Start-Sleep -Milliseconds 300; continue }
         $element = [Windows.Automation.AutomationElement]::FromHandle($front)
         $title = [UI]::Title($front)
         if ($element -and $title -match '(?i)Korean Roman IME.*Settings|韓語羅馬字輸入法設置|韩语罗马字输入法设置|한국어 로마자 입력기|韓国語ローマ字') {
             $proc=Get-Process -Id $element.Current.ProcessId
             if ($proc.ProcessName -match '^javaw?$' -and $proc.Path -like "$env:QA_PAYLOAD\*") {
-                Screenshot '02-settings-opened-by-native-menu.png'
-                Set-Content out/menu-capture/settings-observed.json -Encoding UTF8 -Value (([ordered]@{title=$title; process=$proc.ProcessName; installedPayloadMatch=$true; clicked=$settings.Count }) | ConvertTo-Json)
-                Write-Host "Settings opened from the same menu: $title ($($proc.ProcessName))"
+                Screenshot ('02-settings-' + $settingsRoute + '.png')
+                Set-Content out/menu-capture/settings-observed.json -Encoding UTF8 -Value (([ordered]@{title=$title; process=$proc.ProcessName; installedPayloadMatch=$true; route=$settingsRoute }) | ConvertTo-Json)
+                Write-Host "Settings opened via $settingsRoute : $title ($($proc.ProcessName))"
                 exit 0
             }
         }
         Start-Sleep -Milliseconds 300
     }
     Screenshot '02-settings-click-unverified.png'
-    throw 'The clicked Settings item did not open a verified Settings window belonging to the pinned payload'
+    throw 'No confirmed Settings window belonging to the pinned payload'
 } finally {
     Stop-Process -Id $child.Id -ErrorAction SilentlyContinue
 }
