@@ -100,6 +100,11 @@ public final class SettingsActivity extends Activity {
         TextView version = text("Android 输入法 · v" + getString(R.string.app_version), 13);
         version.setTextColor(0xFF47576E);
         content.addView(version);
+        AndroidUpdateDialog updates = new AndroidUpdateDialog(this, prefs.uiLanguage());
+        Button updateButton = button(updates.label(), () -> {});
+        updateButton.setOnClickListener(view -> updates.check(updateButton, getString(R.string.app_version)));
+        content.addView(updateButton, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT));
 
         choice("界面语言 / Language", Arrays.stream(UiLanguage.values()).map(v -> v.label).toArray(String[]::new),
                 prefs.uiLanguage().ordinal(), selected -> {
