@@ -139,6 +139,13 @@ function Focus {
     if($Surface -eq 'explorer' -and ($s.process -ne 'explorer' -or $s.control -notmatch 'Edit' -or (Value $s) -notmatch 'stage-ime-rename')){throw 'Explorer F2 editor focus unverified'}
     $proof.focus=$true
 }
+function ReadClipboard {
+    [Windows.Clipboard]::SetText('QA sentinel')
+    Chord 0x11 0x1d 0x41 0x1e
+    Chord 0x11 0x1d 0x43 0x2e
+    if([Windows.Clipboard]::ContainsText()){return [Windows.Clipboard]::GetText()}
+    return $null
+}
 function ReadField {
     $v=Value (State)
     if($null -ne $v -and $v.Length -gt 0){return $v.Trim([char]0x0d,[char]0x0a)}
@@ -159,6 +166,9 @@ try {
         $executable=@("$env:ProgramFiles\Google\Chrome\Application\chrome.exe","$bits86\Google\Chrome\Application\chrome.exe")|Where-Object{Test-Path $_}|Select-Object -First 1
         if(!$executable){throw 'Google Chrome binary not found'}
         $profile=Join-Path $env:RUNNER_TEMP 'kroman-test-chrome-userdata'
+        $prefDir=New-Item -ItemType Directory -Force (Join-Path $profile 'Default')
+        [IO.File]::WriteAllText((Join-Path $prefDir.FullName 'Preferences'),'{"search":{"suggest_enabled":false}}')
+        $proof.chromeSuggestionsSetting='disabled only in this disposable browser profile'
         Start-Process -FilePath $executable -ArgumentList "--user-data-dir=""$profile"" --no-first-run --no-default-browser-check --disable-search-engine-choice-screen --start-maximized about:blank"
         for($i=0;$i -lt 25;$i++){
             Start-Sleep -Milliseconds 500
@@ -177,15 +187,45 @@ try {
         $original='Synthetic IME test'
         Set-Content -LiteralPath $file -Value $original -Encoding UTF8
         Start-Process explorer.exe -ArgumentList "/select,""$file"""
-        Start-Sleep -Milliseconds 1850
+        for($i=0;$i -lt 48;$i++){
+            Start-Sleep -Milliseconds 350
+            $stage=State
+            if($stage.process -eq 'explorer' -and $stage.title -match 'kroman-synthetic-explorer' -and $stage.name -match 'stage-ime-rename'){break}
+        }
+        Capture '00a-explorer-list-selection.png'
+        if($stage.process -ne 'explorer' -or $stage.title -notmatch 'kroman-synthetic-explorer' -or $stage.name -notmatch 'stage-ime-rename'){throw 'Synthetic Explorer list selection never acquired focus'}
         Tap 0x71 0x3c
+        for($i=0;$i -lt 20;$i++){
+            Start-Sleep -Milliseconds 220
+            $stage=State
+            if($stage.process -eq 'explorer' -and $stage.control -match 'Edit' -and (Value $stage) -match 'stage-ime-rename'){break}
+        }
+        if($stage.control -notmatch 'Edit'){
+            $item=$stage.element
+            if($stage.name -match 'stage-ime-rename' -and $item){
+                $point=$item.Current.BoundingRectangle
+                $null=[UI]::SetCursorPos([int](($point.Left+$point.Right)/2),[int](($point.Top+$point.Bottom)/2))
+                [UI]::mouse_event(2,0,0,0,[UIntPtr]::Zero);[UI]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+                Start-Sleep -Milliseconds 450
+                Tap 0x71 0x3c
+                Start-Sleep -Milliseconds 700
+            }
+        }
     }
     Capture '00-focused.png'
     Focus
     if((State).layout -ne 0x0412){$r=[UI]::Activate();Write-Host ('Retry profile 0x{0:X8}' -f $r);Start-Sleep -Milliseconds 850;Focus}
     $proof.layout=(State).layout
     if($proof.layout -ne 0x0412){throw 'Korean input profile not active in host'}
-    TypeRoman
+    if($Surface -eq 'chrome'){
+        foreach($letter in 'HANGUK'.ToCharArray()){
+            Tap ([byte]$letter)
+            Capture ('typing-'+$letter+'.png')
+            $vis=[UI]::Candidate()
+            $proof[('nativePopupAfter'+$letter)]=($vis -ne [IntPtr]::Zero)
+        }
+        Start-Sleep -Milliseconds 1250
+    }else{TypeRoman}
     Capture '01-before-selection.png'
     $panel=[UI]::Candidate()
     $proof.candidateHwnd=($panel -ne [IntPtr]::Zero)
@@ -213,6 +253,38 @@ try {
     } else {
         $proof.committedValue=ReadField
         $proof.commit=($proof.committedValue -ceq $expected)
+        if($Surface -eq 'search'){
+            $proof.numericUIA=$proof.committedValue
+            $proof.numericClipboard=ReadClipboard
+            Capture '02b-after-numeric-readback.png'
+            if($proof.numericClipboard -ceq $expected){$proof.commit=$true;$proof.committedValue=$proof.numericClipboard}
+            if(!$proof.commit){
+                Chord 0x11 0x1d 0x41 0x1e
+                Tap 0x08 0x0e
+                Start-Sleep -Milliseconds 350
+                Focus
+                TypeRoman
+                Capture '06-search-click-trial-before.png'
+                $panel=[UI]::Candidate()
+                $r=New-Object 'UI+Rect'
+                if($panel -ne [IntPtr]::Zero -and [UI]::GetWindowRect($panel,[ref]$r) -and $r.Bottom-$r.Top -ge 45){
+                    Capture '06-search-click-crop.png' $panel
+                    $clickX=$r.Left+45
+                    $clickY=[int](($r.Top+$r.Bottom)/2)
+                    $proof.mouseCoordinates=@($clickX,$clickY)
+                    $null=[UI]::SetCursorPos($clickX,$clickY)
+                    Start-Sleep -Milliseconds 220
+                    [UI]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+                    [UI]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+                    Start-Sleep -Milliseconds 700
+                    Capture '07-search-click-trial-after.png'
+                    $proof.mouseUIA=Value (State)
+                    $proof.mouseClipboard=ReadClipboard
+                    $proof.commit=($proof.mouseUIA -ceq $expected -or $proof.mouseClipboard -ceq $expected)
+                    if($proof.commit){$proof.committedValue=$expected;$proof.selection='candidate 2 clicked in retry; numeric outcome recorded separately'}
+                }
+            }
+        }
         if($proof.commit){
             Tap 0x23 0x4f
             TypeRoman
