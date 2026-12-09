@@ -72,7 +72,9 @@ public final class Main {
         try (var server = new ServerSocket(0, 32, InetAddress.getByName("127.0.0.1"))) {
             Engine engine = new Engine(root, assets);
             Path temporary = root.resolve("engine.endpoint.new");
-            Files.writeString(temporary, server.getLocalPort() + " " + token + " 0.1.4 4\n", StandardCharsets.US_ASCII);
+            // First four fields remain compatible with already installed native clients.
+            Files.writeString(temporary, server.getLocalPort() + " " + token + " 0.1.4 4 "
+                    + assets + "\n", StandardCharsets.UTF_8);
             Files.move(temporary, root.resolve("engine.endpoint"), StandardCopyOption.REPLACE_EXISTING,
                     StandardCopyOption.ATOMIC_MOVE);
             while (!server.isClosed()) {

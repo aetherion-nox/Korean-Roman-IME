@@ -23,7 +23,7 @@ SetCompressor /SOLID lzma
 VIProductVersion "2.0.0.0"
 VIAddVersionKey "ProductName" "${PRODUCT}"
 VIAddVersionKey "FileDescription" "Korean Roman IME 2.0 Preview setup"
-VIAddVersionKey "FileVersion" "2.0.0-beta.1"
+VIAddVersionKey "FileVersion" "2.0.0-beta.2"
 VIAddVersionKey "LegalCopyright" "Korean Roman IME and Weasel contributors"
 Var Payload
 Var OldPayload
@@ -46,11 +46,11 @@ FunctionEnd
 
 Section "${PRODUCT}"
   ReadRegStr $OldPayload HKLM "${PRODUCT_KEY}" "PayloadDir"
-  StrCpy $Payload "$INSTDIR\versions\2.0.0-beta.1"
+  StrCpy $Payload "$INSTDIR\versions\2.0.0-beta.2"
   StrCpy $Counter 0
   ${While} ${FileExists} "$Payload\*.*"
     IntOp $Counter $Counter + 1
-    StrCpy $Payload "$INSTDIR\versions\2.0.0-beta.1-$Counter"
+    StrCpy $Payload "$INSTDIR\versions\2.0.0-beta.2-$Counter"
   ${EndWhile}
   SetOutPath "$Payload"
   ClearErrors
@@ -88,12 +88,13 @@ Section "${PRODUCT}"
   SetRegView 64
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayName" "${PRODUCT}"
-  WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayVersion" "2.0.0-beta.1"
+  WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayIcon" '"$Payload\KoreanRomanSettings.exe",0'
+  WriteRegStr HKLM "${UNINSTALL_KEY}" "DisplayVersion" "2.0.0-beta.2"
   WriteRegStr HKLM "${UNINSTALL_KEY}" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegDWORD HKLM "${UNINSTALL_KEY}" "NoModify" 1
   WriteRegDWORD HKLM "${UNINSTALL_KEY}" "NoRepair" 1
-  CreateShortCut "$SMPROGRAMS\Korean Roman IME 2.0 Preview Settings.lnk" "$Payload\KoreanRomanSettings.exe"
-  CreateShortCut "$SMSTARTUP\Korean Roman IME 2.0 Preview.lnk" "$Payload\KoreanRomanWeaselServer.exe"
+  CreateShortCut "$SMPROGRAMS\Korean Roman IME 2.0 Preview Settings.lnk" "$Payload\KoreanRomanSettings.exe" "" "$Payload\ime.ico" 0
+  CreateShortCut "$SMSTARTUP\Korean Roman IME 2.0 Preview.lnk" "$Payload\KoreanRomanWeaselServer.exe" "" "$Payload\ime.ico" 0
   ; The helper invokes Explorer so the IME server runs in the user's session,
   ; without inheriting this setup program's elevated token.
   ExecWait '"$Payload\KoreanRomanWeaselStart.exe"' $1

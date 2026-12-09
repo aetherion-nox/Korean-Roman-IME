@@ -326,29 +326,27 @@ final class Settings {
             label.setText(t("候选谚文字号 %d", slider.getValue()));
             preview.setFont(preview.getFont().deriveFont((float) slider.getValue()));
         };
-        slider.addChangeListener(event -> refresh.run());
+        slider.addChangeListener(event -> {
+            refresh.run();
+            if (!slider.getValueIsAdjusting()) saveCandidateFontSize(slider.getValue());
+        });
         panel.add(label);
         panel.add(slider);
         panel.add(preview);
         var controls = new JPanel(new FlowLayout(FlowLayout.LEADING, 8, 12));
         controls.setAlignmentX(0);
-        button(controls, "保存字号", () -> saveCandidateFontSize(slider.getValue()));
-        button(controls, "恢复默认", () -> {
-            if (saveCandidateFontSize(Shortcuts.DEFAULT_FONT))
-                slider.setValue(Shortcuts.DEFAULT_FONT); // Refresh the preview after the write succeeds.
-        }).setName("reset-candidate-font-size");
+        button(controls, "恢复默认", () -> slider.setValue(Shortcuts.DEFAULT_FONT))
+                .setName("reset-candidate-font-size");
         panel.add(controls);
         refresh.run();
         return panel;
     }
 
-    private boolean saveCandidateFontSize(int size) {
+    private void saveCandidateFontSize(int size) {
         try {
             Shortcuts.saveFontSize(engine.home, size);
-            return true;
         } catch (java.io.IOException error) {
             message(language.error(error.getMessage()));
-            return false;
         }
     }
 

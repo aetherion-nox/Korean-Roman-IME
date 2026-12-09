@@ -131,7 +131,7 @@ jobs:
           python windows/weasel/stage.py --upstream upstream-weasel --native out/native/Release --desktop desktop/build/install/desktop --runtime out/runtime --hanja out/dictionaries/hanja_dict.zip --readings out/dictionaries/japanese --stage out/preview-stage
           if ($LASTEXITCODE -ne 0) { throw 'Preview file staging failed' }
           $stage = (Resolve-Path out/preview-stage).Path
-          $installer = Join-Path $PWD 'out/Korean-Roman-IME-Windows-v2.0.0-beta.1-x64-Setup.exe'
+          $installer = Join-Path $PWD 'out/Korean-Roman-IME-Windows-v2.0.0-beta.2-x64-Setup.exe'
           & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" "/DSTAGE=$stage" "/DOUTPUT=$installer" windows/weasel/installer.nsi
           if ($LASTEXITCODE -ne 0) { throw 'Preview setup build failed' }
           $hash = (Get-FileHash -Algorithm SHA256 $installer).Hash

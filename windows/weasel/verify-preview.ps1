@@ -4,7 +4,7 @@ $tip = '{31C1E6F7-406A-4F5D-8791-4EBCF914E218}'
 $profile = '{CCCA4756-C519-4A68-B4A3-CF8FE6D48E95}'
 $key = 'HKLM:\Software\KoreanRomanIMEWeasel'
 $failures = [Collections.Generic.List[string]]::new()
-$setup = (Resolve-Path 'out/Korean-Roman-IME-Windows-v2.0.0-beta.1-x64-Setup.exe').Path
+$setup = (Resolve-Path 'out/Korean-Roman-IME-Windows-v2.0.0-beta.2-x64-Setup.exe').Path
 New-Item -ItemType Directory -Force out/screens | Out-Null
 function Run-Installer($exe, $installerArgs) {
     $p = Start-Process $exe -ArgumentList $installerArgs -PassThru
@@ -31,10 +31,33 @@ function Wait-PreviewServer($payload) {
     }
     throw "The preview server did not start from $payload"
 }
+function Check-SettingsEntry($payload, $label) {
+    $shortcut = Join-Path ([Environment]::GetFolderPath('CommonPrograms')) 'Korean Roman IME 2.0 Preview Settings.lnk'
+    $entry = (New-Object -ComObject WScript.Shell).CreateShortcut($shortcut)
+    $expectedExe = "$payload\KoreanRomanSettings.exe"
+    if ($entry.TargetPath -ne $expectedExe) { throw "Wrong settings shortcut target: $($entry.TargetPath)" }
+    if (!$entry.IconLocation.StartsWith("$payload\ime.ico,", [StringComparison]::OrdinalIgnoreCase)) {
+        throw "Wrong settings shortcut icon: $($entry.IconLocation)"
+    }
+    $setup = Start-Process $entry.TargetPath -ArgumentList '--check' -PassThru
+    if (!$setup.WaitForExit(30000) -or $setup.ExitCode -ne 0) { throw 'Installed Settings launcher did not open' }
+    $endpoint = Join-Path $env:LOCALAPPDATA 'KoreanRomanIME\engine.endpoint'
+    $details = (Get-Content -LiteralPath $endpoint -Encoding UTF8 -Raw).Trim()
+    # Do not log the socket authentication token.
+    $fields = $details -split ' ', 5
+    if ($fields.Length -ne 5 -or $fields[4] -ne "$payload\assets") {
+        throw 'Installed Settings launcher opened the wrong Java payload'
+    }
+    Write-Host "The installed $label shortcut opened its own Settings build."
+}
 function Check-CurrentPreview($payload, $label, [switch]$DesktopApps) {
     Assert-Registry $payload
     $server = Wait-PreviewServer $payload
     Write-Host "Preview $label registration and server verified, PID $($server.Id)"
+    python qa/weasel/installed-branding.py "$payload"
+    if ($LASTEXITCODE -ne 0) { throw 'Installed branding failed' }
+    & qa/weasel/installed-native-menus.ps1 -Payload $payload
+    Check-SettingsEntry $payload $label
     $previous = @('0804','A3F4CDED-B1E9-41EE-9CA6-7B4D0DE6CB0A','3D02CAB6-2B8E-4781-BA20-1C9267529467',
       "Get-Process -Name WeaselServer")
     $next = @('0412',$tip.Trim('{}'),$profile.Trim('{}'),"Get-Process -Name KoreanRomanWeaselServer")
@@ -100,6 +123,17 @@ Run-Installer $stock '/S'
 Run-Installer $stable '/S'
 $stockBefore = Read-StockClass
 $stableBefore = (Get-ItemProperty $stableKey).PayloadDir
+# Reproduce the stale-UI report with the stable Java Settings already running.
+$engineEndpoint = Join-Path $userRoot 'engine.endpoint'
+$stop = Start-Process "$first\KoreanRomanSettings.exe" -ArgumentList '--stop' -PassThru
+if (!$stop.WaitForExit(15000)) { throw 'Cannot stop the clean test broker' }
+for ($n = 0; $n -lt 30 -and (Test-Path $engineEndpoint); $n++) { Start-Sleep -Milliseconds 200 }
+if (Test-Path $engineEndpoint) { throw 'Clean test broker did not stop' }
+Start-Sleep -Milliseconds 600
+$oldSettings = Start-Process "$stableBefore\KoreanRomanSettings.exe" -ArgumentList '--check' -PassThru
+if (!$oldSettings.WaitForExit(30000) -or $oldSettings.ExitCode -ne 0) { throw 'Could not seed stable Settings' }
+$oldEndpoint = (Get-Content -LiteralPath $engineEndpoint -Encoding UTF8 -Raw).Trim() -split ' ', 5
+if ($oldEndpoint.Length -ne 4) { throw 'Expected an earlier Settings endpoint without payload identification' }
 Run-Installer $setup '/S'
 $second = (Get-ItemProperty $key).PayloadDir
 if ($first -eq $second) { throw 'The reinstall overwrote the previously registered DLL path' }

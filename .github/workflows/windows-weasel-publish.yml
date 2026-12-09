@@ -1,0 +1,71 @@
+name: Publish a verified Windows 2.0 preview
+on:
+  push:
+    branches: [qa/windows-weasel-conjugation-tabs]
+    paths: [qa/weasel/publish-request.json]
+permissions:
+  contents: read
+concurrency:
+  group: windows-weasel-publish
+  cancel-in-progress: false
+jobs:
+  release:
+    if: github.repository == 'aetherion-nox/Korean-Roman-IME'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate tested commit and publish the identical package
+        shell: bash
+        run: |
+          set -euo pipefail
+          request=qa/weasel/publish-request.json
+          sha=$(jq -er '.commit | select(test("^[0-9a-f]{40}$"))' "$request")
+          run=$(jq -er '.run | select(type=="number" and .>0 and floor==.)' "$request")
+          expected=$(jq -er '.sha256 | select(test("^[0-9a-f]{64}$"))' "$request")
+          version=$(jq -er '.version | select(test("^2\\.0\\.0-beta\\.[1-9][0-9]*$"))' "$request")
+          test "$(date -u +%s)" -ge "$(date -u -d '2026-12-09 09:05:00' +%s)" || {
+            echo "Windows prerelease is not authorized before 17:05 Beijing time." >&2
+            exit 1
+          }
+          tag="windows-v$version"
+          installer="Korean-Roman-IME-Windows-v$version-x64-Setup.exe"
+          gh api "repos/$GH_REPO/actions/runs/$run" | jq -e --arg sha "$sha" --arg repo "$GH_REPO" '
+            .head_sha == $sha and .head_branch == "qa/windows-weasel-conjugation-tabs"
+            and .conclusion == "success" and .event == "push"
+            and .head_repository.full_name == $repo
+            and .path == ".github/workflows/windows-weasel-preview-package.yml"'
+          remote_version=$(gh api "repos/$GH_REPO/contents/windows/weasel/VERSION?ref=$sha" --jq '.content' | base64 -d | tr -d '\r\n')
+          test "$version" = "$remote_version"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            echo "Release already exists; refusing to replace it." >&2
+            exit 1
+          fi
+          gh run download "$run" -n weasel-windows-preview-qa-evidence -D out/verified-release
+          cd out/verified-release
+          actual=$(sha256sum "$installer" | cut -d' ' -f1)
+          test "$actual" = "$expected"
+          grep -Fx "$expected  $installer" "$installer.sha256"
+          cat > notes.md <<'EOF'
+          ## Windows 2.0 预览版
+          - 保留小狼毫的 Windows 接入层，继续使用韩语罗马字输入法自己的引擎。
+          - 替换遗留的小狼毫图标，恢复产品图标和四种模式指示图标。仅输入法自己的右键菜单保留「设置」，不改 Windows 系统菜单。
+          - 谚文字号调整后自动保存，只留「恢复默认」。新版设置入口不再复用旧版本设置窗口。
+          - 恢复活用面板横轴「体」、纵轴「形」顺序及按键提示，保留原有韩文字母候选面板。
+          - 设置页可手动检查 Windows 更新，不会自动安装。
+          - 独立 x64 安装包。Android 和 Windows 正式版不变。
+          - 安装包在 Windows Server 桌面环境验证；普通 Windows 10/11 x64 与微信未由本次自动化验证。
+          EOF
+          gh release create "$tag" "$installer" "$installer.sha256" --target "$sha" \
+            --draft --prerelease --latest=false --title "Windows v$version" --notes-file notes.md
+          gh release view "$tag" --json isDraft,isPrerelease,assets | jq -e --arg exe "$installer" '
+            .isDraft and .isPrerelease and
+            ([.assets[] | select(.size > 0) | .name] | sort) == ([$exe, ($exe + ".sha256")] | sort)'
+          gh release edit "$tag" --draft=false --prerelease --latest=false
+          gh release view "$tag" --json url,isDraft,isPrerelease | jq -e 'select(.isPrerelease and (.isDraft|not))'

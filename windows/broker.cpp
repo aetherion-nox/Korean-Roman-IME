@@ -123,7 +123,8 @@ bool GetString(SOCKET socket, std::wstring& result) {
                                result.data(), length) == length;
 }
 
-std::optional<Reply> Exchange(const std::filesystem::path& user, const Request& request, bool legacy = false, bool* connected = nullptr) {
+std::optional<Reply> Exchange(const std::filesystem::path& user, const Request& request,
+        bool legacy = false, bool* connected = nullptr, const std::string& expectedSettingsAssets = {}) {
     unsigned port = 0;
     std::string token;
     std::ifstream endpoint(user / L"engine.endpoint");
@@ -133,6 +134,13 @@ std::optional<Reply> Exchange(const std::filesystem::path& user, const Request& 
     std::string version;
     unsigned features = 0;
     endpoint >> version >> features;
+    if (!expectedSettingsAssets.empty()) {
+        std::string assets;
+        std::getline(endpoint >> std::ws, assets);
+        // Candidate protocol compatibility alone does not identify the UI build.
+        // A stable or earlier preview broker may still be servicing this session.
+        if (assets != expectedSettingsAssets) return std::nullopt;
+    }
     endpoint.close();
     if (request.operation != 5 && (version != "0.1.4" || features < 4)) return std::nullopt;
     if (legacy && version == "0.1.4" && features >= 4) return std::nullopt;
@@ -277,12 +285,16 @@ std::optional<Reply> AskBroker(HMODULE module, const Request& request, std::stop
     auto user = UserDirectory();
     auto installation = ActivePayload(module);
     if (user.empty() || installation.empty()) return std::nullopt;
+    std::string expectedSettingsAssets;
+#ifdef KOREAN_ROMAN_WEASEL_PREVIEW
+    if (request.operation == 7) expectedSettingsAssets = Utf8((installation / L"assets").wstring());
+#endif
     bool connected = false;
-    if (auto result = Exchange(user, request, false, &connected)) return result;
+    if (auto result = Exchange(user, request, false, &connected, expectedSettingsAssets)) return result;
     if (connected || request.operation == 5 || stop.stop_requested()) return std::nullopt;
     Request shutdown;
     shutdown.operation = 5;
-    if (Exchange(user, shutdown, true)) {
+    if (Exchange(user, shutdown, expectedSettingsAssets.empty())) {
         // The old engine acknowledges before releasing its per-user lock.
         for (int i = 0; i < 40 && std::filesystem::exists(user / L"engine.endpoint") && !stop.stop_requested(); ++i)
             std::this_thread::sleep_for(50ms);
@@ -291,7 +303,7 @@ std::optional<Reply> AskBroker(HMODULE module, const Request& request, std::stop
     if (!StartEngine(installation, user)) return std::nullopt;
     for (int i = 0; i < 60 && !stop.stop_requested(); ++i) {
         std::this_thread::sleep_for(100ms);
-        if (auto result = Exchange(user, request, false, &connected)) return result;
+        if (auto result = Exchange(user, request, false, &connected, expectedSettingsAssets)) return result;
         if (connected) return std::nullopt;
     }
     return std::nullopt;

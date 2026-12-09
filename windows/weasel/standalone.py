@@ -141,7 +141,10 @@ def apply(root: Path, edit):
 def apply_presentation(root, edit):
     original = Path(__file__).resolve().parent
     shutil.copyfile(original / 'KoreanModeIcon.h', root / 'WeaselTSF/KoreanModeIcon.h')
-    shutil.copyfile(original.parent / 'ime.ico', root / 'resource/weasel.ico')
+    # The shell profile uses the first icon; WeaselPanel and fail-safe paths
+    # load other IDs independently. No stock icon should remain in either PE.
+    for name in ('weasel', 'en', 'zh', 'reload', 'full', 'half'):
+        shutil.copyfile(original.parent / 'ime.ico', root / 'resource' / f'{name}.ico')
     for relative in ('WeaselTSF/WeaselTSF.rc', 'WeaselServer/WeaselServer.rc'):
         target = root / relative
         resource = target.read_bytes().decode('utf-16')

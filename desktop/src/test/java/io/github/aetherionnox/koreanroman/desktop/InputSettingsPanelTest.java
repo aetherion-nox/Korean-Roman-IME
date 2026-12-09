@@ -72,7 +72,7 @@ public class InputSettingsPanelTest {
         assertEquals(new Shortcuts(Shortcuts.SPACE, Shortcuts.DEFAULT.settings(), 34), Shortcuts.load(home));
     }
 
-    @Test public void appearanceResetChangesPreviewAndPersistsOnlyFontWithoutSaveClick() throws Exception {
+    @Test public void appearanceSavesAfterDragAndResetIsTheOnlyButton() throws Exception {
         Path home = storage.newFolder().toPath();
         var custom = new Shortcuts(Shortcuts.parse("Ctrl + Tab"), Shortcuts.parse("Shift + F10"), 54);
         custom.save(home);
@@ -93,11 +93,17 @@ public class InputSettingsPanelTest {
                 var reset = items.stream().filter(c -> "reset-candidate-font-size".equals(c.getName()))
                         .map(JButton.class::cast).findFirst().orElseThrow();
                 assertEquals("Reset", reset.getText());
+                assertEquals(1L, items.stream().filter(JButton.class::isInstance).count());
                 assertEquals(54, slider.getValue());
                 assertEquals(54f, preview.getFont().getSize2D(), 0.0f);
-                slider.setValue(37); // An unsaved edit is discarded by reset.
+                slider.setValueIsAdjusting(true);
+                slider.setValue(37);
                 assertEquals(custom, Shortcuts.load(home));
                 assertEquals(37f, preview.getFont().getSize2D(), 0.0f);
+                slider.setValueIsAdjusting(false);
+                assertEquals(new Shortcuts(custom.action(), custom.settings(), 37), Shortcuts.load(home));
+                slider.setValue(38); // Keyboard adjustment commits without a drag.
+                assertEquals(new Shortcuts(custom.action(), custom.settings(), 38), Shortcuts.load(home));
                 reset.doClick();
                 assertEquals(26, slider.getValue());
                 assertEquals(26f, preview.getFont().getSize2D(), 0.0f);
