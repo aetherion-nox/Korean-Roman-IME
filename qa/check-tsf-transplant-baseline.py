@@ -23,7 +23,7 @@ allowed = {
 assert changed <= allowed, f"Unexpected legacy product files changed: {changed - allowed}"
 
 old = git("show", BASE + ":windows/tsf.cpp")
-new = (root / "windows/tsf.cpp").read_bytes()
+new = git("show", "HEAD:windows/tsf.cpp")
 regions = {
     "four original icon glyphs, menu and renderer": (b"class ModeItem ", b"class CandidateElement "),
     "candidate UI bridge and native integration": (b"class CandidateElement ", b"class TextService "),
