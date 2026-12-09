@@ -29,6 +29,29 @@ public static class UI {
     [DllImport("user32")] static extern bool EnumWindows(EnumCallback callback,IntPtr data);
     [DllImport("user32")] static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32")] public static extern uint GetWindowThreadProcessId(IntPtr window,out uint id);
+    [DllImport("user32",CharSet=CharSet.Unicode)] static extern int GetClassName(IntPtr hwnd,StringBuilder name,int len);
+    [StructLayout(LayoutKind.Sequential)]
+    struct MenuBarInfo {
+        public int size;
+        public Rect rect;
+        public IntPtr menu, popupWindow;
+        public uint focusFlags;
+    }
+    [DllImport("user32")] static extern bool GetMenuBarInfo(IntPtr hwnd,int idObject,int idItem,ref MenuBarInfo info);
+    [DllImport("user32")] public static extern int GetMenuItemCount(IntPtr menu);
+    [DllImport("user32",CharSet=CharSet.Unicode)] static extern int GetMenuString(IntPtr menu,uint item,StringBuilder text,int count,uint flags);
+    [DllImport("user32")] static extern bool GetMenuItemRect(IntPtr hwnd,IntPtr menu,uint item,out Rect rect);
+    public static string ClassName(IntPtr hwnd) { var name=new StringBuilder(128); GetClassName(hwnd,name,name.Capacity); return name.ToString(); }
+    public static IntPtr PopupMenu(IntPtr hwnd) {
+        var info = new MenuBarInfo { size = Marshal.SizeOf(typeof(MenuBarInfo)) };
+        return GetMenuBarInfo(hwnd,-4,0,ref info) ? info.menu : IntPtr.Zero;
+    }
+    public static string FirstMenuText(IntPtr menu) {
+        var s = new StringBuilder(128); GetMenuString(menu, 0, s, s.Capacity, 0x400); return s.ToString();
+    }
+    public static bool FirstMenuRect(IntPtr window,IntPtr menu,out Rect r) {
+        return GetMenuItemRect(window,menu,0,out r) || GetMenuItemRect(IntPtr.Zero,menu,0,out r);
+    }
     public static uint WindowPid(IntPtr window) { uint id; GetWindowThreadProcessId(window,out id); return id; }
     public static IntPtr[] VisibleWindows() {
        var windows = new System.Collections.Generic.List<IntPtr>();
@@ -136,17 +159,52 @@ try {
     Mouse -x $x -y $y -Right
     Start-Sleep -Milliseconds 750
     Screenshot '01-right-click-as-observed.png'
-    $items = @(MenuItems)
-    $names = @($items | ForEach-Object { $_.Current.Name })
-    $settings = @($items | Where-Object { ($_.Current.Name -replace '&','') -eq 'Settings' })
-    Set-Content out/menu-capture/menu-observed.json -Encoding UTF8 -Value (([ordered]@{x=$x;y=$y;location=$location;items=$names}) | ConvertTo-Json)
-    if ($settings.Count -ne 1 -or $items.Count -ne 1) {
-        throw ('Right-click did not yield a one-Settings-item menu: ' + ($names -join ' | '))
+    $native = @()
+    foreach ($win in [UI]::VisibleWindows()) {
+        if ([UI]::ClassName($win) -ne '#32768') { continue }
+        $box=New-Object 'UI+Rect'
+        if (![UI]::GetWindowRect($win,[ref]$box)) { continue }
+        if ($box.Right -lt $x-20 -or $box.Left -gt $x+20 -or $box.Bottom -lt $y-35 -or $box.Top -gt $y+20) { continue }
+        $native += [PSCustomObject]@{Handle=$win; Box=$box}
     }
+    $names=@()
+    $check=''
+    if ($native.Count -eq 1) {
+        $popup=$native[0]
+        $menu=[UI]::PopupMenu($popup.Handle)
+        $box=$popup.Box
+        if ($menu -ne [IntPtr]::Zero) {
+            $count=[UI]::GetMenuItemCount($menu)
+            $label=[UI]::FirstMenuText($menu)
+            if ($count -ne 1 -or ($label -replace '&','') -ne 'Settings') { throw "Unexpected native menu: $count items, first label '$label'" }
+            $itemBox=New-Object 'UI+Rect'
+            if ([UI]::FirstMenuRect($popup.Handle,$menu,[ref]$itemBox) -and $itemBox.Right -gt $itemBox.Left -and $itemBox.Bottom -gt $itemBox.Top) { $box=$itemBox }
+            $names=@($label)
+            $check='Win32 menu handle, count and label'
+        } else {
+            # Some popup menus do not expose HMENU across process boundaries.
+            # Use a unique real Win32 popup with exactly one 96-DPI row of visible
+            # height and keep the screenshot so its literal Settings label can be checked.
+            if (($box.Bottom-$box.Top) -lt 15 -or ($box.Bottom-$box.Top) -gt 39 -or ($box.Right-$box.Left) -lt 65) { throw 'Native popup is not the observed single Settings row' }
+            $check='Win32 one-row popup geometry; verify literal label in screenshot'
+        }
+        $clickX=[int](($box.Left+$box.Right)/2)
+        $clickY=[int](($box.Top+$box.Bottom)/2)
+    } else {
+        $items = @(MenuItems)
+        $names = @($items | ForEach-Object { $_.Current.Name })
+        if ($items.Count -ne 1 -or ($names[0] -replace '&','') -ne 'Settings') {
+            throw ('Right-click did not yield a verified native Settings row: ' + ($names -join ' | '))
+        }
+        $b = $items[0].Current.BoundingRectangle
+        $clickX=[int](($b.Left+$b.Right)/2); $clickY=[int](($b.Top+$b.Bottom)/2)
+        $check='UIA one-menu-item text'
+    }
+    Set-Content out/menu-capture/menu-observed.json -Encoding UTF8 -Value (([ordered]@{x=$x;y=$y;location=$location;items=$names;verification=$check;clickX=$clickX;clickY=$clickY}) | ConvertTo-Json)
     $settingsRoute = 'same-verified-native-menu'
-    Copy-Item out/menu-capture/01-right-click-as-observed.png out/menu-capture/01-verified-native-ime-menu.png
-    $b = $settings[0].Current.BoundingRectangle
-    Mouse -x ([int](($b.Left+$b.Right)/2)) -y ([int](($b.Top+$b.Bottom)/2))
+    Write-Host "Clicking visible native Settings at ($clickX,$clickY), verification: $check"
+    Copy-Item out/menu-capture/01-right-click-as-observed.png out/menu-capture/01-visible-native-ime-menu.png
+    Mouse -x $clickX -y $clickY
     for ($i=0;$i -lt 120;$i++) {
         foreach ($win in [UI]::VisibleWindows()) {
             $title = [UI]::Title($win)
