@@ -1,4 +1,4 @@
-name: Windows PIME I/O compatibility experiment
+name: Windows 1.2.2 beta.1 PIME I/O verified prerelease
 
 on:
   push:
@@ -17,6 +17,7 @@ jobs:
     timeout-minutes: 55
     outputs:
       version: ${{ steps.version.outputs.version }}
+      display_version: ${{ steps.version.outputs.display_version }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -36,8 +37,10 @@ jobs:
         id: version
         run: |
           $version = (Get-Content windows/VERSION -Raw).Trim()
-          if ($version -ne '1.2.1') { throw 'Invalid Windows release version' }
+          $display = (Get-Content windows/DISPLAY_VERSION -Raw).Trim()
+          if ($version -ne '1.2.2' -or $display -ne '1.2.2-beta.1') { throw 'Invalid Windows beta version' }
           "version=$version" >> $env:GITHUB_OUTPUT
+          "display_version=$display" >> $env:GITHUB_OUTPUT
       - name: Generate Windows icon from Android vector
         run: |
           python -m pip install pillow svgpathtools
@@ -64,7 +67,7 @@ jobs:
           python scripts/stage-windows.py --native out/bin --native32 out/native32/Release --desktop desktop/build/install/desktop --runtime out/runtime --hanja out/dictionaries/hanja_dict.zip --readings out/dictionaries/japanese --stage out/stage
           $stage = (Resolve-Path out/stage).Path
           $output = Join-Path $PWD 'out/Korean-Roman-IME-Windows-x64-Setup.exe'
-          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" "/DSTAGE=$stage" "/DOUTPUT=$output" "/DVERSION=${{ steps.version.outputs.version }}" windows/installer.nsi
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" "/DSTAGE=$stage" "/DOUTPUT=$output" "/DVERSION=${{ steps.version.outputs.version }}" "/DDISPLAY_VERSION=${{ steps.version.outputs.display_version }}" windows/installer.nsi
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Verify upgrade with a locked DLL, settings and uninstall
         run: |
@@ -136,3 +139,47 @@ jobs:
           cmake --build out/control --config Release
           ctest --test-dir out/control -C Release --output-on-failure
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Package verified beta and LGPL corresponding native sources
+        if: success()
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out/beta-dist | Out-Null
+          $version = "${{ steps.version.outputs.display_version }}"
+          $file = "Korean-Roman-IME-Windows-v$version-x64-Setup.exe"
+          Copy-Item out/Korean-Roman-IME-Windows-x64-Setup.exe "out/beta-dist/$file"
+          Compress-Archive -Path windows -DestinationPath "out/beta-dist/Korean-Roman-IME-Windows-v$version-native-source.zip"
+          Copy-Item windows/third_party/libIME2/LICENSE.txt out/beta-dist/libIME2-LICENSE.txt
+      - uses: actions/upload-artifact@v4
+        if: success()
+        with:
+          name: verified-windows-pime-beta
+          path: out/beta-dist
+          if-no-files-found: error
+  publish-beta:
+    if: github.repository == 'aetherion-nox/Korean-Roman-IME' && github.ref == 'refs/heads/experiment/windows-pime-io' && github.event_name == 'push'
+    needs: [windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: verified-windows-pime-beta
+          path: dist
+      - name: Publish prerelease only after all Windows tests pass
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ needs.windows.outputs.display_version }}
+        run: |
+          set -euo pipefail
+          test "$VERSION" = 1.2.2-beta.1
+          cd dist
+          file="Korean-Roman-IME-Windows-v$VERSION-x64-Setup.exe"
+          source="Korean-Roman-IME-Windows-v$VERSION-native-source.zip"
+          sha256sum "$file" > "$file.sha256"
+          sha256sum "$file" "$source" libIME2-LICENSE.txt > SHA256SUMS.txt
+          gh release create "windows-v$VERSION" "$file" "$file.sha256" "$source" libIME2-LICENSE.txt SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "Windows v$VERSION (PIME I/O experiment)" --notes-file ../docs/windows-pime-beta-notes.md

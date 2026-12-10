@@ -11,9 +11,9 @@ BEGIN
   BEGIN
     BLOCK "040904b0"
     BEGIN
-      VALUE "FileVersion", "@IME_VERSION@"
+      VALUE "FileVersion", "@IME_DISPLAY_VERSION@"
       VALUE "ProductName", "Korean Roman IME"
-      VALUE "ProductVersion", "@IME_VERSION@"
+      VALUE "ProductVersion", "@IME_DISPLAY_VERSION@"
     END
   END
   BLOCK "VarFileInfo"

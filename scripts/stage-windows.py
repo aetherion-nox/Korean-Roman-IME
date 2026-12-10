@@ -29,6 +29,10 @@ def main():
             shutil.copy2(file, assets / file.name)
     shutil.copy2(source / "third_party/OpenCC-LICENSE.txt", assets)
     shutil.copy2(source / "engine/VERSION", assets / "engine.version")
+    license_dir = args.stage / "licenses" / "libIME2"
+    license_dir.mkdir(parents=True, exist_ok=True)
+    for name in ("LICENSE.txt", "README.KoreanRomanIME.md"):
+        shutil.copy2(source / "windows/third_party/libIME2" / name, license_dir)
     (assets / "dictionary-release.version").write_text(manifest(args.hanja, args.readings), encoding="ascii")
 
 if __name__ == "__main__":

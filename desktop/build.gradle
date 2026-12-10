@@ -28,5 +28,5 @@ tasks.named('test') {
 
 tasks.named('processResources') {
     from rootProject.file('app/src/main/assets/ui-languages.tsv')
-    from(rootProject.file('windows/VERSION')) { rename { 'windows-version.txt' } }
+    from(rootProject.file('windows/DISPLAY_VERSION')) { rename { 'windows-version.txt' } }
 }

@@ -13,6 +13,10 @@ Unicode true
   !error "Set VERSION from windows/VERSION"
 !endif
 
+!ifndef DISPLAY_VERSION
+  !define DISPLAY_VERSION "${VERSION}"
+!endif
+
 Name "Korean Roman IME"
 OutFile "${OUTPUT}"
 InstallDir "$PROGRAMFILES64\Korean Roman IME"
@@ -26,7 +30,7 @@ SetCompressor /SOLID lzma
 VIProductVersion "${VERSION}.0"
 VIAddVersionKey "FileDescription" "Korean Roman IME x64 installer"
 VIAddVersionKey "ProductName" "Korean Roman IME"
-VIAddVersionKey "FileVersion" "${VERSION}"
+VIAddVersionKey "FileVersion" "${DISPLAY_VERSION}"
 VIAddVersionKey "LegalCopyright" "Korean Roman IME contributors"
 
 !insertmacro MUI_PAGE_DIRECTORY
@@ -104,7 +108,7 @@ Section "Korean Roman IME"
   SetOutPath "$INSTDIR"
   WriteUninstaller "$INSTDIR\Uninstall.exe"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\KoreanRomanIME" "DisplayName" "Korean Roman IME"
-  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\KoreanRomanIME" "DisplayVersion" "${VERSION}"
+  WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\KoreanRomanIME" "DisplayVersion" "${DISPLAY_VERSION}"
   WriteRegStr HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\KoreanRomanIME" "UninstallString" '"$INSTDIR\Uninstall.exe"'
   WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\KoreanRomanIME" "NoModify" 1
   WriteRegDWORD HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\KoreanRomanIME" "NoRepair" 1
