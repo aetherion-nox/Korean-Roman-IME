@@ -14,7 +14,7 @@ if ! curl -fsSL --retry 3 -o "$output/hanja_dict.zip" \
   apk=$(mktemp)
   trap 'rm -f "$apk"' EXIT
   curl -fsSL --retry 3 -o "$apk" \
-    'https://github.com/aetherion-nox/Korean-Roman-IME/releases/download/v1.0.27/Korean-Roman-IME-v1.0.27-with-dictionary.apk'
+    'https://github.com/aetherion-nox/Korean-Roman-IME/releases/download/v2.0.0/Korean-Roman-IME-v2.0.0-with-dictionary.apk'
   python3 - "$apk" "$output/hanja_dict.zip" <<'PYTHON'
 from pathlib import Path
 import shutil

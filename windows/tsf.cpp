@@ -1857,7 +1857,7 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
 #ifdef KOREAN_ROMAN_PIME_IO
         Ime::KeyEvent event(WM_KEYDOWN, key, lparam, shiftDown());
         text[0] = static_cast<wchar_t>(event.charCode());
-        const int length = event.isChar() ? 1 : 0;
+        const int length = event.translationLength();
 #else
         BYTE keyboard[256]{};
         const bool haveState = GetKeyboardState(keyboard);

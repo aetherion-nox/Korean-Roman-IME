@@ -43,6 +43,8 @@ public:
         return charCode_;
     }
 
+    int translationLength() const { return translationLength_; }
+
     bool isChar() const {
         return (charCode_ != 0);
     }
@@ -82,6 +84,7 @@ private:
     UINT type_;
     UINT keyCode_;
     UINT charCode_;
+    int translationLength_ = 0;
     LPARAM lParam_;
     BYTE keyStates_[256];
 };

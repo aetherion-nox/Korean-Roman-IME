@@ -1,0 +1,135 @@
+name: Windows PIME I/O compatibility experiment
+
+on:
+  push:
+    branches: [experiment/windows-pime-io]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-pime-io-experiment
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 55
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build the shared engine and run tests
+        run: .\gradlew.bat :desktop:test :desktop:installDist
+      - name: Read Windows product version
+        id: version
+        run: |
+          $version = (Get-Content windows/VERSION -Raw).Trim()
+          if ($version -ne '1.2.1') { throw 'Invalid Windows release version' }
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - name: Generate Windows icon from Android vector
+        run: |
+          python -m pip install pillow svgpathtools
+          python scripts/windows-icon.py
+      - name: Build native TSF DLL and settings launcher
+        run: |
+          cmake -S windows -B out/native -A x64 -DKOREAN_ROMAN_PIME_IO=ON
+          cmake --build out/native --config Release
+          ctest --test-dir out/native -C Release --output-on-failure
+          cmake --install out/native --config Release --prefix out/bin
+          cmake -S windows -B out/native32 -A Win32 -DKOREAN_ROMAN_PIME_IO=ON
+          cmake --build out/native32 --config Release --target KoreanRomanTIP KoreanRomanKeyTest KoreanRomanPimeIOTest
+          out/native32/Release/KoreanRomanPimeIOTest.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Fetch the same dictionary sources used by Android
+        shell: bash
+        env:
+          KOREAN_IME_CI_APK_DICTIONARY_FALLBACK: '1'  # Exact pinned Hanja SHA-256 is still mandatory.
+        run: bash scripts/fetch-release-dictionaries.sh out/dictionaries
+      - name: Package an offline installer
+        run: |
+          choco install nsis --yes --no-progress
+          jlink --add-modules java.desktop,java.sql,java.naming,java.prefs,jdk.charsets,jdk.crypto.ec --output out/runtime
+          python scripts/stage-windows.py --native out/bin --native32 out/native32/Release --desktop desktop/build/install/desktop --runtime out/runtime --hanja out/dictionaries/hanja_dict.zip --readings out/dictionaries/japanese --stage out/stage
+          $stage = (Resolve-Path out/stage).Path
+          $output = Join-Path $PWD 'out/Korean-Roman-IME-Windows-x64-Setup.exe'
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" "/DSTAGE=$stage" "/DOUTPUT=$output" "/DVERSION=${{ steps.version.outputs.version }}" windows/installer.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify upgrade with a locked DLL, settings and uninstall
+        run: |
+          $previous = Join-Path $PWD 'out/previous.exe'
+          curl.exe --fail --silent --show-error --location --retry 2 -o $previous https://github.com/aetherion-nox/Korean-Roman-IME/releases/download/windows-v1.2.1/Korean-Roman-IME-Windows-v1.2.1-x64-Setup.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((Get-FileHash $previous).Hash -ne 'c1fc0e8edbd5843d63d61f004c13f2dea06c681a0e07dfb1ae0969b351522980') {
+            throw 'Previous installer integrity check failed'
+          }
+          windows/verify-registration.ps1 -Installer out/Korean-Roman-IME-Windows-x64-Setup.exe -PreviousInstaller $previous -KeyTest out/native/Release/KoreanRomanKeyTest.exe -KeyTest32 out/native32/Release/KoreanRomanKeyTest.exe
+      - name: Install the packaged release candidate for real desktop tests
+        id: install-qa
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out/screens | Out-Null
+          $langs = Get-WinUserLanguageList
+          if ($langs.LanguageTag -notcontains 'ko-KR') {
+            $langs.Add('ko-KR')
+            Set-WinUserLanguageList $langs -Force
+          }
+          Start-Process "$env:windir/System32/ctfmon.exe"
+          $installer = (Resolve-Path 'out/Korean-Roman-IME-Windows-x64-Setup.exe').Path
+          $p = Start-Process $installer '/S' -PassThru
+          if (!$p.WaitForExit(120000) -or $p.ExitCode -ne 0) { throw 'Installer failed' }
+      - name: Interactive editor candidate probe
+        if: always() && steps.install-qa.outcome == 'success'
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File "qa/windows-ime-beta-editor.ps1"
+          if ($LASTEXITCODE -ne 0) { throw "Test harness failed: editor" }
+      - name: Interactive chrome candidate probe
+        if: always() && steps.install-qa.outcome == 'success'
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File "qa/windows-ime-beta-chrome.ps1"
+          if ($LASTEXITCODE -ne 0) { throw "Test harness failed: chrome" }
+      - name: Interactive search candidate probe
+        if: always() && steps.install-qa.outcome == 'success'
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File "qa/windows-ime-beta-search.ps1"
+          if ($LASTEXITCODE -ne 0) { throw "Test harness failed: search" }
+      - name: Install and probe Notepad++
+        if: always() && steps.install-qa.outcome == 'success'
+        shell: pwsh
+        run: |
+          choco install notepadplusplus --yes --no-progress
+          if ($LASTEXITCODE -ne 0) { throw 'Could not install Notepad++' }
+          powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File "qa/windows-pime-notepadplus.ps1"
+          if ($LASTEXITCODE -ne 0) { throw 'Notepad++ compatibility probe failed' }
+      - name: Gate all three desktop surfaces
+        shell: pwsh
+        run: |
+          python qa/check-windows-ime-beta.py
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate display or selection regression' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-prerelease-candidate-evidence
+          path: out/screens
+          if-no-files-found: ignore
+      - name: Compile and test original transport as a control
+        if: always()
+        run: |
+          cmake -S windows -B out/control -A x64 -DKOREAN_ROMAN_PIME_IO=OFF
+          cmake --build out/control --config Release
+          ctest --test-dir out/control -C Release --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

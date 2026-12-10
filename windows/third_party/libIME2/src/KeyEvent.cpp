@@ -27,13 +27,13 @@ KeyEvent::KeyEvent(UINT type, WPARAM wp, LPARAM lp, bool forceShift):
     keyCode_(wp),
     lParam_(lp) {
 
-    if(!::GetKeyboardState(keyStates_)) // get state of all keys
-        ::memset(keyStates_, 0, sizeof(keyStates_));
+    const bool haveState = ::GetKeyboardState(keyStates_) != FALSE;
+    if(!haveState) ::memset(keyStates_, 0, sizeof(keyStates_));
 
     if(forceShift) keyStates_[VK_SHIFT] |= 0x80;
     wchar_t result[8]{};
-    const int n = ::ToUnicodeEx(keyCode_, scanCode(), keyStates_, result, 8, 4, ::GetKeyboardLayout(0));
-    charCode_ = n == 1 && result[0] >= L' ' ? static_cast<UINT>(result[0]) : 0;
+    translationLength_ = haveState ? ::ToUnicodeEx(keyCode_, scanCode(), keyStates_, result, 8, 4, ::GetKeyboardLayout(0)) : 0;
+    charCode_ = translationLength_ == 1 ? static_cast<UINT>(result[0]) : 0;
 }
 
 KeyEvent::~KeyEvent(void) {

@@ -8,6 +8,7 @@ on:
         type: boolean
         default: false
   push:
+    branches-ignore: [experiment/windows-pime-io]
   pull_request:
 
 permissions:
