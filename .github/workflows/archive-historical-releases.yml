@@ -1,0 +1,26 @@
+name: Archive historical releases
+on:
+  push:
+    branches: [maintenance/archive-old-releases-20261210]
+permissions:
+  contents: write
+jobs:
+  archive:
+    if: github.repository == 'aetherion-nox/Korean-Roman-IME'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Mark historical releases as drafts without deleting assets or tags
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -s 'add' > before.json
+          jq -e '([.[] | select(.tag_name == "v2.0.0" or .tag_name == "windows-v1.2.1") | select(.draft == false and .prerelease == false)] | length) == 2' before.json >/dev/null
+          jq -r '.[] | select(.draft == false and .tag_name != "v2.0.0" and .tag_name != "windows-v1.2.1") | .id' before.json | while read -r id; do
+            gh api --method PATCH "repos/$GITHUB_REPOSITORY/releases/$id" -F draft=true --jq '{tag_name,draft,id}'
+          done
+          gh api --paginate "repos/$GITHUB_REPOSITORY/releases?per_page=100" | jq -s 'add' > after.json
+          jq -e '([.[] | select(.draft == false) | .tag_name] | sort) == ["v2.0.0","windows-v1.2.1"]' after.json
+          diff <(jq -S '[.[] | {id,tag_name,assets:([.assets[].id]|sort)}]|sort_by(.id)' before.json) <(jq -S '[.[] | {id,tag_name,assets:([.assets[].id]|sort)}]|sort_by(.id)' after.json)
+          echo 'All historical releases archived; IDs, tags and assets unchanged.'
