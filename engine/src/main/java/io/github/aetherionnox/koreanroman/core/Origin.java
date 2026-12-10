@@ -28,7 +28,8 @@ public final class Origin {
                                                 boolean allowAmbiguous) {
         if (raw == null || raw.trim().isEmpty() || surface.isEmpty() || !safe(raw))
             return Collections.emptyList();
-        String spelling = raw.trim();
+        String spelling = stripDictionaryMarkers(raw);
+        if (spelling.isEmpty()) return Collections.emptyList();
         if (spelling.equals(surface)) return Collections.emptyList();
         if (allHanja(spelling)) {
             List<Segment> aligned = alignHanja(surface, spelling);
@@ -112,7 +113,9 @@ public final class Origin {
             while (end < spelling.length()) {
                 int next = spelling.codePointAt(end);
                 boolean fits = hanja ? kind(next) == type
-                        || (type == Kind.LOAN && (Character.isDigit(next) || " -'’.".indexOf(next) >= 0))
+                        || (type == Kind.LOAN && (Character.isDigit(next) || " -'’.+#&".indexOf(next) >= 0
+                            || Character.getType(next) == Character.NON_SPACING_MARK
+                            || Character.getType(next) == Character.COMBINING_SPACING_MARK))
                         : (type == Kind.NATIVE) == Hangul.isSyllable(next);
                 if (!fits) break;
                 end += Character.charCount(next);
@@ -206,15 +209,33 @@ public final class Origin {
     private static boolean hasForeignLetter(String value) {
         return value.codePoints().anyMatch(c -> Character.isLetter(c) && !isHangul(c) && !isHanja(c));
     }
+    // Dictionary navigation glyphs are not part of an etymon. Do not use a
+    // broad symbol blacklist: C++, AT&T, Hanja alternatives, accented text,
+    // combining marks and meaningful arrows inside spellings must survive.
+    private static String stripDictionaryMarkers(String raw) {
+        String markers = "▲▼◀▶△▽◁▷▴▾◂▸▵▿◃▹←↑→↓↔↕⇐⇑⇒⇓";
+        int start = 0, end = raw.length();
+        while (start < end) {
+            int cp = raw.codePointAt(start);
+            if (!Character.isWhitespace(cp) && !Character.isSpaceChar(cp) && markers.indexOf(cp) < 0) break;
+            start += Character.charCount(cp);
+        }
+        while (end > start) {
+            int cp = raw.codePointBefore(end);
+            if (!Character.isWhitespace(cp) && !Character.isSpaceChar(cp) && markers.indexOf(cp) < 0) break;
+            end -= Character.charCount(cp);
+        }
+        return raw.substring(start, end);
+    }
+
     private static boolean safe(String value) {
         return value.codePoints().noneMatch(c -> c < 32 || c == 127 || c == '<' || c == '>');
     }
     private static Kind kind(int c) {
         if (isHanja(c)) return Kind.HANJA;
         if (Hangul.isSyllable(c)) return Kind.NATIVE;
-        if ((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z')
-                || (c >= 0xC0 && c <= 0xD6) || (c >= 0xD8 && c <= 0xF6)
-                || (c >= 0xF8 && c <= 0xFF)) return Kind.LOAN;
+        if (Character.isLetter(c) && Character.UnicodeScript.of(c) == Character.UnicodeScript.LATIN)
+            return Kind.LOAN;
         return null;
     }
 }

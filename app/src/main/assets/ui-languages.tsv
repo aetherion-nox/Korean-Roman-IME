@@ -316,3 +316,13 @@ Space：候选操作／活用；Enter：提交；Shift 单按：韩英切换；C
 更改按键后自动保存。例如 Space、Ctrl + Tab、Alt + CapsLock。	更改按鍵後自動儲存。例如 Space、Ctrl + Tab、Alt + CapsLock。	Key changes are saved automatically. For example: Space, Ctrl + Tab, or Alt + CapsLock.	キーの変更は自動保存されます。例：Space、Ctrl + Tab、Alt + CapsLock。	키를 바꾸면 자동으로 저장됩니다. 예: Space, Ctrl + Tab, Alt + CapsLock.
 Enter：提交；Shift 单按：韩英切换；CapsLock：韩语字母／英文大小写	Enter：提交；Shift 單按：韓英切換；CapsLock：韓文字母／英文大小寫	Enter: commit. Tap Shift: Korean/English. Caps Lock: Hangul letters/English case.	Enter：確定。Shift 単押し：韓英切替。Caps Lock：ハングル字母／英字大小。	Enter: 확정. Shift 단독: 한영 전환. Caps Lock: 한글 자모/영문 대소문자.
 两个快捷键必须不同。	兩個快速鍵必須不同。	The two shortcuts must be different.	二つのショートカットは別のキーにしてください。	두 단축키는 서로 달라야 합니다.
+检查更新	檢查更新	Check for updates	更新を確認	업데이트 확인
+正在检查更新…	正在檢查更新…	Checking for updates…	更新を確認中…	업데이트 확인 중…
+正式版	正式版	Stable release	正式版	정식 버전
+预发布版	預發布版	Prerelease	プレビュー版	시험 버전
+无可用版本	無可用版本	No available release	利用可能な版なし	사용 가능한 버전 없음
+有新版本	有新版本	Update available	新しいバージョンあり	새 버전 있음
+没有更新	沒有更新	No update	更新なし	업데이트 없음
+检查更新失败，请重试	檢查更新失敗，請重試	Update check failed; retry	更新確認に失敗しました。再試行してください	업데이트 확인 실패. 다시 시도하세요
+打开发布页面	開啟發布頁面	Open release page	リリースページを開く	릴리스 페이지 열기
+无法打开发布页面	無法開啟發布頁面	Cannot open release page	リリースページを開けません	릴리스 페이지 열 수 없음

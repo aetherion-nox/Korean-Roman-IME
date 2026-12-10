@@ -67,8 +67,13 @@ public final class Conjugator {
         if (!honorific && style == Style.CASUAL && (copula || negativeCopula)) present = bare + "야";
         if (honorific && style == Style.POLITE) present = Hangul.withoutLast(honorStem) + "세요";
         add(forms, "现在形", present);
-        if (style == Style.HASOSEO) add(forms, "疑问形", dropL(honorStem) + "나이까");
-        add(forms, "过去形", finite(past, past + "어", style));
+        addQuestions(forms, "疑问形", honorStem, applied, verb || existence, present, style);
+        addExclamations(forms, honorStem, verb || existence, style);
+        String pastForm = finite(past, past + "어", style);
+        add(forms, "过去形", pastForm);
+        String remotePast = past + "었";
+        add(forms, "过去完成形", finite(remotePast, remotePast + "어", style));
+        addQuestions(forms, "过去疑问形", past, Pattern.REGULAR, true, pastForm, style);
         if (copula) {
             String negativeStem = honorific ? "아니시" : "아니";
             String negative = switch (style) {
@@ -80,27 +85,61 @@ public final class Conjugator {
                 case HAO -> "아니오";
                 case HASOSEO -> "아니나이다";
             };
-            add(forms, "否定形", honorific ? finite(negativeStem, "아니셔", style) : negative);
+            String negativeForm = honorific ? finite(negativeStem, "아니셔", style) : negative;
+            add(forms, "否定形", negativeForm);
+            addQuestions(forms, "否定疑问形", negativeStem, Pattern.REGULAR, false, negativeForm, style);
             String negativePast = honorific ? "아니셨" : "아니었";
-            add(forms, "过去否定形", finite(negativePast, negativePast + "어", style));
+            String negativePastForm = finite(negativePast, negativePast + "어", style);
+            add(forms, "过去否定形", negativePastForm);
+            addQuestions(forms, "过去否定疑问形", negativePast, Pattern.REGULAR, true, negativePastForm, style);
         } else {
             String negative = honorStem + "지 않";
             String pastNegative = honorStem + "지 않았";
-            add(forms, "否定形", style == Style.PLAIN && verb && !existence ? negative + "는다"
-                    : finite(negative, negative + "아", style));
-            add(forms, "过去否定形", finite(pastNegative, pastNegative + "어", style));
+            String negativeForm = style == Style.PLAIN && verb && !existence ? negative + "는다"
+                    : finite(negative, negative + "아", style);
+            add(forms, "否定形", negativeForm);
+            addQuestions(forms, "否定疑问形", negative, Pattern.REGULAR, verb, negativeForm, style);
+            String negativePastForm = finite(pastNegative, pastNegative + "어", style);
+            add(forms, "过去否定形", negativePastForm);
+            addQuestions(forms, "过去否定疑问形", pastNegative, Pattern.REGULAR, true, negativePastForm, style);
         }
         add(forms, "连接形 · -고", honorStem + "고");
         add(forms, "连接形 · -아서/-어서", ae + "서");
         String vowelStem = beforeEu(honorStem, applied);
         add(forms, "条件形", vowelStem + (takesEu(honorStem, applied) ? "으면" : "면"));
+        add(forms, "连接形 · -지만", honorStem + "지만");
+        add(forms, "连接形 · -(으)니까", (Hangul.finalLetter(honorStem) == 'ㄹ' ? dropL(vowelStem) : vowelStem) + (takesEu(honorStem, applied) ? "으니까" : "니까"));
+        add(forms, "连接形 · -는데/-(으)ㄴ데", (verb || existence ? dropL(honorStem) + "는" : adnominal(honorStem, applied, 'ㄴ')) + "데");
+        add(forms, "连接形 · -(으)면서", vowelStem + (takesEu(honorStem, applied) ? "으면서" : "면서"));
+        add(forms, "连接形 · -거나", honorStem + "거나");
+        add(forms, "连接形 · -도록", honorStem + "도록");
+        if (verb && !existence) add(forms, "连接形 · -(으)려고", vowelStem + (takesEu(honorStem, applied) ? "으려고" : "려고"));
 
         if (verb && !existence && !ends(bare, "모르", "알")) add(forms, "进行形", honorStem + "고 있다");
         add(forms, "可能形", adnominal(honorStem, applied, 'ㄹ') + " 수 있다");
+        add(forms, "不可能形", adnominal(honorStem, applied, 'ㄹ') + " 수 없다");
+        add(forms, "义务形", ae + "야 하다");
+        if (verb && !existence) {
+            add(forms, "希望形", honorStem + "고 싶다");
+            add(forms, "尝试形", ae + " 보다");
+            add(forms, "经验形", ae + " 본 적이 있다");
+            add(forms, "不能形", honorStem + "지 못하다");
+            if (!ends(bare, "모르", "알")) add(forms, "过去进行形", honorStem + "고 있었다");
+        }
+        if (!copula && !negativeCopula) add(forms, "短否定形", "안 " + present);
+        if (style == Style.PLAIN || style == Style.CASUAL) add(forms, "回想形", honorStem + "더라");
+        String quote = copula && !honorific ? "이라고" : plainPresent(honorStem, verb && !existence) + "고";
+        add(forms, "间接引语 · 陈述", quote);
+        add(forms, "间接引语 · 疑问", dropL(honorStem) + (verb || existence ? "느냐고" : "냐고"));
+        if (verb && !existence) {
+            add(forms, "间接引语 · 命令", vowelStem + (takesEu(honorStem, applied) ? "으라고" : "라고"));
+            add(forms, "间接引语 · 共动", honorStem + "자고");
+        }
         String presentAdnominal = verb || existence ? dropL(honorStem) + "는" : adnominal(honorStem, applied, 'ㄴ');
         add(forms, "定语形 · 现在", presentAdnominal);
         add(forms, "定语形 · 过去", verb ? adnominal(honorStem, applied, 'ㄴ') : past + "던");
         if (verb) add(forms, "定语形 · 回顾", past + "던");
+        add(forms, "定语形 · 回想", honorStem + "던");
         add(forms, "定语形 · 将来", adnominal(honorStem, applied, 'ㄹ'));
         add(forms, "名词化 · -기", honorStem + "기");
         add(forms, "名词化 · -(으)ㅁ", nominalM(honorStem, applied));
@@ -122,16 +161,20 @@ public final class Conjugator {
             };
             add(forms, "命令形", imperative);
             String proposal = switch (style) {
-                case CASUAL, PLAIN -> honorStem + "자";
+                case CASUAL -> ae;
+                case PLAIN -> honorStem + "자";
                 case POLITE -> honorStem + "지요";
                 case HAGE -> takesEu(honorStem, applied) ? vowelStem + "으세" : dropL(honorStem) + "세";
                 case HASOSEO -> takesEu(honorStem, applied)
                         ? vowelStem + "으사이다" : dropL(vowelStem) + "사이다";
-                case FORMAL, HAO -> takesEu(honorStem, applied) ? vowelStem + "읍시다"
+                case FORMAL -> Hangul.replaceLast(commandStem, Hangul.withCoda(Hangul.last(commandStem), 'ㅂ')) + "시다";
+                case HAO -> takesEu(honorStem, applied) ? vowelStem + "읍시다"
                         : Hangul.replaceLast(dropL(vowelStem),
                                 Hangul.withCoda(Hangul.last(dropL(vowelStem)), 'ㅂ')) + "시다";
             };
             add(forms, "共动形", proposal);
+            if (style == Style.CASUAL) add(forms, "共动形 · -지", honorStem + "지");
+            if (style == Style.POLITE) add(forms, "共动形 · -아요/-어요", present);
             String prohibitive = switch (style) {
                 case CASUAL -> "마";
                 case POLITE -> "마세요";
@@ -165,10 +208,69 @@ public final class Conjugator {
             case HAO -> "것이오";
             case HASOSEO -> "것이옵나이다";
         };
-        add(forms, "将来形 · -(으)ㄹ 것이다", adnominal(honorStem, applied, 'ㄹ') + " " + future);
+        String futurePrefix = adnominal(honorStem, applied, 'ㄹ') + " ";
+        add(forms, "将来形 · -(으)ㄹ 것이다", futurePrefix + future);
+        String futureQuestion = switch (style) {
+            case CASUAL -> "거야";
+            case POLITE -> "거예요";
+            case FORMAL -> "겁니까";
+            case PLAIN -> "것이냐";
+            case HAGE -> "것인가";
+            case HAO -> "것이오";
+            case HASOSEO -> "것이옵나이까";
+        };
+        add(forms, "将来疑问形", futurePrefix + futureQuestion);
+        if (style == Style.POLITE) add(forms, "将来疑问形 · -ㄴ가요", futurePrefix + "건가요");
         String guess = honorStem + "겠";
-        add(forms, "推测／意志形", finite(guess, guess + "어", style));
+        String guessForm = finite(guess, guess + "어", style);
+        add(forms, "推测／意志形", guessForm);
+        addQuestions(forms, "推测疑问形", guess, Pattern.REGULAR, true, guessForm, style);
         return forms;
+    }
+
+    // Surface forms deliberately exclude punctuation: the reverse index consumes text().
+    private static void addQuestions(List<Form> forms, String label, String stem, Pattern pattern,
+                                     boolean verbal, String statement, Style style) {
+        switch (style) {
+            case CASUAL, HAO -> add(forms, label, statement);
+            case POLITE -> {
+                add(forms, label, statement);
+                if (verbal) add(forms, label + " · -나요", dropL(stem) + "나요");
+                else add(forms, label + " · -(으)ㄴ가요", adnominal(stem, pattern, 'ㄴ') + "가요");
+            }
+            case FORMAL -> {
+                String base = dropL(stem);
+                add(forms, label, Hangul.finalLetter(base) == ' '
+                        ? Hangul.replaceLast(base, Hangul.withCoda(Hangul.last(base), 'ㅂ')) + "니까"
+                        : stem + "습니까");
+            }
+            case PLAIN -> {
+                String base = dropL(stem);
+                String eu = beforeEu(stem, pattern);
+                String traditional = verbal ? base + "느냐" :
+                        (takesEu(stem, pattern) ? eu + "으냐" : dropL(eu) + "냐");
+                add(forms, label, traditional);
+                if (!traditional.equals(base + "냐")) add(forms, label + " · -냐", base + "냐");
+                add(forms, label + " · -니", base + "니");
+            }
+            case HAGE -> {
+                add(forms, label, (verbal ? dropL(stem) + "는" : adnominal(stem, pattern, 'ㄴ')) + "가");
+                if (verbal) add(forms, label + " · -나", dropL(stem) + "나");
+            }
+            case HASOSEO -> add(forms, label, dropL(stem) + "나이까");
+        }
+    }
+
+    private static void addExclamations(List<Form> forms, String stem, boolean verbal, Style style) {
+        String base = verbal ? dropL(stem) + "는" : stem;
+        switch (style) {
+            case CASUAL -> { add(forms, "感叹形", base + "군"); add(forms, "感叹形 · -네", dropL(stem) + "네"); }
+            case POLITE -> { add(forms, "感叹形", base + "군요"); add(forms, "感叹形 · -네요", dropL(stem) + "네요"); }
+            case PLAIN -> add(forms, "感叹形", base + "구나");
+            case HAGE -> add(forms, "感叹形", base + "구먼");
+            case HAO -> add(forms, "感叹形", base + "구려");
+            default -> { } // No productive dedicated ending is assumed.
+        }
     }
 
     private static void add(List<Form> forms, String label, String value) { forms.add(new Form(label, value)); }
@@ -232,7 +334,7 @@ public final class Conjugator {
         if (style == Style.HAGE) return dropL(stem) + "네";
         if (style == Style.HASOSEO) return dropL(stem) + "나이다";
         char tail = Hangul.finalLetter(stem);
-        if (style == Style.HAO) return stem + (tail == ' ' || tail == 'ㄹ' ? "오" : "소");
+        if (style == Style.HAO) return tail == ' ' || tail == 'ㄹ' ? dropL(stem) + "오" : stem + "소";
         if (tail != ' ' && tail != 'ㄹ') return stem + "습니다";
         return Hangul.replaceLast(stem, Hangul.withCoda(Hangul.last(stem), 'ㅂ')) + "니다";
     }

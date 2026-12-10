@@ -96,6 +96,9 @@ final class Settings {
         var locale = new JPanel(new java.awt.FlowLayout(java.awt.FlowLayout.TRAILING));
         locale.add(new JLabel(t("界面语言 / Language")));
         locale.add(languages);
+        var updateButton = new JButton(t("检查更新"));
+        updateButton.addActionListener(event -> WindowsUpdates.show(frame, VERSION, this::t));
+        locale.add(updateButton);
         tabs = new JTabbedPane();
         tabs.addTab(t("词库与索引"), dictionaries());
         tabs.addTab(t("输入与快捷键"), input());
