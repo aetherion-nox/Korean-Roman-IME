@@ -1,0 +1,5 @@
+# PIME I/O experiment: libIME2 subset
+
+Upstream: https://github.com/EasyIME/libIME2/tree/70d41ec0a901df1b4f470683d801ff84e50a8016
+PIME pins this revision at https://github.com/EasyIME/PIME/tree/cb496f0c7ba3d953000d012e3f9f0240cbdf1fcf .
+Original copyright notices and LGPL-2.1 license are retained. Only the COM ownership, edit session, event and sink primitives needed for this experiment are included. Changes dated 2026-12-10: remove the unused TextService include, fix scan code extraction, use non-mutating Unicode key translation with held Shift, expose sink advice HRESULT. The original candidate UI, engine, broker protocol, mode settings and registration identity are kept. No Python/Node runtime or PIME candidate window is added. This is a partial migration, not the upstream TextService lifecycle or complete PIME frontend. No public installer may be distributed until LGPL relinking/source compliance and interactive QA are resolved. Set KOREAN_ROMAN_PIME_IO=OFF for the original I/O path.

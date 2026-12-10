@@ -19,6 +19,9 @@
 #include "candidate-anchor-policy.h"
 #include "panel-navigation.h"
 #include "tsf-commit-policy.h"
+#ifdef KOREAN_ROMAN_PIME_IO
+#include "pime-io.h"
+#endif
 #ifdef KOREAN_ROMAN_SEARCH_RPC
 #include "search-rpc.h"
 #endif
@@ -139,11 +142,14 @@ void traceEdit(bool enabled, const wchar_t* event, HRESULT result) {
     OutputDebugStringW(line);
 }
 
+#ifdef KOREAN_ROMAN_PIME_IO
+using Edit = pime_io::Edit;
+#else
 class Edit final : public ITfEditSession {
     std::atomic<ULONG> references{1};
     std::function<HRESULT(TfEditCookie)> callback;
 public:
-    explicit Edit(std::function<HRESULT(TfEditCookie)> value) : callback(std::move(value)) { ++objects; }
+    Edit(ITfContext*, std::atomic<long>&, std::function<HRESULT(TfEditCookie)> value) : callback(std::move(value)) { ++objects; }
     ~Edit() { --objects; }
     HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** result) override {
         if (!result) return E_POINTER;
@@ -163,6 +169,7 @@ public:
         try { return callback(cookie); } catch (...) { return E_FAIL; }
     }
 };
+#endif
 
 struct Worker {
     std::mutex mutex;
@@ -677,7 +684,11 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
     Com<ITfContext> context;
     Com<ITfComposition> composition;
     TfClientId client = 0;
+#ifdef KOREAN_ROMAN_PIME_IO
+    std::unique_ptr<Ime::SinkAdvice> threadAdvice;
+#else
     DWORD threadSink = TF_INVALID_COOKIE;
+#endif
     HWND window = nullptr;
     Worker worker;
 
@@ -718,7 +729,7 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
     template<class Action>
     HRESULT edit(ITfContext* target, DWORD flags, Action&& action) {
         if (!target || client == 0) return E_FAIL;
-        Edit* session = new (std::nothrow) Edit(std::forward<Action>(action));
+        Edit* session = new (std::nothrow) Edit(target, objects, std::forward<Action>(action));
         if (!session) return E_OUTOFMEMORY;
         HRESULT result = E_FAIL;
         HRESULT request = target->RequestEditSession(client, session, TF_ES_SYNC | flags, &result);
@@ -1168,7 +1179,7 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
         auto target = context;
         auto active = composition;
         auto owner = manager;
-        auto session = new (std::nothrow) Edit([target, active, owner, text, finish, trace = tsfTrace,
+        auto session = new (std::nothrow) Edit(target.get(), objects, [target, active, owner, text, finish, trace = tsfTrace,
                 selection = detachedSelection, hasAcp = detachedHasAcp,
                 acpStart = detachedAcpStart, acpLength = detachedAcpLength,
                 focus = focusEpoch, expectedFocus = focusEpoch->load(),
@@ -1841,13 +1852,19 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
             bool uppercase = shiftDown();
             return std::wstring(1, static_cast<wchar_t>(uppercase ? key : key + (L'a' - L'A')));
         }
-        BYTE keyboard[256]{};
         wchar_t text[8]{};
         HKL layout = GetKeyboardLayout(0);
+#ifdef KOREAN_ROMAN_PIME_IO
+        Ime::KeyEvent event(WM_KEYDOWN, key, lparam, shiftDown());
+        text[0] = static_cast<wchar_t>(event.charCode());
+        const int length = event.isChar() ? 1 : 0;
+#else
+        BYTE keyboard[256]{};
         const bool haveState = GetKeyboardState(keyboard);
         if (shiftDown()) keyboard[VK_SHIFT] |= 0x80;
         const int length = haveState
             ? ToUnicodeEx(static_cast<UINT>(key), (lparam >> 16) & 0xff, keyboard, text, 8, 4, layout) : 0;
+#endif
         // Some text stores deliver the base OEM key even with Shift held.
         // Only apply the fallback when the active layout confirms Shift+key means +.
         if (shiftDown() && key == VK_OEM_PLUS && (length == 0 || (length == 1 && text[0] == L'='))) {
@@ -2229,8 +2246,16 @@ public:
             HRESULT result = manager.as(keys);
             if (SUCCEEDED(result)) result = manager.as(events);
             if (SUCCEEDED(result)) result = keys->AdviseKeyEventSink(client, this, TRUE);
+#ifdef KOREAN_ROMAN_PIME_IO
+            if (SUCCEEDED(result)) {
+                threadAdvice = std::make_unique<Ime::SinkAdvice>(events.get(), __uuidof(ITfThreadMgrEventSink),
+                    static_cast<ITfThreadMgrEventSink*>(this));
+                result = threadAdvice->status();
+            }
+#else
             if (SUCCEEDED(result)) result = events->AdviseSink(__uuidof(ITfThreadMgrEventSink),
                     static_cast<ITfThreadMgrEventSink*>(this), &threadSink);
+#endif
             traceEdit(tsfTrace, L"activate and subscribe to TSF", result);
             if (FAILED(result)) { Deactivate(); return result; }
             if (SUCCEEDED(manager.as(functionSource)) &&
@@ -2274,9 +2299,13 @@ public:
         releasePaintBuffer();
         Com<ITfKeystrokeMgr> keys;
         if (SUCCEEDED(manager.as(keys))) keys->UnadviseKeyEventSink(client);
+#ifdef KOREAN_ROMAN_PIME_IO
+        threadAdvice.reset();
+#else
         Com<ITfSource> events;
         if (threadSink != TF_INVALID_COOKIE && SUCCEEDED(manager.as(events))) events->UnadviseSink(threadSink);
         threadSink = TF_INVALID_COOKIE;
+#endif
         manager = {};
         client = 0;
         return S_OK;
