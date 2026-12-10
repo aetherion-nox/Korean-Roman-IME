@@ -20,6 +20,12 @@ allowed = {
     "windows/tsf-key-dispatch-test.cpp",
     "windows/tsf-key-dispatch.h",
     "windows/tsf.cpp",
+    "windows/tsf-commit-policy.h",
+    "windows/tsf-commit-policy-test.cpp",
+    "windows/candidate-anchor-policy.h",
+    "windows/candidate-anchor-policy-test.cpp",
+    "qa/check-tsf-host-policy.py",
+    "docs/superpowers/plans/2026-12-10-generic-windows-io.md",
 }
 assert changed <= allowed, f"Unexpected legacy product files changed: {changed - allowed}"
 
