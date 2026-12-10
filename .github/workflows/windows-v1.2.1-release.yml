@@ -1,0 +1,151 @@
+name: Windows 1.2.1 verified release
+
+on:
+  push:
+    branches: [release/windows-v1.2.1-candidate]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-v1.2.1-release
+  cancel-in-progress: false
+
+jobs:
+  windows:
+    runs-on: windows-2025
+    timeout-minutes: 45
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Build the shared engine and run tests
+        run: .\gradlew.bat :desktop:test :desktop:installDist
+      - name: Read Windows product version
+        id: version
+        run: |
+          $version = (Get-Content windows/VERSION -Raw).Trim()
+          if ($version -ne '1.2.1') { throw 'Invalid Windows release version' }
+          "version=$version" >> $env:GITHUB_OUTPUT
+      - name: Generate Windows icon from Android vector
+        run: |
+          python -m pip install pillow svgpathtools
+          python scripts/windows-icon.py
+      - name: Build native TSF DLL and settings launcher
+        run: |
+          cmake -S windows -B out/native -A x64
+          cmake --build out/native --config Release
+          ctest --test-dir out/native -C Release --output-on-failure
+          cmake --install out/native --config Release --prefix out/bin
+          cmake -S windows -B out/native32 -A Win32
+          cmake --build out/native32 --config Release --target KoreanRomanTIP KoreanRomanKeyTest
+      - name: Fetch the same dictionary sources used by Android
+        shell: bash
+        env:
+          KOREAN_IME_CI_APK_DICTIONARY_FALLBACK: '1'  # Exact pinned Hanja SHA-256 is still mandatory.
+        run: bash scripts/fetch-release-dictionaries.sh out/dictionaries
+      - name: Package an offline installer
+        run: |
+          choco install nsis --yes --no-progress
+          jlink --add-modules java.desktop,java.sql,java.naming,java.prefs,jdk.charsets,jdk.crypto.ec --output out/runtime
+          python scripts/stage-windows.py --native out/bin --native32 out/native32/Release --desktop desktop/build/install/desktop --runtime out/runtime --hanja out/dictionaries/hanja_dict.zip --readings out/dictionaries/japanese --stage out/stage
+          $stage = (Resolve-Path out/stage).Path
+          $output = Join-Path $PWD 'out/Korean-Roman-IME-Windows-x64-Setup.exe'
+          & "${env:ProgramFiles(x86)}\NSIS\makensis.exe" "/DSTAGE=$stage" "/DOUTPUT=$output" "/DVERSION=${{ steps.version.outputs.version }}" windows/installer.nsi
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+      - name: Verify upgrade with a locked DLL, settings and uninstall
+        run: |
+          $previous = Join-Path $PWD 'out/previous.exe'
+          curl.exe --fail --silent --show-error --location --retry 2 -o $previous https://github.com/aetherion-nox/Korean-Roman-IME/releases/download/windows-v1.2.1-beta.1/Korean-Roman-IME-Windows-v1.2.1-beta.1-x64-Setup.exe
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((Get-FileHash $previous).Hash -ne 'a8b5d9cf8b82d418e2ab140e1ea5c59d7acc6be478d5c2df8a1309cc9ebd753f') {
+            throw 'Previous installer integrity check failed'
+          }
+          windows/verify-registration.ps1 -Installer out/Korean-Roman-IME-Windows-x64-Setup.exe -PreviousInstaller $previous -KeyTest out/native/Release/KoreanRomanKeyTest.exe -KeyTest32 out/native32/Release/KoreanRomanKeyTest.exe
+      - name: Install the packaged release candidate for real desktop tests
+        id: install-qa
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force out/screens | Out-Null
+          $langs = Get-WinUserLanguageList
+          if ($langs.LanguageTag -notcontains 'ko-KR') {
+            $langs.Add('ko-KR')
+            Set-WinUserLanguageList $langs -Force
+          }
+          Start-Process "$env:windir/System32/ctfmon.exe"
+          $installer = (Resolve-Path 'out/Korean-Roman-IME-Windows-x64-Setup.exe').Path
+          $p = Start-Process $installer '/S' -PassThru
+          if (!$p.WaitForExit(120000) -or $p.ExitCode -ne 0) { throw 'Installer failed' }
+      - name: Interactive editor candidate probe
+        if: always() && steps.install-qa.outcome == 'success'
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File "qa/windows-ime-beta-editor.ps1"
+          if ($LASTEXITCODE -ne 0) { throw "Test harness failed: editor" }
+      - name: Interactive chrome candidate probe
+        if: always() && steps.install-qa.outcome == 'success'
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File "qa/windows-ime-beta-chrome.ps1"
+          if ($LASTEXITCODE -ne 0) { throw "Test harness failed: chrome" }
+      - name: Interactive search candidate probe
+        if: always() && steps.install-qa.outcome == 'success'
+        shell: pwsh
+        run: |
+          powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File "qa/windows-ime-beta-search.ps1"
+          if ($LASTEXITCODE -ne 0) { throw "Test harness failed: search" }
+      - name: Gate all three desktop surfaces
+        shell: pwsh
+        run: |
+          python qa/check-windows-ime-beta.py
+          if ($LASTEXITCODE -ne 0) { throw 'Candidate display or selection regression' }
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: windows-prerelease-candidate-evidence
+          path: out/screens
+          if-no-files-found: ignore
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64-installer
+          path: out/Korean-Roman-IME-Windows-x64-Setup.exe
+  publish-windows:
+    if: github.ref == 'refs/heads/release/windows-v1.2.1-candidate' && github.event_name == 'push'
+    needs: [windows]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-x64-installer
+          path: dist
+      - name: Publish verified Windows installer
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WINDOWS_VERSION: ${{ needs.windows.outputs.version }}
+        run: |
+          set -euo pipefail
+          test "$WINDOWS_VERSION" = 1.2.1
+          tag="windows-v$WINDOWS_VERSION"
+          cd dist
+          file="Korean-Roman-IME-Windows-v$WINDOWS_VERSION-x64-Setup.exe"
+          mv Korean-Roman-IME-Windows-x64-Setup.exe "$file"
+          sha256sum "$file" > "$file.sha256"
+          cp ../docs/windows-release-notes-v1.2.1.md release-notes.md
+          gh release create "$tag" "$file" "$file.sha256" --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" --title "Windows v$WINDOWS_VERSION" --notes-file release-notes.md --latest=false
