@@ -3,6 +3,10 @@ set -euo pipefail
 
 version=${RELEASE_TAG:?}
 case "$version" in
+  v2.0.0)
+    previous_version=v2.0.0-beta.1
+    previous_hash=b2cbda99a75c3261a6df83b088764c4a8f7e3b1c849e5a9b3712cb5102b94549
+    version_code=53 ;;
   v2.0.0-beta.1)
     previous_version=v1.2.2
     previous_hash=cf8343fea9f4e043a28bddbf06bb8828226ba3901066be3d4c2288aa0c6d3117
@@ -138,4 +142,13 @@ verify_upgrade_from "$old" "$previous_version"
 if [[ "$version" == v1.2.2 ]]; then
   adb uninstall "$pkg"
   verify_upgrade_from "$stable_old" v1.2.1
+fi
+
+if [[ "$version" == v2.0.0 ]]; then
+  stable_old="$RUNNER_TEMP/android-upgrade-v1.2.2.apk"
+  curl -fsSL --retry 3 -o "$stable_old" \
+    'https://github.com/aetherion-nox/Korean-Roman-IME/releases/download/v1.2.2/Korean-Roman-IME-v1.2.2-with-dictionary.apk'
+  echo "cf8343fea9f4e043a28bddbf06bb8828226ba3901066be3d4c2288aa0c6d3117  $stable_old" | sha256sum -c -
+  adb uninstall "$pkg"
+  verify_upgrade_from "$stable_old" v1.2.2
 fi

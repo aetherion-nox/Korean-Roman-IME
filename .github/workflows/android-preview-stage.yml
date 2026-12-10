@@ -1,7 +1,7 @@
-name: Android 2.0 preview signing and upgrade (staging only)
+name: Android 2.0.0 stable signing and upgrade (staging only)
 on:
   push:
-    branches: [qa/android-2.0-staging]
+    branches: [qa/android-v2.0.0-stable-dec10]
 permissions:
   contents: read
 jobs:
@@ -46,7 +46,7 @@ jobs:
           apk=app/build/outputs/apk/release/app-release-unsigned.apk
           version=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" |
             sed -n "s/^package:.*versionName='\([^']*\)'.*/\1/p")
-          test "$version" = 2.0.0-beta.1
+          test "$version" = 2.0.0
           bash scripts/package-android-release.sh "$apk" out/dictionaries "$keys" dist "$version"
           printf 'tag=v%s\n' "$version" >> "$GITHUB_OUTPUT"
       - name: Verify both signed variants and test in-place Android upgrade
