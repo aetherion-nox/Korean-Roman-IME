@@ -409,7 +409,7 @@ public final class CoreTest {
         assertEquals("듣지 마세요", form("듣다", "동사", "禁止形"));
         assertEquals("듣고 있다", form("듣다", "동사", "进行形"));
         assertEquals("추웠던", form("춥다", "형용사", "定语形 · 过去"));
-        assertEquals("들읍시다", select(Conjugator.forms("듣다", "동사",
+        assertEquals("들으십시다", select(Conjugator.forms("듣다", "동사",
                 Collections.emptyList(), Conjugator.Style.FORMAL, false), "共动形"));
     }
 
@@ -439,6 +439,26 @@ public final class CoreTest {
             assertEquals(row[2], select(Conjugator.forms(row[0], row[1], Collections.emptyList(),
                     Conjugator.Style.POLITE, true), "现在形"));
         }
+    }
+
+    @Test public void questionsCoverEverySpeechStyleAndTense() {
+        String[][] rows = {{"가", "갔어"}, {"가요", "갔어요"}, {"갑니까", "갔습니까"},
+                {"가느냐", "갔느냐"}, {"가는가", "갔는가"}, {"가오", "갔소"}, {"가나이까", "갔나이까"}};
+        for (int i = 0; i < rows.length; i++) {
+            var forms = Conjugator.forms("가다", "동사", List.of(), Conjugator.Style.values()[i], false);
+            assertEquals(rows[i][0], select(forms, "疑问形"));
+            assertEquals(rows[i][1], select(forms, "过去疑问形"));
+            assertTrue(forms.stream().anyMatch(f -> f.label().equals("否定疑问形")));
+            assertTrue(forms.stream().anyMatch(f -> f.label().equals("将来疑问形")));
+            assertFalse(forms.stream().anyMatch(f -> f.text().contains("?")));
+        }
+        assertEquals("먹습니까", select(Conjugator.forms("먹다", "동사", List.of(), Conjugator.Style.FORMAL, false), "疑问形"));
+        assertEquals("삽니까", select(Conjugator.forms("살다", "동사", List.of(), Conjugator.Style.FORMAL, false), "疑问形"));
+        assertEquals("사오", select(Conjugator.forms("살다", "동사", List.of(), Conjugator.Style.HAO, false), "现在形"));
+        assertEquals("추운가", select(Conjugator.forms("춥다", "형용사", List.of(), Conjugator.Style.HAGE, false), "疑问形"));
+        assertEquals("들으십니까", select(Conjugator.forms("듣다", "동사", List.of(), Conjugator.Style.FORMAL, true), "疑问形"));
+        assertEquals("먹는구나", select(Conjugator.forms("먹다", "동사", List.of(), Conjugator.Style.PLAIN, false), "感叹形"));
+        assertEquals("듣던", select(Conjugator.forms("듣다", "동사", List.of(), Conjugator.Style.PLAIN, false), "定语形 · 回想"));
     }
 
     @Test public void hasoseoUsesArchaicEndingsWithRegularAndIrregularStems() {
@@ -483,6 +503,30 @@ public final class CoreTest {
 
     private static String select(List<Conjugator.Form> forms, String label) {
         return forms.stream().filter(f -> f.label().equals(label)).findFirst().get().text();
+    }
+
+    @Test public void dictionaryOriginMarkersDoNotLeakIntoCandidates() {
+        for (String marker : List.of("▼", "▲", "◀", "▶", "△", "▽", "◁", "▷", "←", "↑", "→", "↓")) {
+            assertEquals("white shirt", candidate("와이셔츠", marker + "white shirt" + marker).origin());
+            assertEquals("漢字", candidate("한자", marker + "漢字" + marker).origin());
+        }
+        assertEquals("white shirt", candidate("와이셔츠", "▼\u00a0white shirt").origin());
+        assertEquals("𠀀字", candidate("한자", "▼𠀀字").origin());
+        assertEquals("金", candidate("금", "▼金").origin());
+        assertEquals(Origin.variants("공부하다", "工夫하다"), Origin.variants("공부하다", "▼工夫하다"));
+        assertEquals(2, Origin.variants("한자", "▼漢字/韓字▲").size());
+        for (String spelling : List.of("café", "cafe\u0301", "ＡＢＣ", "Œuvre", "ß", "C++", "C#", "AT&T",
+                "rock ’n’ roll", "Wi-Fi", "A/B", "A→B", "тройка")) {
+            assertEquals(spelling, candidate("테스트", "▼" + spelling + "▲").origin());
+        }
+        for (String spelling : List.of("café", "café", "ＡＢＣ", "Œuvre", "C++", "C#", "AT&T")) {
+            var aligned = Origin.variants("테스트문화", "▼" + spelling + "文化▲");
+            assertEquals(spelling, aligned.get(0).get(0).spelling());
+            assertEquals("文化", aligned.get(0).get(1).spelling());
+        }
+        assertTrue(Origin.variants("한자", "▼▲").isEmpty());
+        assertTrue(Origin.variants("한자", "▼漢").isEmpty());
+        assertTrue(Origin.variants("한자", "▼<漢字>").isEmpty());
     }
 
     private static Candidate candidate(String word, String raw) {

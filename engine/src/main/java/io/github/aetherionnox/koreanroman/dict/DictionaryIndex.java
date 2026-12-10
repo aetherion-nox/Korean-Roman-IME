@@ -60,7 +60,7 @@ final class DictionaryIndex implements AutoCloseable {
                   String pos, String homonym, String target,
                   List<String> forms, List<DictionarySources.Sense> meanings) {}
 
-    static final int VERSION = 1;
+    static final int VERSION = 2;
     private static final int MAX_MATCHES = 32;
     private final SQLiteDatabase db;
     private final boolean hasComponents;
