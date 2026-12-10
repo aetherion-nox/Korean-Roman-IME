@@ -53,6 +53,25 @@ public static class NativeQA {
     }
     public static void Event(byte vk, byte scan, bool up) { keybd_event(vk, scan, up ? 2U : 0U, UIntPtr.Zero); }
     public static string Title(IntPtr hwnd) { var s = new StringBuilder(255); GetWindowText(hwnd, s, s.Capacity); return s.ToString(); }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct Gui { public int cbSize; public int flags; public IntPtr active, focus, capture, menuOwner, moveSize, caret; public Rect caretRect; }
+    [DllImport("user32")] public static extern bool GetGUIThreadInfo(uint id, ref Gui info);
+    [DllImport("user32", CharSet=CharSet.Unicode)] public static extern int GetClassName(IntPtr h, StringBuilder s, int n);
+    [DllImport("user32")] public static extern bool EnumChildWindows(IntPtr h, EnumChild proc, IntPtr data);
+    public delegate bool EnumChild(IntPtr h, IntPtr data);
+    [DllImport("user32")] public static extern IntPtr SendMessage(IntPtr h, uint message, IntPtr w, IntPtr l);
+    public static string ClassName(IntPtr h) { var s = new StringBuilder(256); GetClassName(h,s,s.Capacity); return s.ToString(); }
+    public static IntPtr Focused() { var info = new Gui(); info.cbSize = Marshal.SizeOf(typeof(Gui)); return GetGUIThreadInfo(0,ref info)?info.focus:IntPtr.Zero; }
+    public static IntPtr Editor(IntPtr parent) {
+        IntPtr result=IntPtr.Zero;
+        EnumChildWindows(parent,delegate(IntPtr child, IntPtr data) {
+            if (IsWindowVisible(child) && ClassName(child)=="Scintilla") { result=child; return false; }
+            return true;
+        },IntPtr.Zero);
+        return result;
+    }
+    public static long Length(IntPtr editor) { return SendMessage(editor,2183,IntPtr.Zero,IntPtr.Zero).ToInt64(); }
+    public static void Copy(IntPtr editor) { SendMessage(editor,2013,IntPtr.Zero,IntPtr.Zero); SendMessage(editor,2178,IntPtr.Zero,IntPtr.Zero); }
 }
 '@
 function Pump([int]$ms) {
@@ -82,16 +101,39 @@ try {
     $null = [NativeQA]::SetForegroundWindow($h)
     Pump 600
     if ([NativeQA]::GetForegroundWindow() -ne $h) { throw 'Notepad++ focus not verified' }
+    $editor = [NativeQA]::Editor($h)
+    if ($editor -eq [IntPtr]::Zero) { throw 'No visible Scintilla editor in Notepad++' }
+    $rect = New-Object 'NativeQA+Rect'
+    if (![NativeQA]::GetWindowRect($editor,[ref]$rect)) { throw 'Editor bounds unavailable' }
+    $null = [NativeQA]::SetCursorPos($rect.Left + [Math]::Min(80, [int](($rect.Right-$rect.Left)/2)), $rect.Top + [Math]::Min(40, [int](($rect.Bottom-$rect.Top)/2)))
+    [NativeQA]::mouse_event(2,0,0,0,[UIntPtr]::Zero)
+    [NativeQA]::mouse_event(4,0,0,0,[UIntPtr]::Zero)
+    Pump 500
+    if ([NativeQA]::Focused() -ne $editor) { throw ('Scintilla did not receive keyboard focus; focused=' + [NativeQA]::ClassName([NativeQA]::Focused())) }
+    # Verify the selected control can actually receive ordinary editing commands
+    # before enabling the IME, independently of clipboard result assertions.
+    Set-Clipboard -Value 'ime-focus-check'
+    [NativeQA]::Event(17,0,$false); Tap 86; [NativeQA]::Event(17,0,$true)
+    Pump 300
+    if ([NativeQA]::Length($editor) -ne 15) { throw 'Test control did not receive ordinary paste; cannot assess IME' }
+    [NativeQA]::Event(17,0,$false); Tap 65; [NativeQA]::Event(17,0,$true); Tap 8
+    Pump 200
+    if ([NativeQA]::Length($editor) -ne 0) { throw 'Test control did not clear' }
     $null = [NativeQA]::LoadKeyboardLayout('00000412', 1)
-    Write-Host ('Notepad++ profile activation: 0x{0:X8}' -f [NativeQA]::Activate())
+    $activation = [NativeQA]::Activate()
+    Write-Host ('Notepad++ profile activation: 0x{0:X8}' -f $activation)
+    if ($activation -ne 0) { throw 'TSF activation failed' }
     Pump 1400
+    [uint32]$editorPid = 0
+    $editorThread = [NativeQA]::GetWindowThreadProcessId($editor,[ref]$editorPid)
+    Write-Host ('Editor keyboard layout: 0x{0:X}; focus class {1}' -f ([NativeQA]::GetKeyboardLayout($editorThread)).ToInt64(), [NativeQA]::ClassName([NativeQA]::Focused()))
     $results = @()
     foreach ($word in @('a','hanguk')) {
         Tap 27
         [NativeQA]::Event(17,0,$false); Tap 65; [NativeQA]::Event(17,0,$true); Tap 8
         Type-Roman $word
         Pump 2400
-        if ([NativeQA]::GetForegroundWindow() -ne $h) { throw 'Notepad++ lost focus' }
+        if ([NativeQA]::GetForegroundWindow() -ne $h -or [NativeQA]::Focused() -ne $editor) { throw 'Notepad++ lost editor focus' }
         $visible = [NativeQA]::VisibleCandidate() -ne [IntPtr]::Zero
         $bounds = New-Object 'NativeQA+Rect'
         if ([NativeQA]::GetWindowRect($h,[ref]$bounds)) {
@@ -101,13 +143,23 @@ try {
         }
         $digit = if ($word -eq 'a') { 49 } else { 51 }
         Tap $digit; Pump 500
+        $committedLength = [NativeQA]::Length($editor)
         Set-Clipboard -Value '__IME_QA_EMPTY__'
-        [NativeQA]::Event(17,0,$false); Tap 65; Tap 67; [NativeQA]::Event(17,0,$true)
+        # Read the real document via Scintilla's select/copy commands.
+        # All actual composition and selection keystrokes still go through Windows.
+        [NativeQA]::Copy($editor)
         Pump 250
         $actual = Get-Clipboard -Raw
         $expected = if ($word -eq 'a') { [string][char]0xC544 } else { 'hanguk' }
-        $results += [ordered]@{host='Notepad++';raw=$word;visible_panel=$visible;committed=$actual;expected=$expected}
+        $results += [ordered]@{host='Notepad++';raw=$word;visible_panel=$visible;document_bytes=$committedLength;committed=$actual;expected=$expected}
     }
     $results | ConvertTo-Json -Depth 4 | Tee-Object -FilePath 'out/screens/notepadplus-result.json'
     foreach ($r in $results) { if (!$r.visible_panel -or $r.committed -ne $r.expected) { throw "Notepad++ candidate/commit regression for $($r.raw)" } }
-} finally { if (!$p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue } }
+} finally {
+    $trace = Join-Path $env:TEMP ("KoreanRomanIME-tsf-" + $p.Id + ".log")
+    if (Test-Path $trace) {
+        Get-Content $trace -Encoding Unicode | Select-Object -Last 120 | Write-Host
+        Copy-Item $trace 'out/screens/notepadplus-tsf.log' -Force
+    } else { Write-Host 'No opt-in TSF trace from Notepad++ process (DLL might not have activated, or log unavailable)' }
+    if (!$p.HasExited) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
+}

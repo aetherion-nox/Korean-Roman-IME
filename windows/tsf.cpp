@@ -140,6 +140,19 @@ void traceEdit(bool enabled, const wchar_t* event, HRESULT result) {
     std::swprintf(line, 160, L"KoreanRomanIME TSF: %ls (HRESULT 0x%08lX)\n", event,
         static_cast<unsigned long>(result));
     OutputDebugStringW(line);
+    // Opt-in diagnostics contain event names and HRESULTs only, never typed text.
+    wchar_t temporary[MAX_PATH]{}, path[MAX_PATH]{};
+    const DWORD count = GetTempPathW(MAX_PATH, temporary);
+    if (count == 0 || count >= MAX_PATH) return;
+    const int n = std::swprintf(path, MAX_PATH, L"%lsKoreanRomanIME-tsf-%lu.log", temporary,
+        static_cast<unsigned long>(GetCurrentProcessId()));
+    if (n <= 0 || n >= MAX_PATH) return;
+    HANDLE file = CreateFileW(path, FILE_APPEND_DATA, FILE_SHARE_READ | FILE_SHARE_WRITE,
+        nullptr, OPEN_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (file == INVALID_HANDLE_VALUE) return;
+    DWORD written = 0;
+    WriteFile(file, line, static_cast<DWORD>(std::wcslen(line) * sizeof(wchar_t)), &written, nullptr);
+    CloseHandle(file);
 }
 
 #ifdef KOREAN_ROMAN_PIME_IO
@@ -1443,7 +1456,10 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
             return;
         }
         needsRender = !replace(rendered, false);
-        if (!needsRender || uiLess || immersive || messageOnly) showCandidates();
+        // A host that temporarily declines a preedit lock must not also hide
+        // the independent candidate UI. Obtain an anchor from the focused view.
+        if (!hasAnchor) fallbackAnchor(context.get());
+        showCandidates();
         SetTimer(window, RefreshTimer, 150, nullptr);
         if (!partial && !menuReply && deferredMenu) openMenu(std::exchange(deferredMenu, 0));
     }
@@ -1491,7 +1507,7 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
             }
             return S_OK;
         });
-        if (popupOnly && !hasAnchor) fallbackAnchor(context.get());
+        if (!hasAnchor) fallbackAnchor(context.get());
         refreshPreferences();
         if (wasAnchored != hasAnchor || wasAway != caretAway || !EqualRect(&oldAnchor, &anchor)
             || oldFontSize != shortcuts.fontSize || (hasAnchor && !caretAway && !candidateElement && !IsWindowVisible(window)))
@@ -2315,6 +2331,7 @@ public:
         if (!eaten) return E_POINTER;
         try {
             if (!shiftKey(key)) shiftTap = false;
+            if (manager && input.empty() && !shiftHeld) syncMode();
             *eaten = wants(target, key, flags);
             if (tsfTrace && !tracedKeyTest && !modifierKey(key)) {
                 tracedKeyTest = true;
@@ -2328,6 +2345,8 @@ public:
         if (!eaten) return E_POINTER;
         *eaten = FALSE;
         try {
+            // Hosts can deliver OnKeyDown without a preceding OnTestKeyDown.
+            if (manager && input.empty() && !shiftHeld) syncMode();
             if (wants(target, key, flags)) *eaten = process(target, key, flags);
             else if (!input.empty() && !modifierKey(key) && !caretAway
                     && !(menu && (key == VK_LEFT || key == VK_RIGHT || key == VK_UP || key == VK_DOWN))

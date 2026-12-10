@@ -111,11 +111,14 @@ jobs:
         if: always() && steps.install-qa.outcome == 'success'
         shell: pwsh
         run: |
+          New-Item -ItemType Directory -Force "$env:LOCALAPPDATA/KoreanRomanIME" | Out-Null
+          New-Item -ItemType File -Force "$env:LOCALAPPDATA/KoreanRomanIME/tsf-trace.enabled" | Out-Null
           choco install notepadplusplus --yes --no-progress
           if ($LASTEXITCODE -ne 0) { throw 'Could not install Notepad++' }
           powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File "qa/windows-pime-notepadplus.ps1"
           if ($LASTEXITCODE -ne 0) { throw 'Notepad++ compatibility probe failed' }
       - name: Gate all three desktop surfaces
+        if: always() && steps.install-qa.outcome == 'success'
         shell: pwsh
         run: |
           python qa/check-windows-ime-beta.py
