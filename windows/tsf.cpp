@@ -688,7 +688,9 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
     bool uiLess = false, immersive = false, messageOnly = false;
     bool bandWindow = false;
     DWORD windowBand = 0;
-    bool detachedPreedit = false;
+    Com<ITfContext> declinedInlineContext;
+    bool startingInline = false, endedWhileStarting = false;
+    std::wstring inlineWritten;
     Com<ITfRange> detachedSelection;
     bool detachedHasAcp = false;
     LONG detachedAcpStart = 0;
@@ -915,7 +917,7 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
         if (SUCCEEDED(view->GetScreenExt(&bounds)) && bounds.left < bounds.right && bounds.top < bounds.bottom) {
             // Detached chat preedit has no native caret in some Qt text stores.
             // Use the lower edge only when the text range itself has no layout.
-            const LONG y = detachedPreedit ? bounds.bottom - 1 : bounds.top;
+            const LONG y = popupOnly ? bounds.bottom - 1 : bounds.top;
             anchor = {bounds.left + (bounds.right - bounds.left) / 4, y,
                       bounds.left + (bounds.right - bounds.left) / 4, y + 1};
             hasAnchor = true;
@@ -935,7 +937,7 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
         };
         auto usable = [&](const RECT& bounds) {
             const bool inlineDesktop = composition && !uiLess && !immersive && !messageOnly
-                && !detachedPreedit && !popupOnly;
+                && !popupOnly;
             return ime::usableCandidateAnchor(bounds.right - bounds.left, bounds.bottom - bounds.top,
                 haveScreen ? screen.right - screen.left : 0,
                 haveScreen ? screen.bottom - screen.top : 0, inlineDesktop);
@@ -1051,10 +1053,9 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
         if (text.empty()) return S_OK;
         const bool matched = selectionMatches(target, cookie, anchor, hasAcp, acpStart, acpLength);
         if (!matched) {
-            // Qt may fail range compares even when the caret did not move. Prefer the
-            // live selection over aborting, so Hangul can still enter the composer.
-            traceEdit(trace, L"detached selection mismatch; insert at current caret", S_FALSE);
-            return insertAtSelection(target, cookie, text);
+            // Never move a pending commit to a different caret.
+            traceEdit(trace, L"detached selection mismatch; cancel stale commit", E_ABORT);
+            return E_ABORT;
         }
         Com<ITfRange> range;
         HRESULT result = anchor->Clone(range.put());
@@ -1104,6 +1105,81 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
         return S_OK;
     }
 
+    bool focusedContext(ITfContext* target) const {
+        Com<ITfDocumentMgr> doc;
+        Com<ITfContext> top;
+        return foreground && manager && target && SUCCEEDED(manager->GetFocus(doc.put())) && doc
+            && SUCCEEDED(doc->GetTop(top.put())) && sameContext(top.get(), target);
+    }
+
+    HRESULT captureDetached(TfEditCookie cookie) {
+        detachedSelection = {};
+        detachedHasAcp = false;
+        detachedAcpStart = detachedAcpLength = 0;
+        if (!context) return E_FAIL;
+        TF_SELECTION selected{};
+        ULONG count = 0;
+        const auto status = context->GetSelection(cookie, TF_DEFAULT_SELECTION, 1, &selected, &count);
+        Com<ITfRange> range;
+        *range.put() = selected.range;
+        if (FAILED(status) || count != 1 || !range) return E_FAIL;
+        auto hr = range->Clone(detachedSelection.put());
+        if (FAILED(hr) || !detachedSelection) return E_FAIL;
+        Com<ITfRangeACP> acp;
+        if (SUCCEEDED(detachedSelection.as(acp))
+            && SUCCEEDED(acp->GetExtent(&detachedAcpStart, &detachedAcpLength))) detachedHasAcp = true;
+        popupOnly = true;
+        position(cookie, detachedSelection.get());
+        return S_OK;
+    }
+
+    bool beginPreedit() {
+        if (!context || blocked(context.get(), tsfTrace)) return false;
+        if (sameContext(context.get(), declinedInlineContext.get())) {
+            return SUCCEEDED(edit(context.get(), TF_ES_READ, [&](TfEditCookie cookie) { return captureDetached(cookie); }));
+        }
+        // Start with an empty composition, not the raw Latin key. A text store
+        // may immediately end an inline composition; in that case the draft
+        // is still entirely ours and there is no stray Latin text to retract.
+        auto target = context;
+        startingInline = true;
+        endedWhileStarting = false;
+        const HRESULT hr = edit(target.get(), TF_ES_READWRITE, [&](TfEditCookie cookie) {
+            Com<ITfInsertAtSelection> insert;
+            Com<ITfContextComposition> owner;
+            Com<ITfRange> range;
+            if (FAILED(target.as(insert)) || FAILED(target.as(owner))) return E_FAIL;
+            HRESULT result = insert->InsertTextAtSelection(cookie, TF_IAS_QUERYONLY, nullptr, 0, range.put());
+            if (FAILED(result) || !range) return E_FAIL;
+            BOOL empty = FALSE;
+            if (FAILED(range->IsEmpty(cookie, &empty)) || !empty) {
+                // Keep selected document text intact until an explicit commit.
+                return captureDetached(cookie);
+            }
+            Com<ITfComposition> started;
+            result = owner->StartComposition(cookie, range.get(), this, started.put());
+            traceEdit(tsfTrace, L"StartComposition probe", result);
+            if (FAILED(result) || !started || endedWhileStarting) {
+                declinedInlineContext = target;
+                return captureDetached(cookie);
+            }
+            composition = std::move(started);
+            // libIME2/PIME resets the selection immediately after starting a
+            // composition; do the same before attempting any preedit write.
+            TF_SELECTION selected{};
+            selected.range = range.get();
+            selected.style.ase = TF_AE_NONE;
+            target->SetSelection(cookie, 1, &selected);
+            if (composition && context) position(cookie, range.get());
+            return S_OK;
+        });
+        startingInline = false;
+        if (SUCCEEDED(hr) && (composition || popupOnly)) return true;
+        if (!context || !sameContext(context.get(), target.get())) return false;
+        const HRESULT captured = edit(target.get(), TF_ES_READ, [&](TfEditCookie cookie) { return captureDetached(cookie); });
+        return SUCCEEDED(captured);
+    }
+
     HRESULT updateText(TfEditCookie cookie, const std::wstring& text, bool finish) {
         if (popupOnly) {
             if (!finish) return S_OK;
@@ -1118,8 +1194,11 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
                 position(cookie, range.get());
                 return S_OK;
             }
-            result = range->SetText(cookie, 0, text.data(), static_cast<LONG>(text.size()));
+            if (!finish) inlineWritten = text;
+            result = range->SetText(cookie, finish ? 0 : TF_ST_CORRECTION, text.data(), static_cast<LONG>(text.size()));
             if (FAILED(result)) return result;
+            if (!context) return E_ABORT;
+            if (!finish && popupOnly) return S_OK;
         } else {
             if (text.empty()) return S_OK;
             Com<ITfInsertAtSelection> insert;
@@ -1127,35 +1206,9 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
             if (FAILED(result)) return result;
             result = insert->InsertTextAtSelection(cookie, TF_IAS_QUERYONLY, nullptr, 0, range.put());
             if (FAILED(result)) return result;
-            if (!finish) {
-                Com<ITfContextComposition> owner;
-                Com<ITfComposition> started;
-                result = context.as(owner);
-                if (SUCCEEDED(result))
-                    result = owner->StartComposition(cookie, range.get(), this, started.put());
-                traceEdit(tsfTrace, L"StartComposition", result);
-                if (FAILED(result) || !started) {
-                    // This text store accepts insertion but declines inline
-                    // compositions. Keep preedit in our popup and commit through TSF.
-                    popupOnly = true;
-                    position(cookie, range.get());
-                    return S_OK;
-                }
-                result = started->GetRange(range.put());
-                if (FAILED(result)) {
-                    started->EndComposition(cookie);
-                    return result;
-                }
-                result = range->SetText(cookie, 0, text.data(), static_cast<LONG>(text.size()));
-                if (FAILED(result)) {
-                    started->EndComposition(cookie);
-                    return result;
-                }
-                composition = std::move(started);
-            } else {
-                result = range->SetText(cookie, 0, text.data(), static_cast<LONG>(text.size()));
-                if (FAILED(result)) return result;
-            }
+            if (!finish) return E_ABORT; // Preedit must first pass beginPreedit().
+            result = range->SetText(cookie, 0, text.data(), static_cast<LONG>(text.size()));
+            if (FAILED(result)) return result;
         }
         Com<ITfRange> caret;
         if (SUCCEEDED(range->Clone(caret.put())) && SUCCEEDED(caret->Collapse(cookie, TF_ANCHOR_END))) {
@@ -1164,7 +1217,7 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
             selected.style.ase = TF_AE_NONE;
             context->SetSelection(cookie, 1, &selected);
         }
-        if (!finish) position(cookie, range.get());
+        if (!finish && context && !popupOnly) position(cookie, range.get());
         if (finish && composition) {
             auto active = std::move(composition);
             traceEdit(tsfTrace, L"EndComposition", active->EndComposition(cookie));
@@ -1182,6 +1235,7 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
         });
         traceEdit(tsfTrace, finish ? L"sync commit" : L"sync preedit", result);
         if (SUCCEEDED(result)) return true;
+        if (!finish) return false; // timer retries on the owning thread; no stale async preedit writes
         auto failure = result == TF_E_SYNCHRONOUS ? ime::CommitFailure::SynchronousLockDenied
             : result == TS_E_NOLOCK ? ime::CommitFailure::NoLock
             : result == E_FAIL ? ime::CommitFailure::Unspecified : ime::CommitFailure::Other;
@@ -1266,6 +1320,7 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
         detachedSelection = {};
         detachedHasAcp = false;
         detachedAcpStart = detachedAcpLength = 0;
+        inlineWritten.clear();
         ++generation;
         ++*preeditEpoch;
         input.clear();
@@ -2086,39 +2141,12 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
                 if (next.empty()) return finish(L"");
             } else if (next.size() < 160) next += text;
             else return true;
-            // Establish the text store's composition once. Keep the last rendered
-            // Korean text on subsequent keystrokes until the broker responds.
-            if (!composition && !popupOnly && (detachedPreedit || !replace(next, false))) {
-                // Some custom text stores reject synchronous preedit or QUERYONLY.
-                // WeChat accepts preedit but immediately terminates the composition.
-                // In either case, keep the draft in the candidate UI and commit through TSF.
-                if (!target || blocked(target, tsfTrace)) { reset(); return false; }
-                if (detachedPreedit) {
-                    detachedHasAcp = false;
-                    detachedAcpStart = detachedAcpLength = 0;
-                    const auto captured = edit(target, TF_ES_READ, [&](TfEditCookie cookie) {
-                        TF_SELECTION selected{};
-                        ULONG count = 0;
-                        const auto status = target->GetSelection(cookie, TF_DEFAULT_SELECTION, 1, &selected, &count);
-                        Com<ITfRange> range;
-                        *range.put() = selected.range;
-                        if (FAILED(status) || count != 1 || !range) return E_FAIL;
-                        const HRESULT cloned = range->Clone(detachedSelection.put());
-                        if (FAILED(cloned) || !detachedSelection) return FAILED(cloned) ? cloned : E_FAIL;
-                        Com<ITfRangeACP> acp;
-                        if (SUCCEEDED(detachedSelection.as(acp))
-                            && SUCCEEDED(acp->GetExtent(&detachedAcpStart, &detachedAcpLength)))
-                            detachedHasAcp = true;
-                        position(cookie, detachedSelection.get());
-                        return cloned;
-                    });
-                    if (FAILED(captured) || !detachedSelection) { reset(); return false; }
-                }
-                popupOnly = true;
-                if (!hasAnchor) fallbackAnchor(target);
-            }
             input = next;
             rendered = next;
+            if (!composition && !popupOnly && !beginPreedit()) {
+                reset();
+                return false;
+            }
             refresh();
             return true;
         }
@@ -2212,13 +2240,6 @@ public:
         try {
             manager = Com<ITfThreadMgr>(owner);
             client = id;
-            std::wstring executable(32768, L'\0');
-            const DWORD length = GetModuleFileNameW(nullptr, executable.data(), static_cast<DWORD>(executable.size()));
-            if (length && length < executable.size()) {
-                executable.resize(length);
-                const std::wstring_view name(executable);
-                detachedPreedit = ime::requiresDetachedPreedit(name.substr(name.find_last_of(L"\\/") + 1));
-            }
             refreshPreferences();
             Com<ITfThreadMgrEx> extended;
             DWORD flags = 0;
@@ -2309,7 +2330,8 @@ public:
             functionSource->UnadviseSingleSink(client, __uuidof(ITfFunctionProvider));
             functionSource = {};
         }
-        uiLess = immersive = messageOnly = detachedPreedit = bandWindow = false;
+        uiLess = immersive = messageOnly = bandWindow = false;
+        declinedInlineContext = {};
         windowBand = 0;
         if (window) { DestroyWindow(window); window = nullptr; }
         releasePaintBuffer();
@@ -2399,6 +2421,7 @@ public:
         try {
             if (next != previous) {
                 Com<ITfContext> top;
+                if (declinedInlineContext && (!next || FAILED(next->GetTop(top.put())) || !sameContext(top.get(), declinedInlineContext.get()))) declinedInlineContext = {};
                 if (!context || !next || FAILED(next->GetTop(top.put())) || !sameContext(top.get(), context.get())) {
                     traceEdit(tsfTrace, L"focus context changed", S_OK);
                     if (context && (popupOnly || !finish(rendered))) reset();
@@ -2420,10 +2443,32 @@ public:
         }
         return S_OK;
     }
-    HRESULT STDMETHODCALLTYPE OnCompositionTerminated(TfEditCookie, ITfComposition* stopped) override {
-        if (composition.get() == stopped) {
-            traceEdit(tsfTrace, L"host ended composition", S_OK);
-            reset();
+    HRESULT STDMETHODCALLTYPE OnCompositionTerminated(TfEditCookie cookie, ITfComposition* stopped) override {
+        if (startingInline && !composition) { endedWhileStarting = true; return S_OK; }
+        if (composition.get() != stopped) return S_OK;
+        traceEdit(tsfTrace, L"host ended composition", S_OK);
+        auto active = std::move(composition);
+        auto target = context;
+        const bool sameFocus = focusedContext(target.get());
+        const bool wrote = !inlineWritten.empty();
+        if (sameFocus) declinedInlineContext = target;
+        ++*preeditEpoch;
+        Com<ITfRange> owned;
+        bool exact = false, atEnd = false;
+        if (sameFocus && wrote && SUCCEEDED(active->GetRange(owned.put())) && owned) {
+            exact = unchangedPreedit(owned.get(), cookie, inlineWritten, false);
+            atEnd = caretAtCompositionEnd(target.get(), cookie, owned.get(), false);
+        }
+        if (!ime::recoverForcedEnd(sameFocus, wrote, exact, atEnd)) { reset(); return S_OK; }
+        // Only remove a verified, still-owned preedit range. Never erase
+        // arbitrary surrounding text or replay a commit after focus moved.
+        if (wrote && FAILED(writeAtRange(target.get(), cookie, owned.get(), L""))) { reset(); return S_OK; }
+        inlineWritten.clear();
+        if (FAILED(captureDetached(cookie))) { reset(); return S_OK; }
+        traceEdit(tsfTrace, L"inline composition declined; detached preedit", S_OK);
+        if (!input.empty()) {
+            needsRender = false;
+            if (window) SetTimer(window, RefreshTimer, 100, nullptr);
         }
         return S_OK;
     }

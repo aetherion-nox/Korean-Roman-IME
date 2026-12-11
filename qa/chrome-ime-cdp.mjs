@@ -1,11 +1,14 @@
 const [port, cmd, input] = process.argv.slice(2);
 const endpoint = 'http://127.0.0.1:' + +port;
-let targets;
-for (let n = 0; n < 36; n++) {
-  try { targets = await (await fetch(endpoint+'/json/list')).json(); break; }
-  catch { await new Promise(r => setTimeout(r, 250)); }
+let target;
+for (let n = 0; n < 80; n++) {
+  try {
+    const targets = await (await fetch(endpoint+'/json/list')).json();
+    target = targets.find(t => t.type === 'page' && t.webSocketDebuggerUrl);
+    if (target) break;
+  } catch {}
+  await new Promise(r => setTimeout(r, 250));
 }
-const target = targets?.find(t=>t.type==='page');
 if (!target) throw Error('No Chrome tab');
 const ws = new WebSocket(target.webSocketDebuggerUrl);
 const ready = new Promise((res, rej) => {ws.onopen=res;ws.onerror=rej;});

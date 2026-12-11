@@ -32,9 +32,10 @@ int main() {
         if (!ime::samePreedit(false, true, host, reply)) { ++writes; host = reply; }
     }
     if (writes != 1) return 22;
-    if (!ime::requiresDetachedPreedit(L"Weixin.exe")) return 23;
-    if (!ime::requiresDetachedPreedit(L"WECHAT.EXE")) return 24;
-    if (ime::requiresDetachedPreedit(L"WeixinHelper.exe")) return 25;
-    if (ime::requiresDetachedPreedit(L"notepad.exe")) return 26;
+    if (!ime::recoverForcedEnd(true, false, false, false)) return 23;
+    if (!ime::recoverForcedEnd(true, true, true, true)) return 24;
+    if (ime::recoverForcedEnd(false, false, true, true)) return 25;
+    if (ime::recoverForcedEnd(true, true, false, true)) return 26;
+    if (ime::recoverForcedEnd(true, true, true, false)) return 27;
     return 0;
 }

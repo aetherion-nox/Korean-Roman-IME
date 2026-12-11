@@ -133,7 +133,7 @@ std::optional<Reply> Exchange(const std::filesystem::path& user, const Request& 
     if (legacy && version == "0.1.4" && features >= 4) return std::nullopt;
     Socket socket;
     if (socket.handle == INVALID_SOCKET) return std::nullopt;
-    const DWORD timeout = request.operation == 7 ? 9000 : 1400;
+    const DWORD timeout = request.operation == 7 ? 22000 : 1400;
     const char* setting = reinterpret_cast<const char*>(&timeout);
     setsockopt(socket.handle, SOL_SOCKET, SO_RCVTIMEO, setting, sizeof(timeout));
     setsockopt(socket.handle, SOL_SOCKET, SO_SNDTIMEO, setting, sizeof(timeout));

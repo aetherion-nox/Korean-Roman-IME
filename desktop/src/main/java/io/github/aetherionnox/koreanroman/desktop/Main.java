@@ -33,7 +33,7 @@ public final class Main {
         });
         SwingUtilities.invokeLater(show);
         try {
-            return show.get(8, TimeUnit.SECONDS);
+            return show.get(20, TimeUnit.SECONDS);
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
         } catch (ExecutionException | TimeoutException failure) {
