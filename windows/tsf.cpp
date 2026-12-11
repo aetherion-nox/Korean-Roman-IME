@@ -689,7 +689,7 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
     bool bandWindow = false;
     DWORD windowBand = 0;
     Com<ITfContext> declinedInlineContext;
-    bool startingInline = false, endedWhileStarting = false;
+    bool startingInline = false, endedWhileStarting = false, finishingInline = false;
     std::wstring inlineWritten;
     Com<ITfRange> detachedSelection;
     bool detachedHasAcp = false;
@@ -1194,9 +1194,15 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
                 position(cookie, range.get());
                 return S_OK;
             }
+            const auto previousInline = inlineWritten;
             if (!finish) inlineWritten = text;
+            finishingInline = finish;
             result = range->SetText(cookie, finish ? 0 : TF_ST_CORRECTION, text.data(), static_cast<LONG>(text.size()));
-            if (FAILED(result)) return result;
+            finishingInline = false;
+            if (FAILED(result)) {
+                if (composition && !finish) inlineWritten = previousInline;
+                return result;
+            }
             if (!context) return E_ABORT;
             if (!finish && popupOnly) return S_OK;
         } else {
@@ -2448,6 +2454,7 @@ public:
         if (composition.get() != stopped) return S_OK;
         traceEdit(tsfTrace, L"host ended composition", S_OK);
         auto active = std::move(composition);
+        if (finishingInline) return S_OK; // The explicit commit is already in progress.
         auto target = context;
         const bool sameFocus = focusedContext(target.get());
         const bool wrote = !inlineWritten.empty();
