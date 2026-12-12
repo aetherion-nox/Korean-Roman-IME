@@ -174,7 +174,8 @@ try {
         Type-Roman 'han'
         Pump 1500
         $typed = Cdp 'value'
-        Write-Host "CHROME CONTROL layout=$attempt <$typed>"
+        $panel = [NativeQA]::VisibleCandidate() -ne [IntPtr]::Zero
+        Write-Host "CHROME CONTROL layout=$attempt <$typed> panel=$panel"
         if ($typed -eq [string][char]0xD55C) { break }
         Switch-Layout
         Ensure-Foreground

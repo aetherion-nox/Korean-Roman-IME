@@ -1141,7 +1141,13 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
         const bool transient = SUCCEEDED(context->GetStatus(&status))
             && (status.dwStaticFlags & TS_SS_TRANSITORY) != 0;
         traceEdit(tsfTrace, L"text store static flags", static_cast<HRESULT>(status.dwStaticFlags));
-        if (transient || sameContext(context.get(), declinedInlineContext.get())) {
+        // A native child control can manage its own IMM buffer separately
+        // from the document. A top-level view may expose the same flag but
+        // still render preedit inline, so keep probing those views.
+        const HWND focused = GetFocus();
+        const bool childEditor = focused && (GetWindowLongPtrW(focused, GWL_STYLE) & WS_CHILD);
+        traceEdit(tsfTrace, L"focused child editor", childEditor ? S_OK : S_FALSE);
+        if ((transient && childEditor) || sameContext(context.get(), declinedInlineContext.get())) {
             return SUCCEEDED(edit(context.get(), TF_ES_READ, [&](TfEditCookie cookie) { return captureDetached(cookie); }));
         }
         // Start with an empty composition, not the raw Latin key. A text store
