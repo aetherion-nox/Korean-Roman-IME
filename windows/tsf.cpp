@@ -1135,7 +1135,13 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
 
     bool beginPreedit() {
         if (!context || blocked(context.get(), tsfTrace)) return false;
-        if (sameContext(context.get(), declinedInlineContext.get())) {
+        // IMM bridging can expose a transient TSF buffer. A successful
+        // StartComposition there need not survive the first preedit write.
+        TF_STATUS status{};
+        const bool transient = SUCCEEDED(context->GetStatus(&status))
+            && (status.dwStaticFlags & TS_SS_TRANSITORY) != 0;
+        traceEdit(tsfTrace, L"text store static flags", static_cast<HRESULT>(status.dwStaticFlags));
+        if (transient || sameContext(context.get(), declinedInlineContext.get())) {
             return SUCCEEDED(edit(context.get(), TF_ES_READ, [&](TfEditCookie cookie) { return captureDetached(cookie); }));
         }
         // Start with an empty composition, not the raw Latin key. A text store
