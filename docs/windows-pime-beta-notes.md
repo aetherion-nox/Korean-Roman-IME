@@ -1,9 +1,9 @@
-# Windows 1.2.2-beta.1 — PIME I/O experiment
+# Windows 1.2.2-beta.2 — PIME TextService
 
-Experimental Windows-only build based on Windows 1.2.1. Retains the Korean Roman IME candidate UI, Java engine, dictionaries, settings, and shortcuts. Reuses selected libIME2 primitives from PIME for key events, edit sessions and event subscription; this is not a full replacement of the original TSF frontend. Improves fallback candidate anchoring and synchronizes mode at real key callbacks. Opt-in diagnostic traces contain event names and HRESULTs only.
+This Windows-only prerelease uses an adapted PIME libIME2 TextService for activation, focus and document tracking, keyboard dispatch, synchronous edit sessions, inline composition and termination. It tracks the focused text store and reuses the active key edit cookie. The adapter preserves deferred commits, selection validation and detached preedit for transitory child controls.
 
-The build is gated on native x64/x86 compilation, upgrade/uninstall, unit tests, actual WPF editor, Chrome, Windows Search and Notepad++ candidate/commit tests. WeChat has not been tested. This is a prerelease and compatibility is not guaranteed. Stable Windows 1.2.1 remains available.
+The original Korean Roman candidate UI, settings, shortcuts, Java engine and dictionaries remain in place. This installer does not require the PIME launcher, its language packs or its backend protocol.
 
-Includes the LGPL-2.1 license and corresponding native source archive for modification/relinking of libIME2; see `windows/third_party/libIME2/README.KoreanRomanIME.md` inside the archive. SHA-256 checksums are provided.
+Release checks cover x64 and x86 native builds, upgrading from 1.2.1, settings and uninstall, WPF, a Chrome webpage input, Windows Search and Notepad++. WeChat, Chrome's address bar and Explorer rename were not tested in this run. The Windows 1.2.1 stable release remains available.
 
-The inline preedit path now probes the focused text store without inserting a raw Roman letter and falls back according to the composition lifecycle, not executable names. Forced termination is recovered only in the still-focused context with a verified owned range or no text written. The restricted Windows Search IPC remains separately authorized by AppContainer identity; it is not used to select a composition strategy.
+The attached native source archive includes the modified libIME2 sources, rebuild instructions and LGPL license. SHA256SUMS.txt covers the installer, source archive and license.

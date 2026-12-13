@@ -94,6 +94,8 @@ public:
         return &p_;
     }
 
+    T* get() const noexcept { return p_; }
+
     T* operator-> () const {
         return p_;
     }

@@ -21,7 +21,7 @@ public:
 
     SinkAdvice(const SinkAdvice&) = delete;
 
-    SinkAdvice(SinkAdvice&& other) noexcept : source_{ other.source_ }, cookie_{ other.cookie_ } {
+    SinkAdvice(SinkAdvice&& other) noexcept : source_{ other.source_ }, cookie_{ other.cookie_ }, status_{ other.status_ } {
         other.source_ = nullptr;
         other.cookie_ = TF_INVALID_COOKIE;
     }
@@ -30,15 +30,23 @@ public:
         unadvise();
     }
 
-    SinkAdvice& operator = (SinkAdvice&& other) = default;
+    SinkAdvice& operator = (SinkAdvice&& other) noexcept {
+        if (this != &other) {
+            unadvise();
+            source_ = std::move(other.source_);
+            cookie_ = std::exchange(other.cookie_, TF_INVALID_COOKIE);
+            status_ = std::exchange(other.status_, E_FAIL);
+        }
+        return *this;
+    }
 
     HRESULT status() const noexcept { return status_; }
 
     void unadvise() {
         if (source_ && cookie_ != TF_INVALID_COOKIE) {
-            (source_->UnadviseSink)(cookie_);
-            source_ = nullptr;
-            cookie_ = TF_INVALID_COOKIE;
+            auto source = std::move(source_);
+            const DWORD old = std::exchange(cookie_, TF_INVALID_COOKIE);
+            source->UnadviseSink(old);
         }
     }
 

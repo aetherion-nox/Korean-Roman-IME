@@ -8,9 +8,10 @@ if(NOT WIN32)
 endif()
 
 add_library(KoreanRomanTIP SHARED tsf.cpp broker.cpp tip.def)
-option(KOREAN_ROMAN_PIME_IO "Use the PIME libIME2 experimental native I/O primitives" ON)
+option(KOREAN_ROMAN_PIME_IO "Use the PIME libIME2 native TextService lifecycle" ON)
 if(KOREAN_ROMAN_PIME_IO)
     add_library(KoreanRomanPimeIO STATIC
+        third_party/libIME2/src/TextService.cpp
         third_party/libIME2/src/EditSession.cpp
         third_party/libIME2/src/KeyEvent.cpp)
     target_include_directories(KoreanRomanPimeIO PUBLIC third_party/libIME2/src)
@@ -108,6 +109,9 @@ endif()
 
 add_executable(KoreanRomanKeyTest key-test.cpp)
 target_compile_features(KoreanRomanKeyTest PRIVATE cxx_std_20)
+if(KOREAN_ROMAN_PIME_IO)
+    target_compile_definitions(KoreanRomanKeyTest PRIVATE KOREAN_ROMAN_PIME_IO)
+endif()
 target_link_libraries(KoreanRomanKeyTest PRIVATE ole32 user32)
 if(MINGW)
     target_link_options(KoreanRomanKeyTest PRIVATE -municode)

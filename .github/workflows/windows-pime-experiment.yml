@@ -1,4 +1,4 @@
-name: Windows 1.2.2 beta.1 PIME I/O verified prerelease
+name: Windows 1.2.2 beta.2 PIME I/O verified prerelease
 
 on:
   push:
@@ -38,7 +38,7 @@ jobs:
         run: |
           $version = (Get-Content windows/VERSION -Raw).Trim()
           $display = (Get-Content windows/DISPLAY_VERSION -Raw).Trim()
-          if ($version -ne '1.2.2' -or $display -ne '1.2.2-beta.1') { throw 'Invalid Windows beta version' }
+          if ($version -ne '1.2.2' -or $display -ne '1.2.2-beta.2') { throw 'Invalid Windows beta version' }
           "version=$version" >> $env:GITHUB_OUTPUT
           "display_version=$display" >> $env:GITHUB_OUTPUT
       - name: Generate Windows icon from Android vector
@@ -49,10 +49,13 @@ jobs:
         run: |
           cmake -S windows -B out/native -A x64 -DKOREAN_ROMAN_PIME_IO=ON
           cmake --build out/native --config Release
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           ctest --test-dir out/native -C Release --output-on-failure
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           cmake --install out/native --config Release --prefix out/bin
           cmake -S windows -B out/native32 -A Win32 -DKOREAN_ROMAN_PIME_IO=ON
           cmake --build out/native32 --config Release --target KoreanRomanTIP KoreanRomanKeyTest KoreanRomanPimeIOTest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           out/native32/Release/KoreanRomanPimeIOTest.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Fetch the same dictionary sources used by Android
@@ -176,10 +179,10 @@ jobs:
           VERSION: ${{ needs.windows.outputs.display_version }}
         run: |
           set -euo pipefail
-          test "$VERSION" = 1.2.2-beta.1
+          test "$VERSION" = 1.2.2-beta.2
           cd dist
           file="Korean-Roman-IME-Windows-v$VERSION-x64-Setup.exe"
           source="Korean-Roman-IME-Windows-v$VERSION-native-source.zip"
           sha256sum "$file" > "$file.sha256"
           sha256sum "$file" "$source" libIME2-LICENSE.txt > SHA256SUMS.txt
-          gh release create "windows-v$VERSION" "$file" "$file.sha256" "$source" libIME2-LICENSE.txt SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "Windows v$VERSION (PIME I/O experiment)" --notes-file ../docs/windows-pime-beta-notes.md
+          gh release create "windows-v$VERSION" "$file" "$file.sha256" "$source" libIME2-LICENSE.txt SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --prerelease --latest=false --title "Windows v$VERSION (PIME TextService)" --notes-file ../docs/windows-pime-beta-notes.md

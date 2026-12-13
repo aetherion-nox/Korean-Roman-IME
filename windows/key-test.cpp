@@ -16,6 +16,19 @@ int wmain(int argc, wchar_t** argv) {
     factory->Release();
     if (FAILED(created)) return 4;
 
+#ifdef KOREAN_ROMAN_PIME_IO
+    // Verify the packaged TIP exposes the new PIME lifecycle on both architectures.
+    ITfTextEditSink* edits = nullptr;
+    ITfActiveLanguageProfileNotifySink* profiles = nullptr;
+    ITfCompartmentEventSink* modes = nullptr;
+    if (FAILED(sink->QueryInterface(IID_PPV_ARGS(&edits))) ||
+        FAILED(sink->QueryInterface(IID_PPV_ARGS(&profiles))) ||
+        FAILED(sink->QueryInterface(IID_PPV_ARGS(&modes)))) return 6;
+    edits->Release();
+    profiles->Release();
+    modes->Release();
+    std::puts("PIME TextService edit, profile and compartment sinks available.");
+#endif
     auto wants = [&](WPARAM key) {
         BOOL eaten = FALSE;
         return SUCCEEDED(sink->OnTestKeyDown(nullptr, key, 0, &eaten)) && eaten;

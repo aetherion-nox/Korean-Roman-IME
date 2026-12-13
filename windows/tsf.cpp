@@ -21,6 +21,7 @@
 #include "tsf-commit-policy.h"
 #ifdef KOREAN_ROMAN_PIME_IO
 #include "pime-io.h"
+#include "TextService.h"
 #endif
 #ifdef KOREAN_ROMAN_SEARCH_RPC
 #include "search-rpc.h"
@@ -44,6 +45,7 @@ constexpr GUID ProfileId{0x171d3698, 0x0eb7, 0x4a4e, {0xbd,0x62,0xca,0x66,0x51,0
 constexpr LANGID Korean = MAKELANGID(LANG_KOREAN, SUBLANG_KOREAN);
 constexpr wchar_t DisplayName[] = L"Korean Roman IME";
 constexpr wchar_t WindowClass[] = L"KoreanRomanIME.Candidates.cffd653c";
+constexpr UINT SelectionOutsideMessage = WM_APP + 72;
 constexpr UINT ResponseMessage = WM_APP + 1, PanelDpiMessage = WM_APP + 3, CandidateActionMessage = WM_APP + 4;
 constexpr UINT_PTR RefreshTimer = 1, ModeTimer = 2;
 constexpr GUID SharedModeId{0x82e8181c, 0xd36a, 0x49da, {0xaf,0x44,0x03,0xc2,0xcb,0x68,0x1d,0x9f}};
@@ -670,8 +672,12 @@ public:
     }
 };
 
+#ifdef KOREAN_ROMAN_PIME_IO
+class TextService final : public Ime::TextService,
+#else
 class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink,
                           public ITfThreadMgrEventSink, public ITfCompositionSink,
+#endif
                           public ITfFunctionProvider, public ITfFnSearchCandidateProvider,
                           public ITfFnConfigure {
     std::atomic<ULONG> references{1};
@@ -697,11 +703,9 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
     LONG detachedAcpLength = 0;
     bool modeRegistered = false;
     Com<ITfContext> context;
-    Com<ITfComposition> composition;
     TfClientId client = 0;
-#ifdef KOREAN_ROMAN_PIME_IO
-    std::unique_ptr<Ime::SinkAdvice> threadAdvice;
-#else
+#ifndef KOREAN_ROMAN_PIME_IO
+    Com<ITfComposition> composition;
     DWORD threadSink = TF_INVALID_COOKIE;
 #endif
     HWND window = nullptr;
@@ -744,6 +748,11 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
     template<class Action>
     HRESULT edit(ITfContext* target, DWORD flags, Action&& action) {
         if (!target || client == 0) return E_FAIL;
+#ifdef KOREAN_ROMAN_PIME_IO
+        // The PIME key callback already owns the edit lock on this context.
+        if (keySession_ && sameContext(target, keySession_->context()))
+            return action(keySession_->editCookie());
+#endif
         Edit* session = new (std::nothrow) Edit(target, objects, std::forward<Action>(action));
         if (!session) return E_OUTOFMEMORY;
         HRESULT result = E_FAIL;
@@ -1168,6 +1177,15 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
                 // Keep selected document text intact until an explicit commit.
                 return captureDetached(cookie);
             }
+#ifdef KOREAN_ROMAN_PIME_IO
+            result = startComposition(target.get(), cookie, range.get());
+            traceEdit(tsfTrace, L"PIME StartComposition", result);
+            if (FAILED(result) || !composition || endedWhileStarting) {
+                composition = nullptr;
+                declinedInlineContext = target;
+                return captureDetached(cookie);
+            }
+#else
             Com<ITfComposition> started;
             result = owner->StartComposition(cookie, range.get(), this, started.put());
             traceEdit(tsfTrace, L"StartComposition probe", result);
@@ -1182,6 +1200,7 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
             selected.range = range.get();
             selected.style.ase = TF_AE_NONE;
             target->SetSelection(cookie, 1, &selected);
+#endif
             if (composition && context) position(cookie, range.get());
             return S_OK;
         });
@@ -1209,7 +1228,11 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
             const auto previousInline = inlineWritten;
             if (!finish) inlineWritten = text;
             finishingInline = finish;
+#ifdef KOREAN_ROMAN_PIME_IO
+            result = setCompositionString(cookie, range.get(), text.data(), static_cast<LONG>(text.size()), finish);
+#else
             result = range->SetText(cookie, finish ? 0 : TF_ST_CORRECTION, text.data(), static_cast<LONG>(text.size()));
+#endif
             finishingInline = false;
             if (FAILED(result)) {
                 if (composition && !finish) inlineWritten = previousInline;
@@ -1237,8 +1260,12 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
         }
         if (!finish && context && !popupOnly) position(cookie, range.get());
         if (finish && composition) {
+#ifdef KOREAN_ROMAN_PIME_IO
+            traceEdit(tsfTrace, L"PIME EndComposition", endComposition(cookie));
+#else
             auto active = std::move(composition);
             traceEdit(tsfTrace, L"EndComposition", active->EndComposition(cookie));
+#endif
         }
         return S_OK;
     }
@@ -1351,7 +1378,7 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
         styles.clear();
         suffix.clear();
         context = {};
-        composition = {};
+        composition = decltype(composition){};
         pendingCommit = awaiting = menu = hasAnchor = needsRender = popupOnly = updatingInput = false;
         selection = 0;
         deferredPage = 0;
@@ -1909,6 +1936,22 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
             case PanelDpiMessage: service->showCandidates(); return 0;
             case WM_LBUTTONUP: service->chooseMouse(GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam), false); return 0;
             case WM_RBUTTONUP: service->chooseMouse(GET_X_LPARAM(lparam), GET_Y_LPARAM(lparam), true); return 0;
+#ifdef KOREAN_ROMAN_PIME_IO
+            case SelectionOutsideMessage:
+                if (service->generation == wparam && service->composition && service->context &&
+                    service->focusedContext(service->context.get())) {
+                    service->edit(service->context.get(), TF_ES_READWRITE, [&](TfEditCookie cookie) {
+                        Com<ITfRange> range;
+                        if (service->composition && SUCCEEDED(service->composition->GetRange(range.put()))
+                            && range && !caretAtCompositionEnd(service->context.get(), cookie, range.get(), true)) {
+                            // End the draft without moving the user's new selection.
+                            if (SUCCEEDED(service->endComposition(cookie))) service->reset();
+                        }
+                        return S_OK;
+                    });
+                }
+                return 0;
+#endif
             case WM_TIMER:
                 if (wparam == ModeTimer) service->syncMode();
                 else if (wparam == RefreshTimer) service->tick();
@@ -2176,7 +2219,11 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
     }
 
 public:
-    TextService() { ++objects; }
+    TextService()
+#ifdef KOREAN_ROMAN_PIME_IO
+        : Ime::TextService(ServiceId)
+#endif
+    { ++objects; }
     ~TextService() {
         worker.stop();
         if (window) DestroyWindow(window);
@@ -2194,6 +2241,11 @@ public:
         else if (iid == __uuidof(ITfKeyEventSink)) *result = static_cast<ITfKeyEventSink*>(this);
         else if (iid == __uuidof(ITfThreadMgrEventSink)) *result = static_cast<ITfThreadMgrEventSink*>(this);
         else if (iid == __uuidof(ITfCompositionSink)) *result = static_cast<ITfCompositionSink*>(this);
+#ifdef KOREAN_ROMAN_PIME_IO
+        else if (iid == __uuidof(ITfTextEditSink)) *result = static_cast<ITfTextEditSink*>(this);
+        else if (iid == __uuidof(ITfCompartmentEventSink)) *result = static_cast<ITfCompartmentEventSink*>(this);
+        else if (iid == __uuidof(ITfActiveLanguageProfileNotifySink)) *result = static_cast<ITfActiveLanguageProfileNotifySink*>(this);
+#endif
         else if (iid == __uuidof(ITfFunctionProvider)) *result = static_cast<ITfFunctionProvider*>(this);
         else if (iid == __uuidof(ITfFnConfigure))
             *result = static_cast<ITfFnConfigure*>(this);
@@ -2254,6 +2306,17 @@ public:
     }
     HRESULT STDMETHODCALLTYPE SetResult(BSTR, BSTR, BSTR) override { return S_OK; }
 
+#ifdef KOREAN_ROMAN_PIME_IO
+    HRESULT onActivate(ITfThreadMgr* owner, TfClientId id, DWORD flags) override {
+        try {
+            manager = Com<ITfThreadMgr>(owner);
+            client = id;
+            foreground = true;
+            refreshPreferences();
+            uiLess = (flags & TF_TMF_UIELEMENTENABLEDONLY) != 0;
+            immersive = (flags & TF_TMF_IMMERSIVEMODE) != 0;
+            traceEdit(tsfTrace, L"PIME TextService activation", static_cast<HRESULT>(flags));
+#else
     HRESULT STDMETHODCALLTYPE Activate(ITfThreadMgr* owner, TfClientId id) override {
         try {
             manager = Com<ITfThreadMgr>(owner);
@@ -2266,6 +2329,7 @@ public:
                 immersive = (flags & TF_TMF_IMMERSIVEMODE) != 0;
                 traceEdit(tsfTrace, L"thread activation flags", static_cast<HRESULT>(flags));
             }
+#endif
             manager.as(uiManager);
             if (!ensureCandidateClass()) {
                 const HRESULT hr = HRESULT_FROM_WIN32(GetLastError());
@@ -2296,23 +2360,17 @@ public:
                 Deactivate();
                 return FAILED(hr) ? hr : E_FAIL;
             }
+#ifndef KOREAN_ROMAN_PIME_IO
             Com<ITfKeystrokeMgr> keys;
             Com<ITfSource> events;
             HRESULT result = manager.as(keys);
             if (SUCCEEDED(result)) result = manager.as(events);
             if (SUCCEEDED(result)) result = keys->AdviseKeyEventSink(client, this, TRUE);
-#ifdef KOREAN_ROMAN_PIME_IO
-            if (SUCCEEDED(result)) {
-                threadAdvice = std::make_unique<Ime::SinkAdvice>(events.get(), __uuidof(ITfThreadMgrEventSink),
-                    static_cast<ITfThreadMgrEventSink*>(this));
-                result = threadAdvice->status();
-            }
-#else
             if (SUCCEEDED(result)) result = events->AdviseSink(__uuidof(ITfThreadMgrEventSink),
                     static_cast<ITfThreadMgrEventSink*>(this), &threadSink);
-#endif
             traceEdit(tsfTrace, L"activate and subscribe to TSF", result);
             if (FAILED(result)) { Deactivate(); return result; }
+#endif
             if (SUCCEEDED(manager.as(functionSource)) &&
                 FAILED(functionSource->AdviseSingleSink(client, __uuidof(ITfFunctionProvider),
                     static_cast<ITfFunctionProvider*>(this)))) functionSource = {};
@@ -2323,6 +2381,9 @@ public:
         } catch (...) { Deactivate(); return E_FAIL; }
     }
 
+#ifdef KOREAN_ROMAN_PIME_IO
+    void onDeactivate() override {
+#else
     HRESULT STDMETHODCALLTYPE ActivateEx(ITfThreadMgr* owner, TfClientId id, DWORD flags) override {
         uiLess = (flags & TF_TMF_UIELEMENTENABLEDONLY) != 0;
         immersive = (flags & TF_TMF_IMMERSIVEMODE) != 0;
@@ -2331,6 +2392,7 @@ public:
     }
 
     HRESULT STDMETHODCALLTYPE Deactivate() override {
+#endif
         try { if (context) finish(rendered); } catch (...) { }
         ++*focusEpoch;
         reset();
@@ -2353,16 +2415,55 @@ public:
         windowBand = 0;
         if (window) { DestroyWindow(window); window = nullptr; }
         releasePaintBuffer();
+#ifndef KOREAN_ROMAN_PIME_IO
         Com<ITfKeystrokeMgr> keys;
         if (SUCCEEDED(manager.as(keys))) keys->UnadviseKeyEventSink(client);
-#ifdef KOREAN_ROMAN_PIME_IO
-        threadAdvice.reset();
-#else
         Com<ITfSource> events;
         if (threadSink != TF_INVALID_COOKIE && SUCCEEDED(manager.as(events))) events->UnadviseSink(threadSink);
         threadSink = TF_INVALID_COOKIE;
 #endif
         manager = {};
+#ifdef KOREAN_ROMAN_PIME_IO
+        client = 0;
+    }
+    bool filterKeyDown(ITfContext* target, const Ime::KeyEvent& event) override {
+        if (!shiftKey(event.keyCode())) shiftTap = false;
+        if (manager && input.empty() && !shiftHeld) syncMode();
+        return wants(target, event.keyCode(), event.lParam());
+    }
+    bool onKeyDown(ITfContext* target, const Ime::KeyEvent& event) override {
+        if (tsfTrace && !tracedKeyDown && !modifierKey(event.keyCode())) {
+            tracedKeyDown = true;
+            traceEdit(true, L"PIME key dispatch", keySession_ ? S_OK : S_FALSE);
+        }
+        return process(target, event.keyCode(), event.lParam());
+    }
+    void onUnhandledKey(const Ime::KeyEvent& event) override {
+        const WPARAM key = event.keyCode();
+        if (!input.empty() && !modifierKey(key) && !caretAway
+            && !(menu && (key == VK_LEFT || key == VK_RIGHT || key == VK_UP || key == VK_DOWN))
+            && (commandModified() || key == VK_LEFT || key == VK_RIGHT
+                || key == VK_HOME || key == VK_END || key == VK_DELETE)) finish(rendered);
+    }
+    bool filterKeyUp(const Ime::KeyEvent& event) override {
+        return shiftKey(event.keyCode()) && shiftHeld;
+    }
+    bool onKeyUp(const Ime::KeyEvent&) override {
+        const bool toggle = shiftTap && !commandModified();
+        shiftHeld = shiftTap = false;
+        if (toggle) toggleEnglish();
+        return false;
+    }
+    void onKeyboardStatusChanged() override {
+        if (modeItem) modeItem->notify();
+    }
+    void onSelectionOutside(ITfContext* target) override {
+        // OnEndEdit is read-only. Recheck focus and caret after the lock is released.
+        if (window && context && sameContext(context.get(), target))
+            PostMessageW(window, SelectionOutsideMessage, generation, 0);
+    }
+    void onSetFocus(bool foreground) override {
+#else
         client = 0;
         return S_OK;
     }
@@ -2420,6 +2521,7 @@ public:
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE OnSetFocus(BOOL foreground) override {
+#endif
         this->foreground = foreground != FALSE;
         tracedKeyTest = tracedKeyDown = tracedBrokerFailure = false;
         if (!this->foreground) {
@@ -2433,9 +2535,14 @@ public:
             publishConversionMode();
             if (!input.empty()) showCandidates();
         }
+#ifdef KOREAN_ROMAN_PIME_IO
+    }
+    void onDocumentFocus(ITfDocumentMgr* next, ITfDocumentMgr* previous) override {
+#else
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE OnSetFocus(ITfDocumentMgr* next, ITfDocumentMgr* previous) override {
+#endif
         try {
             if (next != previous) {
                 Com<ITfContext> top;
@@ -2449,19 +2556,29 @@ public:
             syncMode();
             publishConversionMode();
         } catch (...) { reset(); }
+#ifdef KOREAN_ROMAN_PIME_IO
+    }
+    void onPopContext(ITfContext* popped) override {
+#else
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE OnInitDocumentMgr(ITfDocumentMgr*) override { return S_OK; }
     HRESULT STDMETHODCALLTYPE OnUninitDocumentMgr(ITfDocumentMgr*) override { return S_OK; }
     HRESULT STDMETHODCALLTYPE OnPushContext(ITfContext*) override { return S_OK; }
     HRESULT STDMETHODCALLTYPE OnPopContext(ITfContext* popped) override {
+#endif
         if (context && sameContext(context.get(), popped)) {
             ++*focusEpoch;
             reset();
         }
+#ifdef KOREAN_ROMAN_PIME_IO
+    }
+    HRESULT onCompositionTerminated(TfEditCookie cookie, ITfComposition* stopped) override {
+#else
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE OnCompositionTerminated(TfEditCookie cookie, ITfComposition* stopped) override {
+#endif
         if (startingInline && !composition) { endedWhileStarting = true; return S_OK; }
         if (composition.get() != stopped) return S_OK;
         traceEdit(tsfTrace, L"host ended composition", S_OK);
