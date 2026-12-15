@@ -90,7 +90,7 @@ function Type-Roman([string]$value) {
 
 $enabled = [NativeQA]::InstallLayoutOrTip('0412:{F0303CA7-DA96-4EB2-AAE9-9AAD5B668009}{171D3698-0EB7-4A4E-BD62-CA665106AC94}', 0)
 $null = [NativeQA]::SetProcessDPIAware()
-$folder = Join-Path $env:TEMP ("ImeQa-" + [guid]::NewGuid().ToString('N'))
+$folder = Join-Path ([Environment]::GetFolderPath("MyDocuments")) ("ImeQa-" + [guid]::NewGuid().ToString('N'))
 $null = New-Item -Type Directory -Path $folder
 $file = Join-Path $folder 'draft.txt'
 [IO.File]::WriteAllText($file, 'ime-rename-fixture')
@@ -161,23 +161,34 @@ function Read-Field {
 }
 try {
     $shell = New-Object -ComObject Shell.Application
+    if (![NativeQA]::FindWindow('Shell_TrayWnd',$null).ToInt64()) { Start-Process explorer.exe; Pump 3500 }
+    $leaf = Split-Path $folder -Leaf
     Start-Process explorer.exe -ArgumentList "/select,`"$file`""
     for ($i=0; $i -lt 60; $i++) {
         Pump 300
+        if ($i -eq 20) { $shell.Open($folder) }
+        $native = [NativeQA]::FindWindow('CabinetWClass',$leaf)
+        if ($native -ne [IntPtr]::Zero) { $script:h = $native; break }
         $script:explorer = @($shell.Windows()) | Where-Object {
-            try { $_.Document.Folder.Self.Path -eq $folder } catch { $false }
+            try { (Split-Path $_.Document.Folder.Self.Path -Leaf) -eq $leaf } catch { $false }
         } | Select-Object -First 1
         if ($script:explorer) { break }
     }
-    if (!$script:explorer) { throw 'Explorer desktop unavailable or fixture window not found' }
-    $script:h = [IntPtr]($script:explorer.HWND)
+    if ($script:explorer) { $script:h = [IntPtr]($script:explorer.HWND) }
+    if ($script:h -eq [IntPtr]::Zero) {
+        Get-Process explorer | Format-List Id,MainWindowTitle,SessionId
+        Capture 'fixture-failure'
+        throw 'Explorer desktop unavailable or fixture window not found'
+    }
     $null = [NativeQA]::SetForegroundWindow($script:h)
     Pump 700
     $null = [NativeQA]::LoadKeyboardLayout('00000412',1)
     if ([NativeQA]::Activate() -ne 0) { throw 'Could not activate the Korean Roman IME profile' }
     Pump 1200
-    $item = $script:explorer.Document.Folder.ParseName('draft.txt')
-    $script:explorer.Document.SelectItem($item, 29)
+    if ($script:explorer) {
+        $item = $script:explorer.Document.Folder.ParseName('draft.txt')
+        $script:explorer.Document.SelectItem($item, 29)
+    } else { Tap 36 }
     Pump 500
     Require-Focus
     Tap 113
