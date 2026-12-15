@@ -1,9 +1,11 @@
-# Windows 1.2.2-beta.2 — PIME TextService
+# Windows 1.2.2-beta.3 — PIME TextService
 
-This Windows-only prerelease uses an adapted PIME libIME2 TextService for activation, focus and document tracking, keyboard dispatch, synchronous edit sessions, inline composition and termination. It tracks the focused text store and reuses the active key edit cookie. The adapter preserves deferred commits, selection validation and detached preedit for transitory child controls.
+This Windows prerelease improves selection handling for temporary editors, including file rename. It queries the insertion range when a text store cannot return the selection and keeps the entire selected name intact until a candidate is committed. A temporary read failure no longer counts as a caret move.
 
-The original Korean Roman candidate UI, settings, shortcuts, Java engine and dictionaries remain in place. This installer does not require the PIME launcher, its language packs or its backend protocol.
+Candidate popups can recover after focus changes or occlusion. Replacing the popup now preserves pending engine replies. No executable-name rules were added. The Korean Roman UI, keyboard shortcuts, dictionaries and engine are unchanged.
 
-Release checks cover x64 and x86 native builds, upgrading from 1.2.1, settings and uninstall, WPF, a Chrome webpage input, Windows Search and Notepad++. WeChat, Chrome's address bar and Explorer rename were not tested in this run. The Windows 1.2.1 stable release remains available.
+The installer checks both 32-bit and 64-bit registrations before retiring the previous files. If an old DLL remains in use, reopen affected apps. For File Explorer, save your work and sign out and back in to refresh the session. The installer does not force-close programs.
 
-The attached native source archive includes the modified libIME2 sources, rebuild instructions and LGPL license. SHA256SUMS.txt covers the installer, source archive and license.
+Release checks include locked-DLL upgrades from 1.2.1 and 1.2.2-beta.2, desktop editor, Chrome webpage input, Windows Search, Notepad++, Explorer rename and folder search on the CI desktop. WeChat and the Chrome address bar were not tested here. Different Windows builds may behave differently.
+
+The native source archive includes modified libIME2 sources, rebuild instructions and the LGPL license. See SHA256SUMS.txt for checksums.

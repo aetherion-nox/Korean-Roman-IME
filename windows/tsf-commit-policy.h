@@ -2,6 +2,16 @@
 #include <string_view>
 
 namespace ime {
+// A temporary read failure is not proof that the caret moved. Never write
+// until a fresh read positively identifies the original selection.
+enum class SelectionState { Unknown, Same, Moved };
+constexpr SelectionState matchSelection(bool knownAcp, long original, long length,
+        long start, long size, bool compared, long left, long right) {
+    if (knownAcp) return original == start && length == size ? SelectionState::Same : SelectionState::Moved;
+    if (!compared) return SelectionState::Unknown;
+    return left == 0 && right == 0 ? SelectionState::Same : SelectionState::Moved;
+}
+
 // The text store, not the executable name, decides whether inline preedit
 // is viable. A forced end in the still-focused editor is recoverable only
 // if we have not written text, or own and can safely retract that exact text.

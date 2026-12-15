@@ -25,6 +25,7 @@ Var Payload
 Var Previous
 Var PreviousRoot
 Var PreviousProfile
+!define TIP_KEY "SOFTWARE\Classes\CLSID\{F0303CA7-DA96-4EB2-AAE9-9AAD5B668009}\InprocServer32"
 RequestExecutionLevel admin
 SetCompressor /SOLID lzma
 VIProductVersion "${VERSION}.0"
@@ -76,9 +77,31 @@ Section "Korean Roman IME"
     ExecWait '"$Previous\KoreanRomanSettings.exe" --stop'
   ${EndIf}
   ${DisableX64FSRedirection}
+  ClearErrors
+  StrCpy $0 1
   ExecWait '"$WINDIR\SysWOW64\regsvr32.exe" /s "$Payload\x86\KoreanRomanTIP.dll"' $0
+  ${If} ${Errors}
+    StrCpy $0 1
+  ${EndIf}
   ${If} $0 == 0
+    ClearErrors
     ExecWait '"$SYSDIR\regsvr32.exe" /s "$Payload\KoreanRomanTIP.dll"' $0
+    ${If} ${Errors}
+      StrCpy $0 1
+    ${EndIf}
+  ${EndIf}
+  ; Verify both COM views before switching the broker or retiring old files.
+  ${If} $0 == 0
+    SetRegView 32
+    ReadRegStr $2 HKLM "${TIP_KEY}" ""
+    SetRegView 64
+    ReadRegStr $3 HKLM "${TIP_KEY}" ""
+    ${If} $2 != "$Payload\x86\KoreanRomanTIP.dll"
+    ${OrIf} $3 != "$Payload\KoreanRomanTIP.dll"
+      DetailPrint "Registration verification failed. Restoring the previous input method."
+      StrCpy $0 1
+      ExecWait '"$SYSDIR\regsvr32.exe" /u /s "$Payload\KoreanRomanTIP.dll"'
+    ${EndIf}
   ${EndIf}
   ${If} $0 != 0
     ExecWait '"$WINDIR\SysWOW64\regsvr32.exe" /u /s "$Payload\x86\KoreanRomanTIP.dll"'
@@ -100,7 +123,7 @@ Section "Korean Roman IME"
   ${EnableX64FSRedirection}
   ${If} $0 != 0
     SetErrorLevel $0
-    Abort "Windows failed to register the input method (regsvr32 returned $0)."
+    Abort "Windows failed to register or verify the input method (error $0)."
   ${EndIf}
   WriteRegStr HKLM "Software\KoreanRomanIME" "InstallDir" "$INSTDIR"
   WriteRegStr HKLM "Software\KoreanRomanIME" "PayloadDir" "$Payload"
@@ -126,6 +149,18 @@ Section "Korean Roman IME"
   ${AndIf} $Previous != $PreviousRoot
   ${AndIf} $Previous != $Payload
     RMDir /r /REBOOTOK "$Previous"
+  ${EndIf}
+  ; A loaded DLL cannot be replaced in another process. Avoid terminating
+  ; applications or forcing a session restart. Silent upgrades expose the result.
+  WriteRegDWORD HKLM "Software\KoreanRomanIME" "PreviousTipStillPresent" 0
+  ${If} $Previous != ""
+    ${If} ${FileExists} "$Previous\KoreanRomanTIP.dll"
+    ${OrIf} ${FileExists} "$Previous\x86\KoreanRomanTIP.dll"
+      WriteRegDWORD HKLM "Software\KoreanRomanIME" "PreviousTipStillPresent" 1
+      DetailPrint "Previous TIP still in use. Reopen affected apps or sign out and back in."
+      IfSilent +2
+      MessageBox MB_OK|MB_ICONINFORMATION "Upgrade installed. Some apps may still be using the previous input method. Reopen affected apps. For File Explorer, save your work and sign out and back in."
+    ${EndIf}
   ${EndIf}
 SectionEnd
 

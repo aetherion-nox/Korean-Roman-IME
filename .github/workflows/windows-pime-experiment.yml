@@ -1,4 +1,4 @@
-name: Windows 1.2.2 beta.2 PIME I/O verified prerelease
+name: Windows 1.2.2 beta.3 PIME I/O verified prerelease
 
 on:
   push:
@@ -38,7 +38,7 @@ jobs:
         run: |
           $version = (Get-Content windows/VERSION -Raw).Trim()
           $display = (Get-Content windows/DISPLAY_VERSION -Raw).Trim()
-          if ($version -ne '1.2.2' -or $display -ne '1.2.2-beta.2') { throw 'Invalid Windows beta version' }
+          if ($version -ne '1.2.2' -or $display -ne '1.2.2-beta.3') { throw 'Invalid Windows beta version' }
           "version=$version" >> $env:GITHUB_OUTPUT
           "display_version=$display" >> $env:GITHUB_OUTPUT
       - name: Generate Windows icon from Android vector
@@ -81,6 +81,16 @@ jobs:
             throw 'Previous installer integrity check failed'
           }
           windows/verify-registration.ps1 -Installer out/Korean-Roman-IME-Windows-x64-Setup.exe -PreviousInstaller $previous -KeyTest out/native/Release/KoreanRomanKeyTest.exe -KeyTest32 out/native32/Release/KoreanRomanKeyTest.exe
+      - name: Verify same-version upgrade from the previous PIME beta
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $file = 'Korean-Roman-IME-Windows-v1.2.2-beta.2-x64-Setup.exe'
+          gh release download windows-v1.2.2-beta.2 --pattern $file --pattern "$file.sha256" --dir out
+          if ($LASTEXITCODE -ne 0) { throw 'Could not download beta.2' }
+          $expected = ((Get-Content "out/$file.sha256" -Raw) -split '\s+')[0]
+          if ($expected -notmatch '^[a-f0-9]{64}$' -or (Get-FileHash "out/$file").Hash -ne $expected) { throw 'beta.2 checksum mismatch' }
+          windows/verify-registration.ps1 -Installer out/Korean-Roman-IME-Windows-x64-Setup.exe -PreviousInstaller "out/$file" -KeyTest out/native/Release/KoreanRomanKeyTest.exe -KeyTest32 out/native32/Release/KoreanRomanKeyTest.exe
       - name: Install the packaged release candidate for real desktop tests
         id: install-qa
         shell: pwsh
@@ -123,7 +133,12 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw 'Could not install Notepad++' }
           powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File "qa/windows-pime-notepadplus.ps1"
           if ($LASTEXITCODE -ne 0) { throw 'Notepad++ compatibility probe failed' }
-      - name: Gate all three desktop surfaces
+      - name: Verify Explorer rename and folder search in Hangul and Jamo modes
+        if: always() && steps.install-qa.outcome == 'success'
+        run: |
+          powershell.exe -NoProfile -STA -ExecutionPolicy Bypass -File "qa/windows-ime-explorer.ps1"
+          if ($LASTEXITCODE -ne 0) { throw 'Explorer input check failed' }
+      - name: Gate editor, Chrome and Windows Search
         if: always() && steps.install-qa.outcome == 'success'
         shell: pwsh
         run: |
@@ -179,7 +194,7 @@ jobs:
           VERSION: ${{ needs.windows.outputs.display_version }}
         run: |
           set -euo pipefail
-          test "$VERSION" = 1.2.2-beta.2
+          test "$VERSION" = 1.2.2-beta.3
           cd dist
           file="Korean-Roman-IME-Windows-v$VERSION-x64-Setup.exe"
           source="Korean-Roman-IME-Windows-v$VERSION-native-source.zip"

@@ -35,6 +35,7 @@ try {
     Install-Silently $Installer
     $app = Get-ItemProperty $location
     if ($install -and $install -ne $app.InstallDir) { throw 'Upgrade changed the installation directory' }
+    if ($lock -and $app.PreviousTipStillPresent -ne 1) { throw 'Upgrade missed locked previous DLL' }
     $install = $app.InstallDir
     $payload = $app.PayloadDir
     $dll = "$payload\KoreanRomanTIP.dll"

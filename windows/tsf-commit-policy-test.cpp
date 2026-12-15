@@ -37,5 +37,12 @@ int main() {
     if (ime::recoverForcedEnd(false, false, true, true)) return 25;
     if (ime::recoverForcedEnd(true, true, false, true)) return 26;
     if (ime::recoverForcedEnd(true, true, true, false)) return 27;
+    using ime::SelectionState;
+    using ime::matchSelection;
+    if (matchSelection(true, 0, 6, 0, 6, false, 0, 0) != SelectionState::Same) return 28;
+    if (matchSelection(true, 0, 6, 0, 0, true, 0, 0) != SelectionState::Moved) return 29;
+    if (matchSelection(false, 0, 0, 0, 0, false, 0, 0) != SelectionState::Unknown) return 30;
+    if (matchSelection(false, 0, 0, 0, 0, true, 0, 1) != SelectionState::Moved) return 31;
+    if (matchSelection(false, 0, 0, 0, 0, true, 0, 0) != SelectionState::Same) return 32;
     return 0;
 }

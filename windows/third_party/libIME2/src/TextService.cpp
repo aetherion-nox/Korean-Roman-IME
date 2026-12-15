@@ -124,6 +124,9 @@ void TextService::refreshContext() {
     if (threadMgr_ && !stopping_) {
         threadMgr_->GetFocus(&doc);
         updateTextEditSink(doc);
+        // The top context can change without a document focus notification
+        // (for example when a temporary in-place editor appears).
+        if (doc) onDocumentFocus(doc, doc);
     }
 }
 STDMETHODIMP TextService::OnInitDocumentMgr(ITfDocumentMgr*) { return S_OK; }

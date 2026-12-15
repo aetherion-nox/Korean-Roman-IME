@@ -192,6 +192,13 @@ struct Worker {
     std::optional<Request> pending;
     std::optional<std::pair<Request, std::optional<Reply>>> answer;
     std::jthread thread;
+    HWND replyWindow = nullptr; // protected by mutex while the worker is running
+
+    void retarget(HWND next) {
+        std::scoped_lock lock(mutex);
+        replyWindow = next;
+        if (answer) PostMessageW(replyWindow, ResponseMessage, 0, 0);
+    }
 #ifdef KOREAN_ROMAN_SEARCH_RPC
     bool restrictedSearch = false;
 #endif
@@ -200,7 +207,8 @@ struct Worker {
 #ifdef KOREAN_ROMAN_SEARCH_RPC
         restrictedSearch = search::isSearchPackage();
 #endif
-        thread = std::jthread([this, window](std::stop_token stop) {
+        replyWindow = window;
+        thread = std::jthread([this](std::stop_token stop) {
             const auto query = [&](const Request& request) {
                 if (stop.stop_requested()) return std::optional<Reply>{};
 #ifdef KOREAN_ROMAN_SEARCH_RPC
@@ -222,11 +230,9 @@ struct Worker {
                     std::optional<Reply> composed;
                     try { composed = query(immediate); } catch (...) { }
                     if (composed && !stop.stop_requested()) {
-                        {
-                            std::scoped_lock lock(mutex);
-                            answer.emplace(std::move(immediate), std::move(composed));
-                        }
-                        PostMessageW(window, ResponseMessage, 0, 0);
+                        std::scoped_lock lock(mutex);
+                        answer.emplace(std::move(immediate), std::move(composed));
+                        PostMessageW(replyWindow, ResponseMessage, 0, 0);
                     }
                     std::scoped_lock lock(mutex);
                     if (pending) continue;
@@ -237,8 +243,8 @@ struct Worker {
                 {
                     std::scoped_lock lock(mutex);
                     answer.emplace(std::move(request), std::move(reply));
+                    PostMessageW(replyWindow, ResponseMessage, 0, 0);
                 }
-                PostMessageW(window, ResponseMessage, 0, 0);
             }
         });
     }
@@ -736,6 +742,7 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
     bool fastCandidates = false;
     std::wstring suffix;
     RECT anchor{};
+    unsigned popupRetries = 0;
     bool hasAnchor = false;
     int rowHeight = 36, panelHeader = 0, panelFooter = 0;
     HFONT candidateFont = nullptr;
@@ -935,7 +942,7 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
 
     void position(TfEditCookie cookie, ITfRange* range) {
         Com<ITfContextView> view;
-        if (FAILED(context->GetActiveView(view.put()))) return;
+        if (FAILED(context->GetActiveView(view.put())) || !view) return;
 
         RECT screen{};
         const bool haveScreen = SUCCEEDED(view->GetScreenExt(&screen))
@@ -1033,26 +1040,30 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
             std::wstring_view(current).substr(0, read), text);
     }
 
-    static bool selectionMatches(ITfContext* target, TfEditCookie cookie, ITfRange* anchor,
-                                 bool hasAcp = false, LONG expectedAcpStart = 0, LONG expectedAcpLength = 0) {
-        if (!anchor) return true;
-        TF_SELECTION selection{};
+    static HRESULT readSelection(ITfContext* target, TfEditCookie cookie, Com<ITfRange>& range) {
+        TF_SELECTION selected{};
         ULONG count = 0;
-        const auto status = target->GetSelection(cookie, TF_DEFAULT_SELECTION, 1, &selection, &count);
+        HRESULT hr = target->GetSelection(cookie, TF_DEFAULT_SELECTION, 1, &selected, &count);
+        *range.put() = selected.range;
+        if (SUCCEEDED(hr) && count == 1 && range) return S_OK;
+        // Some transient text stores expose only the insertion range.
+        // Query it without replacing the user's current selection.
+        Com<ITfInsertAtSelection> insert;
+        if (FAILED(target->QueryInterface(__uuidof(ITfInsertAtSelection), reinterpret_cast<void**>(insert.put())))) return E_FAIL;
+        hr = insert->InsertTextAtSelection(cookie, TF_IAS_QUERYONLY, nullptr, 0, range.put());
+        return FAILED(hr) ? hr : range ? S_OK : E_FAIL;
+    }
+
+    static ime::SelectionState selectionState(ITfContext* target, TfEditCookie cookie, ITfRange* anchor,
+                                 bool hasAcp, LONG expectedAcpStart, LONG expectedAcpLength) {
         Com<ITfRange> current;
-        *current.put() = selection.range;
-        if (FAILED(status) || count != 1 || !current) return false;
-        LONG start = 0, end = 0;
-        if (SUCCEEDED(current->CompareStart(cookie, anchor, TF_ANCHOR_START, &start)) && start == 0 &&
-            SUCCEEDED(current->CompareEnd(cookie, anchor, TF_ANCHOR_END, &end)) && end == 0)
-            return true;
-        // Some Qt text stores compare poorly across retained range objects.
-        // Fall back to the ACP captured when detached preedit started.
-        if (!hasAcp) return false;
+        if (!anchor || FAILED(readSelection(target, cookie, current))) return ime::SelectionState::Unknown;
         Com<ITfRangeACP> acp;
-        LONG acpStart = 0, acpLength = 0;
-        return SUCCEEDED(current.as(acp)) && SUCCEEDED(acp->GetExtent(&acpStart, &acpLength))
-            && acpStart == expectedAcpStart && acpLength == expectedAcpLength;
+        LONG start = 0, length = 0, left = 0, right = 0;
+        const bool measured = hasAcp && SUCCEEDED(current.as(acp)) && SUCCEEDED(acp->GetExtent(&start, &length));
+        const bool compared = !measured && SUCCEEDED(current->CompareStart(cookie, anchor, TF_ANCHOR_START, &left))
+            && SUCCEEDED(current->CompareEnd(cookie, anchor, TF_ANCHOR_END, &right));
+        return ime::matchSelection(measured, expectedAcpStart, expectedAcpLength, start, length, compared, left, right);
     }
 
     static HRESULT commitDetached(ITfContext* target, TfEditCookie cookie, ITfRange* anchor,
@@ -1060,30 +1071,25 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
                                   bool trace) {
         if (!anchor) return insertAtSelection(target, cookie, text);
         if (text.empty()) return S_OK;
-        const bool matched = selectionMatches(target, cookie, anchor, hasAcp, acpStart, acpLength);
+        const bool matched = selectionState(target, cookie, anchor, hasAcp, acpStart, acpLength) == ime::SelectionState::Same;
         if (!matched) {
             // Never move a pending commit to a different caret.
             traceEdit(trace, L"detached selection mismatch; cancel stale commit", E_ABORT);
             return E_ABORT;
         }
+        // Replace the whole validated selection. Collapsing it before a
+        // fallback insertion would append the original file name to the result.
+        BOOL empty = FALSE;
+        const bool selected = hasAcp ? acpLength > 0 :
+            SUCCEEDED(anchor->IsEmpty(cookie, &empty)) && !empty;
         Com<ITfRange> range;
-        HRESULT result = anchor->Clone(range.put());
-        if (FAILED(result) || !range) return FAILED(result) ? result : E_FAIL;
-        if (hasAcp) {
-            Com<ITfRangeACP> acp;
-            if (SUCCEEDED(range.as(acp))) acp->SetExtent(acpStart, acpLength);
-        }
-        // Prefer SetText on the validated caret range. Some chat stores reject it
-        // for empty ranges, so restore the selection and try insertion next.
-        result = writeAtRange(target, cookie, range.get(), text);
+        if (selected || FAILED(anchor->Clone(range.put())) || !range)
+            return insertAtSelection(target, cookie, text);
+        const HRESULT result = writeAtRange(target, cookie, range.get(), text);
         if (SUCCEEDED(result)) return result;
         traceEdit(trace, L"detached SetText", result);
-        if (SUCCEEDED(range->Collapse(cookie, TF_ANCHOR_START))) {
-            TF_SELECTION selected{};
-            selected.range = range.get();
-            selected.style.ase = TF_AE_NONE;
-            target->SetSelection(cookie, 1, &selected);
-        }
+        if (selectionState(target, cookie, anchor, hasAcp, acpStart, acpLength) != ime::SelectionState::Same)
+            return result;
         const HRESULT inserted = insertAtSelection(target, cookie, text);
         traceEdit(trace, L"detached InsertTextAtSelection", inserted);
         return SUCCEEDED(inserted) ? inserted : result;
@@ -1114,11 +1120,15 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
         return S_OK;
     }
 
-    bool focusedContext(ITfContext* target) const {
+    bool topContext(ITfContext* target) const {
         Com<ITfDocumentMgr> doc;
         Com<ITfContext> top;
-        return foreground && manager && target && SUCCEEDED(manager->GetFocus(doc.put())) && doc
+        return manager && target && SUCCEEDED(manager->GetFocus(doc.put())) && doc
             && SUCCEEDED(doc->GetTop(top.put())) && sameContext(top.get(), target);
+    }
+
+    bool focusedContext(ITfContext* target) const {
+        return foreground && topContext(target);
     }
 
     HRESULT captureDetached(TfEditCookie cookie) {
@@ -1126,14 +1136,14 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
         detachedHasAcp = false;
         detachedAcpStart = detachedAcpLength = 0;
         if (!context) return E_FAIL;
-        TF_SELECTION selected{};
-        ULONG count = 0;
-        const auto status = context->GetSelection(cookie, TF_DEFAULT_SELECTION, 1, &selected, &count);
         Com<ITfRange> range;
-        *range.put() = selected.range;
-        if (FAILED(status) || count != 1 || !range) return E_FAIL;
-        auto hr = range->Clone(detachedSelection.put());
-        if (FAILED(hr) || !detachedSelection) return E_FAIL;
+        const HRESULT hr = readSelection(context.get(), cookie, range);
+        traceEdit(tsfTrace, L"capture detached selection", hr);
+        if (FAILED(hr)) return hr;
+        // GetSelection already transferred a reference. Retain it if this
+        // provider implements comparisons but not Clone.
+        if (FAILED(range->Clone(detachedSelection.put())) || !detachedSelection)
+            detachedSelection = std::move(range);
         Com<ITfRangeACP> acp;
         if (SUCCEEDED(detachedSelection.as(acp))
             && SUCCEEDED(acp->GetExtent(&detachedAcpStart, &detachedAcpLength))) detachedHasAcp = true;
@@ -1157,7 +1167,11 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
         const bool childEditor = focused && (GetWindowLongPtrW(focused, GWL_STYLE) & WS_CHILD);
         traceEdit(tsfTrace, L"focused child editor", childEditor ? S_OK : S_FALSE);
         if ((transient && childEditor) || sameContext(context.get(), declinedInlineContext.get())) {
-            return SUCCEEDED(edit(context.get(), TF_ES_READ, [&](TfEditCookie cookie) { return captureDetached(cookie); }));
+            const HRESULT captured = edit(context.get(), TF_ES_READ, [&](TfEditCookie cookie) { return captureDetached(cookie); });
+            if (SUCCEEDED(captured)) return true;
+            // A transitory control may only permit querying its insertion
+            // range inside a write session. Try that path before passing keys through.
+            if (!context) return false;
         }
         // Start with an empty composition, not the raw Latin key. A text store
         // may immediately end an inline composition; in that case the draft
@@ -1404,6 +1418,7 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
     }
 
     void refresh() {
+        popupRetries = 0;
         ++candidateActionRevision;
         if (candidateElement) candidateElement->pauseActions();
         ++*preeditEpoch;
@@ -1474,7 +1489,7 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
                 traceEdit(true, L"broker produced no matching reply", E_FAIL);
             }
             if (envelope->first.operation == 1 || envelope->first.operation == 8) {
-                if (!fastCandidates) {
+                if (!fastCandidates && candidateGeneration != generation) {
                     options.clear();
                     selection = 0;
                 } else if (deferredDigit >= 0 && deferredDigit < static_cast<int>(options.size())) {
@@ -1500,7 +1515,7 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
         }
         const size_t fixedCount = answer->composition == envelope->first.text ? 1 : 2;
         if (partial && answer->options.size() > fixedCount) fastCandidates = true;
-        if (partial && !fastCandidates && !options.empty()) {
+        if (partial && answer->options.empty() && !options.empty()) {
             rendered = std::move(answer->composition);
             needsRender = !replace(rendered, false);
             SetTimer(window, RefreshTimer, 150, nullptr);
@@ -1584,8 +1599,8 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
         if (detachedSelection) {
             bool moved = false;
             edit(context.get(), TF_ES_READ, [&](TfEditCookie cookie) {
-                moved = !selectionMatches(context.get(), cookie, detachedSelection.get(),
-                    detachedHasAcp, detachedAcpStart, detachedAcpLength);
+                moved = selectionState(context.get(), cookie, detachedSelection.get(),
+                    detachedHasAcp, detachedAcpStart, detachedAcpLength) == ime::SelectionState::Moved;
                 if (!moved) position(cookie, detachedSelection.get());
                 return S_OK;
             });
@@ -1609,8 +1624,11 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
         });
         if (!hasAnchor) fallbackAnchor(context.get());
         refreshPreferences();
+        const bool retryPopup = !caretAway && !messageOnly && !options.empty() && popupRetries < 4
+            && !panelOnScreen() && focusedContext(context.get()) && sameProcessOwner();
+        if (retryPopup) ++popupRetries;
         if (wasAnchored != hasAnchor || wasAway != caretAway || !EqualRect(&oldAnchor, &anchor)
-            || oldFontSize != shortcuts.fontSize || (hasAnchor && !caretAway && !candidateElement && !IsWindowVisible(window)))
+            || oldFontSize != shortcuts.fontSize || retryPopup)
             showCandidates();
     }
 
@@ -1676,7 +1694,7 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
         return created;
     }
 
-    void ensureSearchAnchor() {
+    void ensureCandidateAnchor() {
         if (hasAnchor) return;
         if (context) fallbackAnchor(context.get());
         if (hasAnchor) return;
@@ -1696,19 +1714,29 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
     }
 
     void recreateBandWindowIfNeeded() {
-        if (!uiLess && !immersive) return;
         if (messageOnly || !window) return;
         DWORD band = hostWindowBand();
+        if (!uiLess && !immersive && band <= 1) return;
         if (band <= 1) band = 13; // ZBID_IMMERSIVE_SEARCH
-        if (bandWindow && windowBand == band) return;
+        if (bandWindow && (windowBand == band || ((windowBand == 0 || windowBand == 6) && popupRetries != 1))) return;
         const HWND previous = window;
         HWND created = createBandCandidateWindow(band);
         if (!created && band != 6) created = createBandCandidateWindow(6);
         if (!created) return;
         window = created;
+        worker.retarget(window);
         if (previous && previous != created) DestroyWindow(previous);
-        worker.stop();
-        worker.start(window);
+        SetTimer(window, ModeTimer, 300, nullptr);
+        if (!input.empty()) SetTimer(window, RefreshTimer, 150, nullptr);
+    }
+
+    bool panelOnScreen() const {
+        if (!window || messageOnly || !IsWindowVisible(window)) return false;
+        RECT bounds{};
+        if (!GetWindowRect(window, &bounds)) return false;
+        POINT center{bounds.left + (bounds.right - bounds.left) / 2,
+                     bounds.top + (bounds.bottom - bounds.top) / 2};
+        return WindowFromPoint(center) == window;
     }
 
     void showCandidates(bool immediate = false) {
@@ -1728,9 +1756,9 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
                 if (IsWindowVisible(window)) ShowWindow(window, SW_HIDE);
                 return;
             }
-            recreateBandWindowIfNeeded();
-            ensureSearchAnchor();
         }
+        if (uiLess || immersive || popupRetries == 1) recreateBandWindowIfNeeded();
+        ensureCandidateAnchor();
         if (!hasAnchor) {
             if (IsWindowVisible(window)) ShowWindow(window, SW_HIDE);
             return;
@@ -1755,8 +1783,9 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
         int y = anchor.bottom + height <= info.rcWork.bottom ? anchor.bottom : anchor.top - height;
         y = std::max(y, static_cast<int>(info.rcWork.top));
         RECT bounds{x, y, x + width, y + height};
-        if (!IsWindowVisible(window) || !EqualRect(&bounds, &popupBounds)) {
-            SetWindowPos(window, HWND_TOPMOST, x, y, width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+        if (!IsWindowVisible(window) || !EqualRect(&bounds, &popupBounds) || !panelOnScreen()) {
+            if (!SetWindowPos(window, HWND_TOPMOST, x, y, width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW))
+                traceEdit(tsfTrace, L"candidate popup failed", HRESULT_FROM_WIN32(GetLastError()));
             popupBounds = bounds;
         }
         InvalidateRect(window, nullptr, FALSE);
@@ -2106,6 +2135,12 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
     }
 
     bool process(ITfContext* target, WPARAM key, LPARAM lparam) {
+        // Fast focus changes within one document manager may omit a
+        // foreground notification. Require both TSF and Win32 focus.
+        if (!foreground && sameProcessOwner() && topContext(target)) {
+            foreground = true;
+            publishConversionMode();
+        }
         if (shiftKey(key)) {
             if ((lparam & (1L << 30)) == 0) {
                 shiftTap = !shiftHeld && !commandModified();
@@ -2185,7 +2220,11 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
         if (text.size() == 1 && text[0] >= L'1' && text[0] <= L'9') {
             int index = (updatingInput ? 0 : firstRow()) + text[0] - L'1';
             if (updatingInput) { deferredDigit = index; pendingCommit = true; return true; }
-            if (index < static_cast<int>(options.size())) return finish(options[index].output);
+            if (index < static_cast<int>(options.size())) {
+                // A failed selection must never leak a digit to the document.
+                finish(options[index].output);
+                return true;
+            }
             if (awaiting) { deferredDigit = index; pendingCommit = true; return true; }
         }
         if (pendingCommit) {
@@ -2544,17 +2583,18 @@ public:
     HRESULT STDMETHODCALLTYPE OnSetFocus(ITfDocumentMgr* next, ITfDocumentMgr* previous) override {
 #endif
         try {
-            if (next != previous) {
-                Com<ITfContext> top;
-                if (declinedInlineContext && (!next || FAILED(next->GetTop(top.put())) || !sameContext(top.get(), declinedInlineContext.get()))) declinedInlineContext = {};
-                if (!context || !next || FAILED(next->GetTop(top.put())) || !sameContext(top.get(), context.get())) {
+            Com<ITfContext> top;
+            const bool hasTop = next && SUCCEEDED(next->GetTop(top.put())) && top;
+            if (next != previous || hasTop) {
+                if (declinedInlineContext && !sameContext(top.get(), declinedInlineContext.get())) declinedInlineContext = {};
+                if ((context && !sameContext(top.get(), context.get())) || (!context && next != previous)) {
                     traceEdit(tsfTrace, L"focus context changed", S_OK);
                     if (context && (popupOnly || !finish(rendered))) reset();
                     ++*focusEpoch;
                 }
             }
             syncMode();
-            publishConversionMode();
+            if (hasTop && !blocked(top.get(), tsfTrace)) publishConversionMode();
         } catch (...) { reset(); }
 #ifdef KOREAN_ROMAN_PIME_IO
     }
