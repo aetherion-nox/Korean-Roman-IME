@@ -33,15 +33,39 @@ final class RubyView extends View {
         this(context, text, false);
     }
 
+    // Scope font measurements to a keyboard instance so a configuration
+    // change picks up the new display metrics and fallback fonts.
+    static final class StripMetrics {
+        final float[] base, reading, roman;
+        final int height;
+
+        StripMetrics(Context context) {
+            base = compactExtents(paint(context, 20, 0));
+            reading = compactExtents(paint(context, 10, 0));
+            roman = compactExtents(paint(context, 9, 0));
+            float total = Ui.dp(context, 4);
+            for (float[] e : new float[][]{base, reading, roman}) total += e[1] - e[0];
+            height = Math.max(Ui.dp(context, 44), (int) Math.ceil(total));
+        }
+    }
+
+    private final int tileHeight;
+
     RubyView(Context context, List<Candidate.RubyGroup> text, boolean compact) {
+        this(context, text, compact ? new StripMetrics(context) : null);
+    }
+
+    RubyView(Context context, List<Candidate.RubyGroup> text, StripMetrics metrics) {
+
         super(context);
-        this.compact = compact;
+        compact = metrics != null;
+        tileHeight = compact ? metrics.height : rowHeight(context);
         base = paint(context, compact ? 20 : 22, 0xFF162237);
         reading = paint(context, compact ? 10 : 11, 0xFF345887);
         roman = paint(context, compact ? 9 : 10, 0xFF4B617C);
-        compactBase = compact ? compactExtents(base) : null;
-        compactReading = compact ? compactExtents(reading) : null;
-        compactRoman = compact ? compactExtents(roman) : null;
+        compactBase = compact ? metrics.base : null;
+        compactReading = compact ? metrics.reading : null;
+        compactRoman = compact ? metrics.roman : null;
         columnGap = Ui.dp(context, 3);
         boolean dark = (getResources().getConfiguration().uiMode & Configuration.UI_MODE_NIGHT_MASK)
                 == Configuration.UI_MODE_NIGHT_YES;
@@ -95,14 +119,7 @@ final class RubyView extends View {
     }
 
     static int rowHeight(Context context, boolean compact) {
-        if (compact) {
-            float total = Ui.dp(context, 4);
-            for (int size : new int[]{20, 10, 9}) {
-                float[] extents = compactExtents(paint(context, size, 0));
-                total += extents[1] - extents[0];
-            }
-            return Math.max(Ui.dp(context, 44), (int) Math.ceil(total));
-        }
+        if (compact) return new StripMetrics(context).height;
         Paint.FontMetrics base = paint(context, 22, 0).getFontMetrics();
         Paint.FontMetrics small = paint(context, 11, 0).getFontMetrics();
         Paint.FontMetrics lower = paint(context, 10, 0).getFontMetrics();
@@ -110,10 +127,12 @@ final class RubyView extends View {
                 + small.bottom - small.top + lower.bottom - lower.top + Ui.dp(context, 13)));
     }
 
+    int naturalWidth() {
+        return (int) Math.ceil(Ui.dp(getContext(), 24) + contentWidth);
+    }
+
     @Override protected void onMeasure(int widthSpec, int heightSpec) {
-        float width = Ui.dp(getContext(), 24) + contentWidth;
-        setMeasuredDimension(resolveSize((int) Math.ceil(width), widthSpec),
-                resolveSize(rowHeight(getContext(), compact), heightSpec));
+        setMeasuredDimension(resolveSize(naturalWidth(), widthSpec), resolveSize(tileHeight, heightSpec));
     }
 
     @Override protected void onDraw(Canvas canvas) {

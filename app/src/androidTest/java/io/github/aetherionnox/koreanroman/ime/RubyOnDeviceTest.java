@@ -138,6 +138,38 @@ public final class RubyOnDeviceTest {
         });
     }
 
+    @Test public void longStripLoadsOnScrollAndResetsForNextWord() {
+        var instrumentation = InstrumentationRegistry.getInstrumentation();
+        instrumentation.runOnMainSync(() -> {
+            Context context = instrumentation.getTargetContext();
+            KeyboardView keyboard = new KeyboardView(context, action -> {}, offset -> {});
+            LinearLayout bar = (LinearLayout) ((FrameLayout) keyboard.getChildAt(0)).getChildAt(0);
+            HorizontalScrollView strip = (HorizontalScrollView) bar.getChildAt(0);
+            LinearLayout row = (LinearLayout) strip.getChildAt(0);
+            List<Candidate> choices = new ArrayList<>(), selected = new ArrayList<>();
+            for (int i = 0; i < 48; i++) choices.add(Candidate.plain("경제" + i));
+            keyboard.setRawInput("g");
+            layoutStrip(strip, context);
+            keyboard.setCandidates(choices, selected::add, selected::add);
+            assertTrue(row.getChildCount() < choices.size());
+            while (row.getChildCount() < choices.size()) {
+                int before = row.getChildCount();
+                layoutStrip(strip, context);
+                strip.scrollTo(row.getWidth(), 0);
+                // The detached test view has no event loop for posted fills.
+                keyboard.fillCandidateStrip();
+                assertTrue(row.getChildCount() > before);
+            }
+            assertTrue(row.getChildAt(47).performClick());
+            assertEquals(choices.get(47), selected.get(0));
+            keyboard.setRawInput("ga");
+            keyboard.setCandidates(List.of(Candidate.plain("가")), selected::add, selected::add);
+            keyboard.fillCandidateStrip();
+            assertEquals(1, row.getChildCount());
+            assertEquals(0, strip.getScrollX());
+        });
+    }
+
     @Test public void dashedDividersOnlySeparateCandidatesAndFollowScroll() {
         android.app.Instrumentation instrumentation = InstrumentationRegistry.getInstrumentation();
         instrumentation.runOnMainSync(() -> {

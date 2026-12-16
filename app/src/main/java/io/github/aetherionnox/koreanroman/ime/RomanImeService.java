@@ -72,8 +72,8 @@ public final class RomanImeService extends InputMethodService {
         Request request = request();
         candidateLookupPending = request != null;
         if (applyCompletedLookup(request)) return;
-        display();
         scheduleLookup(request, TYPE_LOOKUP_MS);
+        display();
     };
 
     private final Runnable dictionaryChanged = () -> {
@@ -333,8 +333,8 @@ public final class RomanImeService extends InputMethodService {
         if (applyCompletedLookup(request)) return;
         // Present the mechanical candidate before looking up a cold spelling.
         // The result stages below still supply the same dictionary entries.
-        display();
         scheduleLookup(request, lookupDelay);
+        display();
     }
 
     private boolean applyCompletedLookup(Request request) {
@@ -355,10 +355,10 @@ public final class RomanImeService extends InputMethodService {
 
     private void scheduleLookup(Request request, int delayMillis) {
         if (request == null) return;
-        // Coalesce queued key events on the main loop. Only repeated backspace
-        // needs a short debounce. Disk work stays on the cancellable reader.
+        // Start the reader while the UI constructs the mechanical choices.
+        // Results return on the main looper, after this refresh has finished.
         lookup = () -> search(request, false, found -> applyLookup(request, found));
-        if (delayMillis == 0) main.post(lookup);
+        if (delayMillis == 0) lookup.run();
         else main.postDelayed(lookup, delayMillis);
     }
 
@@ -378,7 +378,7 @@ public final class RomanImeService extends InputMethodService {
         CancellationSignal signal = new CancellationSignal();
         searchSignal = signal;
         reads.execute(() -> {
-            if (request.generation != generation) return;
+            if (signal.isCanceled() || request.generation != generation) return;
             List<DictionaryStore.Hit> fast = Collections.emptyList();
             if (!exactOnly) {
                 try {
@@ -415,6 +415,7 @@ public final class RomanImeService extends InputMethodService {
                     }
                 });
             }
+            if (signal.isCanceled() || request.generation != generation) return;
             List<DictionaryStore.Hit> result;
             boolean normalSucceeded = true;
             try {

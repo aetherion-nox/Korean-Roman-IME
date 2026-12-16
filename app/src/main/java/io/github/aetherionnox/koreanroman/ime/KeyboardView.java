@@ -56,6 +56,8 @@ final class KeyboardView extends LinearLayout {
     private final LinearLayout toolbar, candidateBar;
     private final FrameLayout topBand;
     private final int candidateHeight;
+    private final RubyView.StripMetrics stripMetrics;
+    private final Runnable extendStrip = this::fillCandidateStrip;
     private boolean englishMode, standaloneMode, modeLocked;
     private TextView languageKey;
     private String rawInput = "";
@@ -108,7 +110,8 @@ final class KeyboardView extends LinearLayout {
         boolean landscape = getResources().getConfiguration().orientation == Configuration.ORIENTATION_LANDSCAPE;
         letterHeight = dp(landscape ? 38 : 51);
         numberHeight = dp(landscape ? 34 : 42);
-        candidateHeight = RubyView.rowHeight(context, true);
+        stripMetrics = new RubyView.StripMetrics(context);
+        candidateHeight = stripMetrics.height;
         numberRowEnabled = new Prefs(context).flag(Prefs.NUMBER_ROW, false);
         updateAvailableOffset();
 
@@ -125,8 +128,14 @@ final class KeyboardView extends LinearLayout {
         strip = new HorizontalScrollView(context);
         strip.setHorizontalScrollBarEnabled(false);
         strip.setFillViewport(true);
-        strip.setBackground(Ui.tile(context, Ui.WHITE, 8));
         candidates = candidateRow();
+        strip.setOnScrollChangeListener((v, x, y, oldX, oldY) -> {
+            if (x > oldX && x + v.getWidth() * 3 / 2 >= candidates.getWidth()) queueStripFill();
+        });
+        strip.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (r - l > or - ol) queueStripFill();
+        });
+        strip.setBackground(Ui.tile(context, Ui.WHITE, 8));
         strip.addView(candidates, new FrameLayout.LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT));
         candidateBar = row();
         candidateBar.addView(strip, new LayoutParams(0, LayoutParams.MATCH_PARENT, 1));
@@ -644,7 +653,7 @@ final class KeyboardView extends LinearLayout {
         rankedCandidateItems = items;
         // The expanded view can use the canonical ranking if it opens after
         // lookup finishes. The already-visible compact strip stays in place.
-        int oldSize = candidateItems.size();
+        int oldSize = candidates.getChildCount();
         List<Candidate> displayed = sameLookup && !items.isEmpty()
                 ? appendToVisibleCandidates(candidateItems, items) : items;
         Map<Candidate, Integer> compactBadges = new IdentityHashMap<>();
@@ -667,11 +676,8 @@ final class KeyboardView extends LinearLayout {
         drawnCandidateScheme = romanScheme;
         drawnCandidateInput = rawInput;
         if (common < oldSize) candidates.removeViews(common, oldSize - common);
-        for (int i = common; i < displayed.size(); i++) {
-            RubyView view = candidateTile(displayed.get(i), i == 0, true);
-            candidates.addView(view, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT));
-        }
         if (!sameInput) strip.scrollTo(0, 0);
+        fillCandidateStrip();
         if (candidatesExpanded) {
             if (!sameInput || items.isEmpty()) closePanel();
             else if (complete && expandedResultsPending) {
@@ -687,6 +693,30 @@ final class KeyboardView extends LinearLayout {
             }
         }
         updateExpandButton();
+    }
+
+    private void queueStripFill() {
+        if (candidates.getChildCount() >= candidateItems.size()) return;
+        strip.removeCallbacks(extendStrip);
+        strip.post(extendStrip);
+    }
+
+    // Keep all data for expansion and selection. Only inflate compact tiles
+    // through one extra viewport. Queued scroll work always reads current data.
+    void fillCandidateStrip() {
+        int count = candidates.getChildCount();
+        if (count >= candidateItems.size()) return;
+        int viewport = strip.getWidth();
+        if (viewport == 0) viewport = getResources().getDisplayMetrics().widthPixels;
+        int edge = strip.getScrollX() + 2 * viewport;
+        int width = 0;
+        for (int i = 0; i < count; i++)
+            width += ((RubyView) candidates.getChildAt(i)).naturalWidth();
+        for (int i = count; i < candidateItems.size() && (i < 6 || width < edge); i++) {
+            RubyView tile = candidateTile(candidateItems.get(i), i == 0, true);
+            width += tile.naturalWidth();
+            candidates.addView(tile, new LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.MATCH_PARENT));
+        }
     }
 
     private static List<Candidate> appendToVisibleCandidates(List<Candidate> visible, List<Candidate> ranked) {
@@ -828,7 +858,7 @@ final class KeyboardView extends LinearLayout {
 
     private RubyView ruby(Candidate candidate, String surface, boolean compact) {
         String romanization = Romanizer.displaySpelling(surface, romanScheme);
-        RubyView view = new RubyView(getContext(), candidate.ruby(surface, romanScheme), compact);
+        RubyView view = new RubyView(getContext(), candidate.ruby(surface, romanScheme), compact ? stripMetrics : null);
         String accessible = surface;
         if (surface.equals(candidate.word()) && !candidate.origin().isEmpty())
             accessible += " · " + candidate.origin();
