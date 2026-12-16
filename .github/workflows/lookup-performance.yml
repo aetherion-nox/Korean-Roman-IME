@@ -1,7 +1,7 @@
-name: Candidate lookup comparison
+name: Windows 2.0.1 verified release
 on:
   push:
-    branches: [perf/large-dictionary-input]
+    branches: [release/windows-v2.0.1]
 
 permissions:
   contents: read
@@ -67,7 +67,6 @@ jobs:
           }
           Write-Host 'Normal and fuzzy results match including channels and ordering.'
   windows:
-    if: contains(github.event.head_commit.message, '[desktop]')
     runs-on: windows-2025
     timeout-minutes: 55
     outputs:
@@ -93,7 +92,7 @@ jobs:
         run: |
           $version = (Get-Content windows/VERSION -Raw).Trim()
           $display = (Get-Content windows/DISPLAY_VERSION -Raw).Trim()
-          if ($version -ne '2.0.0' -or $display -ne $version) { throw 'Invalid Windows version' }
+          if ($version -ne '2.0.1' -or $display -ne $version) { throw 'Invalid Windows version' }
           "version=$version" >> $env:GITHUB_OUTPUT
           "display_version=$display" >> $env:GITHUB_OUTPUT
       - name: Generate Windows icon from Android vector
@@ -130,22 +129,12 @@ jobs:
       - name: Verify upgrade with a locked DLL, settings and uninstall
         run: |
           $previous = Join-Path $PWD 'out/previous.exe'
-          curl.exe --fail --silent --show-error --location --retry 2 -o $previous https://github.com/aetherion-nox/Korean-Roman-IME/releases/download/windows-v1.2.1/Korean-Roman-IME-Windows-v1.2.1-x64-Setup.exe
+          curl.exe --fail --silent --show-error --location --retry 2 -o $previous https://github.com/aetherion-nox/Korean-Roman-IME/releases/download/windows-v2.0.0/Korean-Roman-IME-Windows-v2.0.0-x64-Setup.exe
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          if ((Get-FileHash $previous).Hash -ne 'c1fc0e8edbd5843d63d61f004c13f2dea06c681a0e07dfb1ae0969b351522980') {
+          if ((Get-FileHash $previous).Hash -ne '25e8f660ab17b7f1a2c2813d808e6ffa3c96a12b29745e54e2d7bdf79b4a4b55') {
             throw 'Previous installer integrity check failed'
           }
           windows/verify-registration.ps1 -Installer out/Korean-Roman-IME-Windows-x64-Setup.exe -PreviousInstaller $previous -KeyTest out/native/Release/KoreanRomanKeyTest.exe -KeyTest32 out/native32/Release/KoreanRomanKeyTest.exe
-      - name: Verify upgrade from the previous PIME beta
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          $file = 'Korean-Roman-IME-Windows-v1.2.2-beta.3-x64-Setup.exe'
-          gh release download windows-v1.2.2-beta.3 --pattern $file --pattern "$file.sha256" --dir out
-          if ($LASTEXITCODE -ne 0) { throw 'Could not download beta.3' }
-          $expected = ((Get-Content "out/$file.sha256" -Raw) -split '\s+')[0]
-          if ($expected -ne '1d2a0aaefaf6799e139b3f6014e58a94a7305c53da82ad373567c78fc295fcf6' -or (Get-FileHash "out/$file").Hash -ne $expected) { throw 'beta.3 checksum mismatch' }
-          windows/verify-registration.ps1 -Installer out/Korean-Roman-IME-Windows-x64-Setup.exe -PreviousInstaller "out/$file" -KeyTest out/native/Release/KoreanRomanKeyTest.exe -KeyTest32 out/native32/Release/KoreanRomanKeyTest.exe
       - name: Install the packaged release candidate for real desktop tests
         id: install-qa
         shell: pwsh
@@ -204,7 +193,7 @@ jobs:
         shell: pwsh
         run: |
           function FindSettingsWindow {
-            Get-Process javaw -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like '*Windows v2.0.0*' }
+            Get-Process javaw -ErrorAction SilentlyContinue | Where-Object { $_.MainWindowTitle -like '*Windows v2.0.1*' }
           }
           if (FindSettingsWindow) { throw 'Settings already open before menu test' }
           out/native/Release/KoreanRomanModeTest.exe --installed
@@ -231,7 +220,7 @@ jobs:
           ctest --test-dir out/control -C Release --output-on-failure
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Package performance QA build and LGPL corresponding native sources
+      - name: Package verified release and LGPL corresponding native sources
         if: success()
         shell: pwsh
         run: |
@@ -244,6 +233,38 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: success()
         with:
-          name: windows-performance-qa
+          name: windows-2.0.1
           path: out/release-dist
           if-no-files-found: error
+
+  publish:
+    needs: [compare, windows]
+    if: github.ref == 'refs/heads/release/windows-v2.0.1' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: windows-2.0.1
+          path: dist
+      - name: Publish verified installer, native sources and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/release/windows-v2.0.1" --jq .object.sha)" = "$GITHUB_SHA"
+          cd dist
+          file=Korean-Roman-IME-Windows-v2.0.1-x64-Setup.exe
+          test -s "$file"
+          test -s Korean-Roman-IME-Windows-v2.0.1-native-source.zip
+          test -s libIME2-LICENSE.txt
+          sha256sum "$file" > "$file.sha256"
+          sha256sum *.exe *.zip libIME2-LICENSE.txt > SHA256SUMS.txt
+          gh release create windows-v2.0.1 --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --latest=false --title 'Windows v2.0.1' --notes-file ../docs/windows-v2.0.1.md *.exe *.sha256 *.zip *.txt
+          mkdir check
+          gh release download windows-v2.0.1 --repo "$GITHUB_REPOSITORY" -D check
+          (cd check && sha256sum -c ../SHA256SUMS.txt)
