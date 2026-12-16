@@ -1,11 +1,15 @@
-name: Android keyboard latency on the release dictionary
+name: Android 2.0.0 vs 2.0.1 keyboard latency
 on:
   push:
-    branches: [perf/android-v2-candidates]
+    branches: [qa/android-2.0.1-latency]
 permissions:
   contents: read
 jobs:
   test:
+    strategy:
+      fail-fast: false
+      matrix:
+        first: [baseline, candidate]
     runs-on: ubuntu-latest
     timeout-minutes: 38
     steps:
@@ -31,6 +35,8 @@ jobs:
           for dir in baseline candidate; do
             cp dictionaries/hanja_dict.zip "$dir/app/src/main/assets/builtin-hanja.zip"
             cp dictionaries/japanese/*.tsv "$dir/app/src/main/assets/"
+            # Allow the older debug build to run second without wiping the real dictionary.
+            sed -i 's/versionCode 53$/versionCode 54/' "$dir/app/build.gradle"
             python3 candidate/qa/android-lookup-test.py "$dir"
             (cd "$dir" && bash gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest)
           done
@@ -62,7 +68,9 @@ jobs:
           adb shell settings put global window_animation_scale 0
           adb shell settings put global animator_duration_scale 0
           adb shell settings put global transition_animation_scale 0
-          for dir in baseline candidate; do
+          order="baseline candidate"
+          if [[ "${{ matrix.first }}" == candidate ]]; then order="candidate baseline"; fi
+          for dir in $order; do
             adb install -r "$dir/app/build/outputs/apk/debug/app-debug.apk"
             adb install -r -t "$dir/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
             for attempt in $(seq 1 60); do
@@ -82,9 +90,19 @@ jobs:
           done
           adb shell am instrument -w -e class "$pkg.KeyboardOnDeviceTest#actualImeCanSelectFromTheCompletedExpandedPanel" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee out/update-check/select.txt
           grep -E '^OK \([0-9]+ tests?\)' out/update-check/select.txt
+      - name: Summarize both pre-draw timings
+        run: |
+          python3 - <<'PY'
+          import re,statistics,pathlib
+          for name in ['baseline','candidate']:
+              log = pathlib.Path('out/update-check/'+name+'.log').read_text()
+              for stage in ['first','complete']:
+                  values = sorted(int(us)/1000 for us in re.findall('ImeLatency: '+stage+r' \d+ (\d+)',log))
+                  print(stage,name,'n',len(values),'median',statistics.median(values),'p95',values[int(.95*len(values))])
+          PY
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: android-lookup-evidence
+          name: android-lookup-evidence-${{ matrix.first }}
           path: out/update-check
           if-no-files-found: ignore
