@@ -231,7 +231,7 @@ jobs:
           ctest --test-dir out/control -C Release --output-on-failure
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      - name: Package verified release and LGPL corresponding native sources
+      - name: Package performance QA build and LGPL corresponding native sources
         if: success()
         shell: pwsh
         run: |

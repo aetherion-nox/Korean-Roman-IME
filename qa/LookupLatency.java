@@ -118,6 +118,22 @@ public class LookupLatency {
                 }
             }
         }
+        try (var reopened = new DictionaryIndex(index, data)) {
+            if (!args[1].equals("baseline")) {
+                var prepare = DictionaryIndex.class.getDeclaredMethod("prepareShortIndex",
+                        java.io.File.class, android.content.Context.class);
+                prepare.invoke(reopened,index,context);
+            }
+            for (char ch = 'a'; ch <= 'z'; ch++) {
+                for (int mask : new int[]{1, 2, 4, 7}) {
+                    String input = Character.toString(ch);
+                    var full = hits(DictionaryIndex.searchAll(input, Romanizer.Scheme.MOE1959,
+                            (mask & 1) != 0, (mask & 2) != 0, (mask & 4) != 0, false,
+                            FuzzyConfig.OFF, null, hanja, null, false, reopened));
+                    snapshot.add("reopen/" + input + "/" + mask + "\t" + full);
+                }
+            }
+        }
         Files.write(dir.resolve(args[1] + ".txt"), snapshot);
     }
 }

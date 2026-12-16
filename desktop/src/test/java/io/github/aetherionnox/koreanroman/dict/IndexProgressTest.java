@@ -42,6 +42,19 @@ public class IndexProgressTest {
         });
         assertEquals(List.of(-1, 0, 100), inflections);
         try (var ready = new DictionaryIndex(index, new Pinyin(context))) {
+            java.util.Map<String, List<DictionaryIndex.Match>> before = new java.util.LinkedHashMap<>();
+            for (String needle : List.of("a","h","s","han","jingji","gongfu","chongyao","yinxing","ingji","가")) {
+                before.put(needle, ready.search(needle, Romanizer.Scheme.RR2000, true, true, true, false,
+                        FuzzyConfig.DEFAULT, null, null));
+            }
+            ready.prepareShortIndex(index, context);
+            for (var e : before.entrySet()) assertEquals(e.getKey(), e.getValue(), ready.search(e.getKey(),
+                    Romanizer.Scheme.RR2000, true, true, true, false, FuzzyConfig.DEFAULT, null, null));
+            try (var reopened = new DictionaryIndex(index, new Pinyin(context))) {
+                reopened.prepareShortIndex(index, context);
+                for (var e : before.entrySet()) assertEquals(e.getKey(), e.getValue(), reopened.search(e.getKey(),
+                        Romanizer.Scheme.RR2000, true, true, true, false, FuzzyConfig.DEFAULT, null, null));
+            }
             assertFalse(ready.spellingPending());
             assertFalse(ready.inflectionsPending());
             assertPinyin(ready, "jingji", "經濟", true);
