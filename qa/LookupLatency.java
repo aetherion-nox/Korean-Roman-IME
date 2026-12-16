@@ -1,0 +1,76 @@
+package io.github.aetherionnox.koreanroman.dict;
+
+import android.app.Application;
+import io.github.aetherionnox.koreanroman.core.FuzzyConfig;
+import io.github.aetherionnox.koreanroman.core.Romanizer;
+import java.nio.file.*;
+import java.util.*;
+
+/** Run against the same prepared release index in two separate JVMs, bypassing the final-result LRU. */
+public class LookupLatency {
+    static List<DictionaryStore.Hit> hits(List<DictionaryIndex.Match> matches) {
+        List<DictionaryStore.Hit> result = new ArrayList<>();
+        for (var m : matches) {
+            List<DictionaryStore.ChannelMatch> evidence = new ArrayList<>();
+            m.channels().forEach((channel, q) -> evidence.add(
+                    new DictionaryStore.ChannelMatch(channel.name(), q.tier(), q.position())));
+            result.add(new DictionaryStore.Hit(m.candidate(), m.exact(), m.badges(), evidence));
+        }
+        return result;
+    }
+
+    public static void main(String[] args) throws Exception {
+        Path dir = Path.of(args[0]).toAbsolutePath();
+        var context = new Application(dir, dir.resolve("assets"));
+        var index = dir.resolve("lookup.db").toFile();
+        var data = new Pinyin(context);
+        var jp = JapaneseReadings.prepare(context, dir.toFile());
+        var hanja = new SingleHanja(context);
+        if (!index.exists()) {
+            int size = DictionaryIndex.build(index, dir.resolve("hanja_dict.db").toFile(), false,
+                    "release", data, (stage,n,p) -> {}, null);
+            System.out.println("Indexed " + size + " entries");
+            DictionaryIndex.buildSpelling(index, data, (stage,n,p) -> {});
+            DictionaryIndex.buildInflections(index, (stage,n,p) -> {});
+        }
+        List<String> inputs = List.of("a","b","s","h","g","k","d","w","i","y","n","t","m","j",
+                "an","ng","ha","de","da","ge","eu","bs","si","ga","go","yi","ll","ji","zh","to",
+                "han","hang","hangu","hanguk","gim","gamsa","sigan","hua","jingji","tou","toutong",
+                "zhongguo","computer","coffee","piping","kankoku","taberu","hada","meogeoyo","guk",
+                "다","가","학교","경제","經濟","ap-ag","zzzz");
+        List<String> snapshot = new ArrayList<>();
+        var scheme = Romanizer.Scheme.RR2000;
+        try (var db = new DictionaryIndex(index, data)) {
+            for (int pass = 0; pass < 4; pass++) {
+                long[] normal = new long[inputs.size()], fuzzy = new long[inputs.size()];
+                int i = 0;
+                for (String input : inputs) {
+                    long start = System.nanoTime();
+                    var standard = hits(DictionaryIndex.searchAll(input,scheme,true,true,true,false,
+                            FuzzyConfig.DEFAULT,jp,hanja,null,true,db));
+                    long mid = System.nanoTime();
+                    var complete = hits(DictionaryIndex.searchFuzzyAll(input,scheme,true,true,true,
+                            FuzzyConfig.DEFAULT,standard,jp,null,db));
+                    long end = System.nanoTime();
+                    normal[i] = mid-start;
+                    fuzzy[i] = end-mid;
+                    if (pass == 0) {
+                        snapshot.add(input + "\t" + standard + "\t" + complete);
+                        System.out.printf(Locale.ROOT, "Cold %s %-10s normal %.2f fuzzy %.2f ms%n",
+                                args[1],input,normal[i]/1e6,fuzzy[i]/1e6);
+                    }
+                    i++;
+                }
+                long[] total = new long[normal.length];
+                for (i = 0; i < total.length; i++) total[i] = normal[i]+fuzzy[i];
+                for (long[] times : List.of(normal,fuzzy,total)) {
+                    Arrays.sort(times);
+                    System.out.printf(Locale.ROOT,"Timing %s pass %d %s median %.2f p95 %.2f max %.2f ms%n",
+                        args[1],pass,times==normal?"normal":times==fuzzy?"fuzzy":"total",
+                        times[times.length/2]/1e6,times[(int)Math.ceil(times.length*.95)-1]/1e6,times[times.length-1]/1e6);
+                }
+            }
+        }
+        Files.write(dir.resolve(args[1] + ".txt"), snapshot);
+    }
+}

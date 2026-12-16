@@ -1,0 +1,56 @@
+name: Candidate lookup comparison
+on:
+  push:
+    branches: [perf/large-dictionary-input]
+
+permissions:
+  contents: read
+
+jobs:
+  compare:
+    runs-on: windows-2025
+    timeout-minutes: 35
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          path: candidate
+      - uses: actions/checkout@v4
+        with:
+          ref: c7a18156d0e23fd9a039ffe46a5e4defcba2fca2
+          path: baseline
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Prepare the pinned production dictionaries
+        shell: bash
+        env:
+          KOREAN_IME_CI_APK_DICTIONARY_FALLBACK: '1'
+        run: |
+          bash candidate/scripts/fetch-release-dictionaries.sh bench
+          mkdir bench/assets
+          cp candidate/app/src/main/assets/*.tsv bench/japanese/*.tsv bench/assets/
+          python -m zipfile -e bench/hanja_dict.zip bench
+      - name: Compare the full candidate streams and latency distributions
+        shell: pwsh
+        run: |
+          foreach ($build in 'baseline','candidate') {
+            Push-Location $build
+            .\gradlew.bat :desktop:installDist
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            $cp = "desktop/build/install/desktop/lib/*"
+            javac -encoding UTF-8 -cp "$cp" -d out ../candidate/qa/LookupLatency.java
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            java -Xmx3g -cp "out;$cp" io.github.aetherionnox.koreanroman.dict.LookupLatency ../bench $build
+            if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            Pop-Location
+          }
+          if ((Get-FileHash bench/baseline.txt).Hash -ne (Get-FileHash bench/candidate.txt).Hash) {
+            python -c "from pathlib import Path; print([a.split(chr(9))[0] for a,b in zip(*[Path('bench/'+p+'.txt').read_text(encoding='utf-8').splitlines() for p in ('baseline','candidate')]) if a!=b])"
+            throw 'Ranked candidates changed'
+          }
+          Write-Host 'Normal and fuzzy results match including channels and ordering.'

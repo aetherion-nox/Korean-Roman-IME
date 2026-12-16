@@ -8,7 +8,7 @@ on:
         type: boolean
         default: false
   push:
-    branches-ignore: [experiment/windows-pime-io, release/windows-v2.0.0]
+    branches-ignore: [experiment/windows-pime-io, release/windows-v2.0.0, perf/large-dictionary-input]
   pull_request:
 
 permissions:
