@@ -1,5 +1,49 @@
 #include "tsf.cpp"
 #include <cstdio>
+#include <future>
+
+// Hold the first real lookup indefinitely. Typing, backspacing and the next
+// preview must make progress independently, with no stale answer or queue.
+static bool responsivePreview() {
+    using namespace std::chrono_literals;
+    std::promise<void> busy, resume;
+    auto blocked = resume.get_future().share();
+    std::atomic<int> lookups{0};
+    Worker worker;
+    worker.start(nullptr, [&](const Request& request, std::stop_token) -> std::optional<Reply> {
+        if (request.operation == 1) {
+            ++lookups;
+            if (request.generation == 1) {
+                busy.set_value();
+                blocked.wait();
+            }
+        }
+        Reply reply;
+        reply.composition = request.text;
+        return reply;
+    });
+    auto received = [&](unsigned generation, unsigned operation, const wchar_t* text) {
+        for (int i = 0; i < 1000; ++i) {
+            if (auto next = worker.take()) {
+                return next->first.generation == generation && next->first.operation == operation
+                        && next->second && next->second->composition == text;
+            }
+            std::this_thread::sleep_for(1ms);
+        }
+        return false;
+    };
+    worker.send({1, 1, L"h"});
+    bool ok = busy.get_future().wait_for(3s) == std::future_status::ready && received(1, 4, L"h");
+    worker.send({2, 1, L"ha"});
+    ok = ok && received(2, 4, L"ha");
+    worker.send({3, 1, L"han"});
+    worker.send({4, 1, L"ha"});
+    ok = ok && received(4, 4, L"ha");
+    resume.set_value();
+    ok = ok && received(4, 1, L"ha") && lookups == 2;
+    worker.stop();
+    return ok;
+}
 
 struct MenuProbe final : ITfMenu {
     unsigned count = 0;
@@ -88,6 +132,7 @@ int wmain(int argc, wchar_t** argv) {
         CoUninitialize();
         return result;
     }
+    if (!responsivePreview()) return 49;
     int opened = 0, toggled = 0;
     ModeItem item([&] { ++toggled; }, [&] { ++opened; });
     MenuProbe menu;

@@ -54,6 +54,7 @@ public class LookupLatency {
                 long[] normal = new long[inputs.size()], fuzzy = new long[inputs.size()];
                 int i = 0;
                 for (String input : inputs) {
+                    // TRACE_KEY
                     long start = System.nanoTime();
                     var standard = hits(DictionaryIndex.searchAll(input,scheme,true,true,true,false,
                             FuzzyConfig.DEFAULT,jp,hanja,null,true,db));
@@ -61,6 +62,7 @@ public class LookupLatency {
                     var complete = hits(DictionaryIndex.searchFuzzyAll(input,scheme,true,true,true,
                             FuzzyConfig.DEFAULT,standard,jp,null,db));
                     long end = System.nanoTime();
+                    // TRACE_DONE
                     normal[i] = mid-start;
                     fuzzy[i] = end-mid;
                     if (pass == 0) {

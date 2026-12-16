@@ -189,9 +189,10 @@ public:
 struct Worker {
     std::mutex mutex;
     std::condition_variable_any ready;
-    std::optional<Request> pending;
+    std::optional<Request> pending, dictionaryPending;
+    unsigned latest = 0;
     std::optional<std::pair<Request, std::optional<Reply>>> answer;
-    std::jthread thread;
+    std::jthread thread, dictionaryThread;
     HWND replyWindow = nullptr; // protected by mutex while the worker is running
 
     void retarget(HWND next) {
@@ -207,52 +208,58 @@ struct Worker {
 #ifdef KOREAN_ROMAN_SEARCH_RPC
         restrictedSearch = search::isSearchPackage();
 #endif
-        replyWindow = window;
-        thread = std::jthread([this](std::stop_token stop) {
-            const auto query = [&](const Request& request) {
-                if (stop.stop_requested()) return std::optional<Reply>{};
+        start(window, [this](const Request& request, std::stop_token stop) {
 #ifdef KOREAN_ROMAN_SEARCH_RPC
-                if (restrictedSearch) return search::query(request);
+            if (restrictedSearch) return search::query(request);
 #endif
-                return AskBroker(module, request, stop);
-            };
+            return AskBroker(module, request, stop);
+        });
+    }
+
+    // The broker can serve composition while its dictionary thread is busy.
+    // Only queue a full lookup after its preview, and retain one pending spelling.
+    template<class Query>
+    void start(HWND window, Query query) {
+        replyWindow = window;
+        auto run = [this, query](std::stop_token stop, bool dictionary) {
+            auto& slot = dictionary ? dictionaryPending : pending;
             while (!stop.stop_requested()) {
                 Request request;
                 {
                     std::unique_lock lock(mutex);
-                    if (!ready.wait(lock, stop, [this] { return pending.has_value(); })) return;
-                    request = std::move(*pending);
-                    pending.reset();
+                    if (!ready.wait(lock, stop, [&] { return slot.has_value(); }) || stop.stop_requested()) return;
+                    request = std::move(*slot);
+                    slot.reset();
                 }
-                if (request.operation == 1 && !request.text.empty()) {
-                    auto immediate = request;
-                    immediate.operation = 4;
-                    std::optional<Reply> composed;
-                    try { composed = query(immediate); } catch (...) { }
-                    if (composed && !stop.stop_requested()) {
-                        std::scoped_lock lock(mutex);
-                        answer.emplace(std::move(immediate), std::move(composed));
-                        PostMessageW(replyWindow, ResponseMessage, 0, 0);
-                    }
-                    std::scoped_lock lock(mutex);
-                    if (pending) continue;
-                }
+                const bool preview = !dictionary && request.operation == 1 && !request.text.empty();
+                if (preview) request.operation = 4;
                 std::optional<Reply> reply;
-                try { reply = query(request); } catch (...) { }
+                try { reply = query(request, stop); } catch (...) { }
+                std::scoped_lock lock(mutex);
                 if (stop.stop_requested()) return;
-                {
-                    std::scoped_lock lock(mutex);
-                    answer.emplace(std::move(request), std::move(reply));
+                if (request.generation != latest) continue;
+                if (!preview || reply) {
+                    answer.emplace(request, std::move(reply));
                     PostMessageW(replyWindow, ResponseMessage, 0, 0);
                 }
+                if (preview) {
+                    request.operation = 1;
+                    dictionaryPending = std::move(request);
+                    ready.notify_all();
+                }
             }
-        });
+        };
+        thread = std::jthread(run, false);
+        dictionaryThread = std::jthread(run, true);
     }
 
     void send(Request request) {
         std::scoped_lock lock(mutex);
+        latest = request.generation;
+        answer.reset();
+        dictionaryPending.reset();
         pending = std::move(request);
-        ready.notify_one();
+        ready.notify_all();
     }
 
     auto take() {
@@ -263,10 +270,16 @@ struct Worker {
     void stop() {
         if (!thread.joinable()) return;
         thread.request_stop();
+        dictionaryThread.request_stop();
 #ifdef KOREAN_ROMAN_SEARCH_RPC
-        if (restrictedSearch) RpcCancelThreadEx(thread.native_handle(), 0);
+        if (restrictedSearch) {
+            RpcCancelThreadEx(thread.native_handle(), 0);
+            if (dictionaryThread.joinable()) RpcCancelThreadEx(dictionaryThread.native_handle(), 0);
+        }
 #endif
         thread.join();
+        if (dictionaryThread.joinable()) dictionaryThread.join();
+        dictionaryPending.reset();
         pending.reset();
         answer.reset();
     }
