@@ -203,25 +203,27 @@ final class FuzzyLookup {
         if (key.length() < 2) return "";
         if (key.length() < 4) return gram(kind, key);
         int start = (key.length() - 3) / 2;
-        return gram(kind, key.substring(0, 3)) + " "
-                + gram(kind, key.substring(start, start + 3)) + " "
-                + gram(kind, key.substring(key.length() - 3));
+        String first = gram(kind, key.substring(0, 3));
+        String middle = gram(kind, key.substring(start, start + 3));
+        String last = gram(kind, key.substring(key.length() - 3));
+        return first + (middle.equals(first) || middle.equals(last) ? "" : " " + middle)
+                + (last.equals(first) ? "" : " " + last);
     }
 
     static List<Probe> probes(SQLiteDatabase db, boolean hasIndex, String raw, Romanizer.Scheme scheme,
                               boolean roman, boolean pinyin, boolean loan, FuzzyConfig options,
-                              CancellationSignal signal) {
+                              CancellationSignal signal, PinyinFilter filter) {
         if (!options.enabled(FuzzyConfig.MASTER)) return Collections.emptyList();
         Map<DictionaryIndex.Key, Probe> found = new LinkedHashMap<>();
         if (pinyin && options.enabled(FuzzyConfig.PINYIN))
-            variants(db, hasIndex, PINYIN, FuzzyRules.pinyin(Pinyin.key(raw), options), signal, found);
+            variants(db, hasIndex, PINYIN, FuzzyRules.pinyin(Pinyin.key(raw), options), signal, found, filter);
         if (roman && options.enabled(FuzzyConfig.KOREAN)) {
             String key = FuzzyRules.koreanKey(raw);
             DictionaryIndex.Source active = scheme == Romanizer.Scheme.RR2000 ? RR2000 : MOE1959;
             DictionaryIndex.Source alternate = active == RR2000 ? MOE1959 : RR2000;
-            variants(db, hasIndex, active, FuzzyRules.korean(key, scheme, options), signal, found);
+            variants(db, hasIndex, active, FuzzyRules.korean(key, scheme, options), signal, found, null);
             variants(db, hasIndex, alternate, FuzzyRules.korean(key, scheme == Romanizer.Scheme.RR2000
-                    ? Romanizer.Scheme.MOE1959 : Romanizer.Scheme.RR2000, options), signal, found);
+                    ? Romanizer.Scheme.MOE1959 : Romanizer.Scheme.RR2000, options), signal, found, null);
         }
         if (loan && options.enabled(FuzzyConfig.ENGLISH))
             english(db, hasIndex, Pinyin.latinKey(raw), options, signal, found);
@@ -230,20 +232,21 @@ final class FuzzyLookup {
 
     private static void variants(SQLiteDatabase db, boolean hasIndex, DictionaryIndex.Source source,
                                  List<FuzzyRules.Needle> needles, CancellationSignal signal,
-                                 Map<DictionaryIndex.Key, Probe> found) {
+                                 Map<DictionaryIndex.Key, Probe> found, PinyinFilter filter) {
         Map<DictionaryIndex.Key, Probe> channel = new LinkedHashMap<>();
         int count = 0;
         String kind = Integer.toString(source.ordinal());
         for (FuzzyRules.Needle needle : needles) {
             if (count++ >= MAX_NEEDLES_PER_CHANNEL || channel.size() >= MAX_KEYS) break;
             if (signal != null) signal.throwIfCanceled();
+            if (filter != null && !filter.possible(needle, true)) continue;
             String typed = needle.text();
             String upper = typed.substring(0, typed.length() - 1) + (char) (typed.charAt(typed.length() - 1) + 1);
             try (Cursor c = db.rawQuery("SELECT DISTINCT key FROM lookup WHERE kind=? AND key>=? AND key<?"
                     + " ORDER BY key LIMIT " + MAX_KEYS_PER_NEEDLE, new String[]{kind, typed, upper}, signal)) {
                 while (c.moveToNext()) propose(channel, source, c.getString(0), needle);
             }
-            if (!hasIndex) continue;
+            if (!hasIndex || needle.unfinished()) continue;
             String terms = containsTerms(source.ordinal(), typed);
             if (terms.isEmpty()) continue;
             try (Cursor c = db.rawQuery("SELECT s.key" + LIMITING_JOIN

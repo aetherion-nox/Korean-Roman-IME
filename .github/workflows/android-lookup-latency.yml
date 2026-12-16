@@ -75,6 +75,7 @@ jobs:
             sleep 2
             adb logcat -c
             adb shell am instrument -w -e class "$pkg.KeyboardOnDeviceTest#lookupLatency" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "out/update-check/$dir.txt"
+            adb logcat -d -s RomanIME:W AndroidRuntime:E | tail -40
             adb logcat -d -s ImeLatency:I | tee "out/update-check/$dir.log"
             grep -E '^OK \([0-9]+ tests?\)' "out/update-check/$dir.txt"
             grep -q "complete" "out/update-check/$dir.log"

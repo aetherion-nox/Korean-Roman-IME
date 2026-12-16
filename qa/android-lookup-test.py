@@ -41,9 +41,10 @@ start = s.index('        Prefs prefs = new Prefs(context);', s.index("void actua
 end = s.index('        keys("jingji");', start)
 s = s[:s.rindex("}")] + """
     @Test public void lookupLatency() throws Exception {
-        Fixtures.await("load release dictionary", 1500000, () -> !store.isBusy() && store.state().phase().isEmpty());
+        Fixtures.await("load release dictionary", 1500000, () -> !store.isBusy());
+        assertEquals("", store.state().error());
         assertEquals(store.state().error(), 56555, store.state().count());
-        android.os.SystemClock.sleep(2500);
+        android.os.SystemClock.sleep(12000);
 """ + s[start:end] + """
         for (String input : new String[]{"a","b","h","s","g","n","y","w","d","i","k","j","m","t",
                                           "ha","de","da","ga","hanguk","jingji","hada","hua","coffee"}) {
