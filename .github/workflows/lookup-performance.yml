@@ -9,6 +9,10 @@ permissions:
 jobs:
   compare:
     runs-on: windows-2025
+    strategy:
+      fail-fast: false
+      matrix:
+        corpus: [release, large]
     timeout-minutes: 35
     steps:
       - uses: actions/checkout@v4
@@ -37,10 +41,14 @@ jobs:
           python -m zipfile -e bench/hanja_dict.zip bench
       - name: Compare the full candidate streams and latency distributions
         shell: pwsh
+        env:
+          CORPUS: ${{ matrix.corpus }}
         run: |
+          $extra = @()
+          if ($env:CORPUS -eq "large") { $extra += "large" }
           foreach ($build in 'baseline','candidate') {
             Push-Location $build
-            if ($build -eq 'candidate') {
+            if ($build -eq 'candidate' -and $env:CORPUS -eq 'release') {
               python qa/instrument-lookup.py
               if ($LASTEXITCODE) { exit $LASTEXITCODE }
               $src = Get-Content -Raw -Encoding utf8 qa/LookupLatency.java
@@ -51,7 +59,7 @@ jobs:
             $cp = "desktop/build/install/desktop/lib/*"
             javac -encoding UTF-8 -cp "$cp" -d out ../candidate/qa/LookupLatency.java
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
-            java -Xmx3g -cp "out;$cp" io.github.aetherionnox.koreanroman.dict.LookupLatency ../bench $build
+            java -Xmx3g -cp "out;$cp" io.github.aetherionnox.koreanroman.dict.LookupLatency ../bench $build @extra
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
             Pop-Location
           }

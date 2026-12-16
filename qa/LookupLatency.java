@@ -22,13 +22,42 @@ public class LookupLatency {
     public static void main(String[] args) throws Exception {
         Path dir = Path.of(args[0]).toAbsolutePath();
         var context = new Application(dir, dir.resolve("assets"));
-        var index = dir.resolve("lookup.db").toFile();
+        boolean scale = args.length > 2;
+        var index = dir.resolve(scale ? "large.db" : "lookup.db").toFile();
         var data = new Pinyin(context);
         var jp = JapaneseReadings.prepare(context, dir.toFile());
         var hanja = new SingleHanja(context);
         if (!index.exists()) {
             int size = DictionaryIndex.build(index, dir.resolve("hanja_dict.db").toFile(), false,
                     "release", data, (stage,n,p) -> {}, null);
+            // Add distinct, longer Korean entries under common prefixes. This
+            // stresses growing posting lists, not an additional linguistic corpus.
+            if (scale) {
+                try (var writer = DictionaryIndex.openWriter(index)) {
+                    writer.beginTransactionNonExclusive();
+                    try {
+                        for (int i = 1; i <= 4; i++) {
+                            int offset = i * size;
+                            String suffix = List.of("", "수", "자", "문", "인").get(i);
+                            String latin = List.of("", "su", "ja", "mun", "in").get(i);
+                            writer.execSQL("INSERT INTO words SELECT id+" + offset + ",word||'" + suffix
+                                    + "','',homonym,target,language,definition,native_status,source_key,'',senses,'[]'"
+                                    + " FROM words WHERE id<=" + size);
+                            writer.execSQL("INSERT INTO variants SELECT id+" + offset
+                                    + ",0,'[]' FROM words WHERE id<=" + size);
+                            writer.execSQL("INSERT OR IGNORE INTO lookup SELECT kind,key||'" + latin
+                                    + "',weight,entry+" + offset + ",0 FROM lookup WHERE kind IN (0,1,3) AND entry<=" + size);
+                            writer.execSQL("INSERT OR IGNORE INTO lookup SELECT kind,key||'" + suffix
+                                    + "',weight,entry+" + offset + ",0 FROM lookup WHERE kind=5 AND entry<=" + size);
+                        }
+                        writer.execSQL("UPDATE metadata SET words=" + (size * 5));
+                        writer.setTransactionSuccessful();
+                    } finally {
+                        writer.endTransaction();
+                    }
+                }
+                size *= 5;
+            }
             System.out.println("Indexed " + size + " entries");
             DictionaryIndex.buildSpelling(index, data, (stage,n,p) -> {});
             DictionaryIndex.buildInflections(index, (stage,n,p) -> {});
@@ -38,6 +67,12 @@ public class LookupLatency {
                 "han","hang","hangu","hanguk","gim","gamsa","sigan","hua","jingji","tou","toutong",
                 "zhongguo","computer","coffee","piping","kankoku","taberu","hada","meogeoyo","guk",
                 "다","가","학교","경제","經濟","ap-ag","zzzz");
+        if (scale) {
+            inputs = new ArrayList<>(inputs);
+            for (char c = 'a'; c <= 'z'; c++) {
+                if (!inputs.contains(String.valueOf(c))) inputs.add(String.valueOf(c));
+            }
+        }
         List<String> snapshot = new ArrayList<>();
         var scheme = Romanizer.Scheme.RR2000;
         try (var db = new DictionaryIndex(index, data)) {
