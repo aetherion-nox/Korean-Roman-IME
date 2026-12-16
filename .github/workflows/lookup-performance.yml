@@ -40,7 +40,7 @@ jobs:
         run: |
           foreach ($build in 'baseline','candidate') {
             Push-Location $build
-            .\gradlew.bat :desktop:installDist
+            .\gradlew.bat :desktop:test :desktop:installDist
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
             $cp = "desktop/build/install/desktop/lib/*"
             javac -encoding UTF-8 -cp "$cp" -d out ../candidate/qa/LookupLatency.java

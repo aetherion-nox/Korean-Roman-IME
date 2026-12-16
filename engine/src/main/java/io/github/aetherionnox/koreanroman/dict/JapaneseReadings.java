@@ -160,7 +160,7 @@ final class JapaneseReadings {
                 | (options.enabled(FuzzyConfig.Rule.JP_HIRAGANA) ? 4 : 0);
         if (fuzzy && (!options.enabled(FuzzyConfig.MASTER) || rules == 0)) return result;
         List<String> spellings = spellings(needle);
-        try (RandomAccessFile file = new RandomAccessFile(fuzzy ? folded : exact, "r")) {
+        try (ReadingCursor file = new ReadingCursor(fuzzy ? folded : exact)) {
             for (int i = 0; i < spellings.size(); i++) {
                 String spelling = spellings.get(i);
                 int limit = i == 0 ? ROW_LIMIT : 36;
@@ -172,7 +172,7 @@ final class JapaneseReadings {
         return result;
     }
 
-    private static void query(RandomAccessFile file, Map<String, Integer> result, String spelling,
+    private static void query(ReadingCursor file, Map<String, Integer> result, String spelling,
                               List<String> spellings, boolean fuzzy, boolean exactOnly, int rules,
                               int limit, CancellationSignal signal) throws IOException {
         String probe = fuzzy ? fold(spelling, ALL_RULES) : spelling;
@@ -183,20 +183,77 @@ final class JapaneseReadings {
             if (signal != null) signal.throwIfCanceled();
             String row = file.readLine();
             if (row == null || !row.startsWith(probe)) break;
+            // Exact TSV keys are sorted, with TAB before any continuation letter.
+            if (exactOnly && !fuzzy && (row.length() == probe.length() || row.charAt(probe.length()) != '\t')) break;
             String[] fields = row.split("\t");
             if (fields.length != (fuzzy ? 3 : 2)) continue;
             String reading = fields[fuzzy ? 1 : 0];
             String key = fuzzy ? fold(reading, rules) : reading;
             if (fuzzy && spellings.stream().anyMatch(reading::startsWith)) continue;
             if (!key.equals(comparison) && (exactOnly || !key.startsWith(comparison))) continue;
-            String hanja = new String(fields[fields.length - 1].getBytes(StandardCharsets.ISO_8859_1),
-                    StandardCharsets.UTF_8);
+            String hanja = fields[fields.length - 1];
             int quality = (fuzzy ? 4 : 0) + (key.equals(comparison) ? 0 : 1);
             result.merge(hanja, quality, Math::min);
         }
     }
 
-    private static long lowerBound(RandomAccessFile file, String key) throws IOException {
+    // RandomAccessFile.readLine() issues a native read for every byte. Keep one
+    // page per active query and decode UTF-8 only after assembling the whole row.
+    static final class ReadingCursor implements AutoCloseable {
+        private final RandomAccessFile file;
+        private final byte[] page = new byte[4096];
+        private long base = -1;
+        private long pos;
+        private int size;
+
+        ReadingCursor(File source) throws IOException {
+            file = new RandomAccessFile(source, "r");
+        }
+
+        long length() throws IOException { return file.length(); }
+        long getFilePointer() { return pos; }
+        void seek(long next) { pos = next; }
+
+        int read() throws IOException {
+            if (pos < base || pos >= base + size) {
+                base = pos;
+                file.seek(pos);
+                size = file.read(page);
+                if (size <= 0) return -1;
+            }
+            return page[(int) (pos++ - base)] & 255;
+        }
+
+        String readLine() throws IOException {
+            java.io.ByteArrayOutputStream parts = null;
+            for (;;) {
+                int first = read();
+                if (first < 0) {
+                    if (parts == null) return null;
+                    break;
+                }
+                int start = (int) (pos - base - 1);
+                int end = start;
+                while (end < size && page[end] != '\n') end++;
+                int count = end - start;
+                pos = base + end + (end < size ? 1 : 0);
+                if (end < size && parts == null) return decode(page, start, count);
+                if (parts == null) parts = new java.io.ByteArrayOutputStream();
+                parts.write(page, start, count);
+                if (end < size) break;
+            }
+            return decode(parts.toByteArray(), 0, parts.size());
+        }
+
+        private static String decode(byte[] bytes, int start, int count) {
+            if (count > 0 && bytes[start + count - 1] == '\r') count--;
+            return new String(bytes, start, count, StandardCharsets.UTF_8);
+        }
+
+        @Override public void close() throws IOException { file.close(); }
+    }
+
+    private static long lowerBound(ReadingCursor file, String key) throws IOException {
         long low = 0, high = file.length();
         while (low < high) {
             long mid = (low + high) >>> 1;

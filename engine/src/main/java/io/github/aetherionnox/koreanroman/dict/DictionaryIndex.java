@@ -70,6 +70,7 @@ final class DictionaryIndex implements AutoCloseable {
     private final boolean packedInflections;
     private final boolean compactPinyin;
     private final Pinyin pinyinData;
+    private volatile boolean shortIndexReady;
 
     static boolean compatible(File file) {
         if (!file.isFile()) return false;
@@ -103,6 +104,56 @@ final class DictionaryIndex implements AutoCloseable {
         compactPinyin = compactPinyin(db);
         spellingPending = FuzzyLookup.pending(db);
         hasSpellingIndex = !spellingPending && FuzzyLookup.available(db);
+    }
+
+    // Optional covering tables for the immutable main dictionary. Existing indexes
+    // remain usable while a separate writer builds them, or if storage is low.
+    void prepareShortIndex(File file, android.content.Context context) throws IOException {
+        if (!sharedPinyin() || shortIndexReady) return;
+        try (SQLiteDatabase writer = openWriter(file)) {
+            writer.beginTransactionNonExclusive();
+            try {
+                if (android.database.DatabaseUtils.longForQuery(writer,
+                        "SELECT count(*) FROM sqlite_master WHERE type='table' AND name IN "
+                        + "('short_lookup_v1','short_pinyin_v1')", null) != 2) {
+                    writer.execSQL("CREATE TABLE short_lookup_v1 (kind INTEGER NOT NULL, key TEXT NOT NULL,"
+                            + " entry INTEGER NOT NULL, variant INTEGER NOT NULL,"
+                            + " PRIMARY KEY(kind,key,entry,variant)) WITHOUT ROWID");
+                    // Count Hangul syllables exactly as syllables() does, including mixed-script entries.
+                    writer.execSQL("INSERT OR IGNORE INTO short_lookup_v1 SELECT kind,key,entry,variant FROM lookup"
+                            + " WHERE entry IN (SELECT id FROM words WHERE word NOT GLOB '*[가-힣]*[가-힣]*')");
+                    writer.execSQL("CREATE TABLE short_pinyin_v1 (letter TEXT NOT NULL, id INTEGER NOT NULL,"
+                            + " key TEXT NOT NULL, PRIMARY KEY(letter,id)) WITHOUT ROWID");
+                    Pinyin data = new Pinyin(context);
+                    try (Cursor keys = writer.rawQuery("SELECT s.id,s.key FROM spelling_keys s WHERE s.kind="
+                            + Source.HANJA.ordinal() + " AND length(trim(s.key,char(57344)))=1"
+                            + " AND EXISTS(SELECT 1 FROM lookup k WHERE k.kind=s.kind AND k.key=s.key AND k.weight=0)", null);
+                         SQLiteStatement add = writer.compileStatement("INSERT INTO short_pinyin_v1 VALUES (?,?,?)")) {
+                        while (keys.moveToNext()) {
+                            String key = keys.getString(1);
+                            int letters = 0;
+                            for (String reading : data.scopedReadings(key)) {
+                                for (int j = 0; j < reading.length(); j++) {
+                                    int bit = reading.charAt(j) - 'a';
+                                    if (bit >= 0 && bit < 26) letters |= 1 << bit;
+                                }
+                            }
+                            add.bindLong(2, keys.getLong(0));
+                            add.bindString(3, key);
+                            while (letters != 0) {
+                                add.bindString(1, String.valueOf((char) ('a' + Integer.numberOfTrailingZeros(letters))));
+                                add.execute();
+                                letters &= letters - 1;
+                            }
+                        }
+                    }
+                }
+                writer.setTransactionSuccessful();
+            } finally {
+                writer.endTransaction();
+            }
+            shortIndexReady = true;
+        }
     }
 
     interface Progress { void update(String phase, int rows, int percent); }
@@ -150,7 +201,7 @@ final class DictionaryIndex implements AutoCloseable {
 
     static void dropDerivedSchema(SQLiteDatabase db) {
         for (String table : new String[]{"metadata", "words", "variants", "components", "lookup",
-                "base_progress", "spelling_build", "spelling_grams", "spelling_keys", "inflections",
+                "short_lookup_v1", "short_pinyin_v1", "base_progress", "spelling_build", "spelling_grams", "spelling_keys", "inflections",
                 "inflection_forms", "inflection_prefixes"})
             db.execSQL("DROP TABLE IF EXISTS " + table);
     }
@@ -1011,6 +1062,13 @@ final class DictionaryIndex implements AutoCloseable {
                 + " AND spelling_grams MATCH ?";
         if (exactOnly) sql += " AND " + length + "<=" + text.length();
         if (needle.edits() == 0) sql += " ORDER BY 2,s.id";
+        // The ranking cutoff can only tighten as we visit more keys. No longer
+        // origin can be exact for one letter or outrank this one-syllable page.
+        if (shortIndexReady && text.length() == 1 && needle.edits() == 0
+                && (exactOnly || !out.canPlace("", 2, 0, 1))) {
+            sql = "SELECT key,1 FROM short_pinyin_v1 WHERE letter=? ORDER BY id";
+            grams = text;
+        }
         int matches = 0;
         int previousLength = 0;
         Map<String, Integer> batch = new LinkedHashMap<>();
@@ -1052,6 +1110,27 @@ final class DictionaryIndex implements AutoCloseable {
     }
 
     private void query(RankedMatches out, List<Key> inputs, boolean exactOnly, CancellationSignal signal) {
+        if (shortIndexReady && !exactOnly && inputs.stream().allMatch(k -> k.text().length() < 3)
+                && inputs.stream().anyMatch(k -> k.text().length() == 1)) {
+            RankedMatches page = new RankedMatches(out.limit, out.normalWords);
+            page.ordered.addAll(out.ordered);
+            page.visible.putAll(out.visible);
+            query(page, inputs, false, signal, true);
+            // All exact keys were included, even long words. Skip the large
+            // prefix scan only if no omitted result can enter the bounded list.
+            if (!page.canPlace("", 2, 0, 1)) {
+                out.ordered.clear();
+                out.visible.clear();
+                out.ordered.addAll(page.ordered);
+                out.visible.putAll(page.visible);
+                return;
+            }
+        }
+        query(out, inputs, exactOnly, signal, false);
+    }
+
+    private void query(RankedMatches out, List<Key> inputs, boolean exactOnly, CancellationSignal signal,
+                       boolean shortOnly) {
         List<String> args = new ArrayList<>();
         List<String> sources = new ArrayList<>();
         List<Key> probes = new ArrayList<>(inputs);
@@ -1066,7 +1145,13 @@ final class DictionaryIndex implements AutoCloseable {
             boolean shortNeedle = needle.length() < 3;
             String terms = hasSpellingIndex && !exactOnly && !shortNeedle
                     ? FuzzyLookup.containsTerms(input.source().ordinal(), needle) : "";
-            if ((spellingPending || shortNeedle || terms.isEmpty()) && !exactOnly) {
+            if (shortOnly) {
+                sources.add("SELECT k.entry,k.variant,k.kind,k.key,? AS needle FROM lookup k WHERE k.kind=? AND k.key=?");
+                Collections.addAll(args, needle, kind, needle);
+                sources.add("SELECT k.entry,k.variant,k.kind,k.key,? AS needle FROM short_lookup_v1 k"
+                        + " WHERE k.kind=? AND k.key>? AND k.key<? AND instr(k.key,?)=1");
+                Collections.addAll(args, needle, kind, needle, prefixEnd(needle), needle);
+            } else if ((spellingPending || shortNeedle || terms.isEmpty()) && !exactOnly) {
                 // Prefix scan only: typing starts at the beginning of a romanization key.
                 sources.add("SELECT k.entry,k.variant,k.kind,k.key,? AS needle FROM lookup k"
                         + " WHERE k.kind=? AND k.key>=? AND k.key<? AND instr(k.key,?)=1");

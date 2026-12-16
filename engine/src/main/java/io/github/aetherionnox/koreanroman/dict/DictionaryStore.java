@@ -475,6 +475,15 @@ public final class DictionaryStore implements AutoCloseable {
         } finally {
             busy.set(false);
         }
+        // Keep optional acceleration off the startup and import critical paths.
+        // The single writer owns the active index until this job returns.
+        if (index != null && version != null && !status.basicOnly() && status.error().isEmpty()) {
+            try {
+                index.prepareShortIndex(new File(version, "index.db"), context);
+            } catch (IOException | RuntimeException unavailable) {
+                android.util.Log.w("RomanIME", "Using full prefix lookup", unavailable);
+            }
+        }
     }
 
     static String bundledRevision(Context context, String asset) throws IOException {

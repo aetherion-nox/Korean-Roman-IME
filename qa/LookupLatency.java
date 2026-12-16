@@ -41,6 +41,15 @@ public class LookupLatency {
         List<String> snapshot = new ArrayList<>();
         var scheme = Romanizer.Scheme.RR2000;
         try (var db = new DictionaryIndex(index, data)) {
+            try {
+                long start = System.nanoTime();
+                var prepare = DictionaryIndex.class.getDeclaredMethod("prepareShortIndex",
+                        java.io.File.class, android.content.Context.class);
+                prepare.invoke(db,index,context);
+                System.out.println("Short index preparation ms " + (System.nanoTime() - start) / 1e6);
+            } catch (NoSuchMethodException baseline) {
+                if (!args[1].equals("baseline")) throw baseline;
+            }
             for (int pass = 0; pass < 4; pass++) {
                 long[] normal = new long[inputs.size()], fuzzy = new long[inputs.size()];
                 int i = 0;
