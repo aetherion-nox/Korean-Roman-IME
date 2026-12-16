@@ -48,17 +48,15 @@ jobs:
           if ($env:CORPUS -eq "large") { $extra += "large" }
           foreach ($build in 'baseline','candidate') {
             Push-Location $build
-            if ($build -eq 'candidate' -and $env:CORPUS -eq 'release') {
-              python qa/instrument-lookup.py
-              if ($LASTEXITCODE) { exit $LASTEXITCODE }
-              $src = Get-Content -Raw -Encoding utf8 qa/LookupLatency.java
-              $src.Replace('// TRACE_KEY','android.database.Cursor.key = pass == 3 ? input : null;').Replace('// TRACE_DONE','android.database.Cursor.key = null;') | Set-Content -Encoding utf8 qa/LookupLatency.java
-            }
             .\gradlew.bat :desktop:test :desktop:installDist
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
             $cp = "desktop/build/install/desktop/lib/*"
             javac -encoding UTF-8 -cp "$cp" -d out ../candidate/qa/LookupLatency.java
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            if ($build -eq 'baseline') {
+              java -Xmx3g -cp "out;$cp" io.github.aetherionnox.koreanroman.dict.LookupLatency ../bench prepare @extra
+              if ($LASTEXITCODE) { exit $LASTEXITCODE }
+            }
             java -Xmx3g -cp "out;$cp" io.github.aetherionnox.koreanroman.dict.LookupLatency ../bench $build @extra
             if ($LASTEXITCODE) { exit $LASTEXITCODE }
             Pop-Location

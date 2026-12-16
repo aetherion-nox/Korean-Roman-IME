@@ -71,6 +71,7 @@ final class DictionaryIndex implements AutoCloseable {
     private final boolean compactPinyin;
     private final Pinyin pinyinData;
     private volatile boolean shortIndexReady;
+    private volatile PinyinFilter pinyinFilter;
 
     static boolean compatible(File file) {
         if (!file.isFile()) return false;
@@ -111,6 +112,7 @@ final class DictionaryIndex implements AutoCloseable {
     void prepareShortIndex(File file, android.content.Context context) throws IOException {
         if (!sharedPinyin() || shortIndexReady) return;
         try (SQLiteDatabase writer = openWriter(file)) {
+            Pinyin data = null;
             writer.beginTransactionNonExclusive();
             try {
                 if (android.database.DatabaseUtils.longForQuery(writer,
@@ -124,7 +126,7 @@ final class DictionaryIndex implements AutoCloseable {
                             + " WHERE entry IN (SELECT id FROM words WHERE word NOT GLOB '*[가-힣]*[가-힣]*')");
                     writer.execSQL("CREATE TABLE short_pinyin_v1 (letter TEXT NOT NULL, id INTEGER NOT NULL,"
                             + " key TEXT NOT NULL, PRIMARY KEY(letter,id)) WITHOUT ROWID");
-                    Pinyin data = new Pinyin(context);
+                    data = new Pinyin(context);
                     try (Cursor keys = writer.rawQuery("SELECT s.id,s.key FROM spelling_keys s WHERE s.kind="
                             + Source.HANJA.ordinal() + " AND length(trim(s.key,char(57344)))=1"
                             + " AND EXISTS(SELECT 1 FROM lookup k WHERE k.kind=s.kind AND k.key=s.key AND k.weight=0)", null);
@@ -153,6 +155,14 @@ final class DictionaryIndex implements AutoCloseable {
                 writer.endTransaction();
             }
             shortIndexReady = true;
+            writer.beginTransactionNonExclusive();
+            try {
+                PinyinFilter ready = PinyinFilter.loadOrBuild(writer, context, data);
+                writer.setTransactionSuccessful();
+                pinyinFilter = ready;
+            } finally {
+                writer.endTransaction();
+            }
         }
     }
 
@@ -201,7 +211,7 @@ final class DictionaryIndex implements AutoCloseable {
 
     static void dropDerivedSchema(SQLiteDatabase db) {
         for (String table : new String[]{"metadata", "words", "variants", "components", "lookup",
-                "short_lookup_v1", "short_pinyin_v1", "base_progress", "spelling_build", "spelling_grams", "spelling_keys", "inflections",
+                "short_lookup_v1", "short_pinyin_v1", "pinyin_filter_v1", "base_progress", "spelling_build", "spelling_grams", "spelling_keys", "inflections",
                 "inflection_forms", "inflection_prefixes"})
             db.execSQL("DROP TABLE IF EXISTS " + table);
     }
@@ -845,7 +855,7 @@ final class DictionaryIndex implements AutoCloseable {
     private void queryFuzzy(RankedMatches ranked, String raw, Romanizer.Scheme scheme, boolean roman,
                             boolean pinyin, boolean loan, FuzzyConfig options, CancellationSignal signal) {
         List<FuzzyLookup.Probe> probes = FuzzyLookup.probes(db, hasSpellingIndex, raw, scheme,
-                roman, pinyin, loan, options, signal);
+                roman, pinyin, loan, options, signal, pinyinFilter);
         if (pinyin && sharedPinyin() && options.enabled(FuzzyConfig.MASTER)) {
             int count = 0;
             for (FuzzyRules.Needle needle : FuzzyRules.pinyin(Pinyin.key(raw), options)) {
@@ -1055,6 +1065,8 @@ final class DictionaryIndex implements AutoCloseable {
                                    CancellationSignal signal) {
         String text = needle.text();
         if (text.length() > 160 || !FuzzyRules.asciiWord(text)) return;
+        PinyinFilter filter = pinyinFilter;
+        if (filter != null && !filter.possible(needle, false)) return;
         String grams = FuzzyLookup.sharedPinyinTerms(text);
         String length = "length(trim(s.key,char(57344)))";
         String sql = "SELECT s.key," + length + " FROM spelling_grams CROSS JOIN spelling_keys s"

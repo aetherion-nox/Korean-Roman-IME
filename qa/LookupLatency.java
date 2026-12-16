@@ -62,6 +62,7 @@ public class LookupLatency {
             DictionaryIndex.buildSpelling(index, data, (stage,n,p) -> {});
             DictionaryIndex.buildInflections(index, (stage,n,p) -> {});
         }
+        if (args[1].equals("prepare")) return;
         List<String> inputs = List.of("a","b","s","h","g","k","d","w","i","y","n","t","m","j",
                 "an","ng","ha","de","da","ge","eu","bs","si","ga","go","yi","ll","ji","zh","to",
                 "han","hang","hangu","hanguk","gim","gamsa","sigan","hua","jingji","tou","toutong",
@@ -89,7 +90,6 @@ public class LookupLatency {
                 long[] normal = new long[inputs.size()], fuzzy = new long[inputs.size()];
                 int i = 0;
                 for (String input : inputs) {
-                    // TRACE_KEY
                     long start = System.nanoTime();
                     var standard = hits(DictionaryIndex.searchAll(input,scheme,true,true,true,false,
                             FuzzyConfig.DEFAULT,jp,hanja,null,true,db));
@@ -97,9 +97,10 @@ public class LookupLatency {
                     var complete = hits(DictionaryIndex.searchFuzzyAll(input,scheme,true,true,true,
                             FuzzyConfig.DEFAULT,standard,jp,null,db));
                     long end = System.nanoTime();
-                    // TRACE_DONE
                     normal[i] = mid-start;
                     fuzzy[i] = end-mid;
+                    if (pass == 3) System.out.printf(Locale.ROOT, "Warm %s %-10s normal %.2f fuzzy %.2f ms%n",
+                            args[1],input,normal[i]/1e6,fuzzy[i]/1e6);
                     if (pass == 0) {
                         snapshot.add(input + "\t" + standard + "\t" + complete);
                         System.out.printf(Locale.ROOT, "Cold %s %-10s normal %.2f fuzzy %.2f ms%n",
