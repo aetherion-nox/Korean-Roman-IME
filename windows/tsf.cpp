@@ -320,7 +320,7 @@ public:
         // Do not set TF_LBI_STYLE_SHOWNINTRAY: that places a second IME button in the
         // notification area. Mode stays on the native input indicator; settings open
         // from the language-bar item menu or ITfFnConfigure.
-        info->dwStyle = TF_LBI_STYLE_BTN_MENU;
+        info->dwStyle = TF_LBI_STYLE_BTN_BUTTON | TF_LBI_STYLE_BTN_MENU;
         lstrcpynW(info->szDescription, DisplayName, static_cast<int>(std::size(info->szDescription)));
         return S_OK;
     }
@@ -332,24 +332,60 @@ public:
     HRESULT STDMETHODCALLTYPE Show(BOOL) override { return S_OK; }
     HRESULT STDMETHODCALLTYPE GetTooltipString(BSTR* text) override { return copyText(text, Names[mode]); }
     HRESULT STDMETHODCALLTYPE GetText(BSTR* text) override { return copyText(text, Glyphs[mode]); }
-    HRESULT STDMETHODCALLTYPE OnClick(TfLBIClick, POINT, const RECT*) override {
-        // Menu-style items open through InitMenu/OnMenuSelect instead of OnClick.
+    static constexpr UINT SettingsCommand = 1;
+    static const wchar_t* settingsLabel() {
+        switch (PRIMARYLANGID(GetUserDefaultUILanguage())) {
+        case LANG_CHINESE: return SUBLANGID(GetUserDefaultUILanguage()) == SUBLANG_CHINESE_SIMPLIFIED
+                                    ? L"设置" : L"設定";
+        case LANG_KOREAN: return L"설정";
+        case LANG_JAPANESE: return L"設定";
+        default: return L"Settings";
+        }
+    }
+
+    // Some hosts forward right-clicks, others build the menu through InitMenu.
+    // The candidate window can be hidden, non-activating or message-only.
+    static UINT popup(POINT point) {
+        HMENU menu = CreatePopupMenu();
+        if (!menu) return SettingsCommand;
+        if (!AppendMenuW(menu, MF_STRING, SettingsCommand, settingsLabel())) {
+            DestroyMenu(menu);
+            return SettingsCommand;
+        }
+        HWND owner = CreateWindowExW(WS_EX_TOOLWINDOW, L"STATIC", L"", WS_POPUP,
+                                     point.x, point.y, 1, 1, nullptr, nullptr, module, nullptr);
+        UINT command = SettingsCommand;
+        if (owner) {
+            SetForegroundWindow(owner);
+            command = TrackPopupMenuEx(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY,
+                                       point.x, point.y, owner, nullptr);
+            DestroyWindow(owner);
+        }
+        DestroyMenu(menu);
+        return command;
+    }
+    HRESULT STDMETHODCALLTYPE OnClick(TfLBIClick click, POINT point, const RECT*) override {
+        try {
+            // The modal menu may pump a TSF deactivation. Keep only the independent launcher.
+            if (click == TF_LBI_CLK_RIGHT) {
+                auto open = settingsAction;
+                if (open && popup(point) == SettingsCommand) open();
+            } else if (click == TF_LBI_CLK_LEFT) {
+                auto action = toggle;
+                if (action) action();
+            }
+        } catch (...) { return E_FAIL; }
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE InitMenu(ITfMenu* menu) override {
         if (!menu) return E_POINTER;
-        constexpr wchar_t settings[] = L"Korean Roman IME Settings";
-        HRESULT result = menu->AddMenuItem(1, 0, nullptr, nullptr, settings,
-            static_cast<ULONG>(std::size(settings) - 1), nullptr);
-        if (FAILED(result)) return result;
-        constexpr wchar_t toggleMode[] = L"Toggle English / Korean";
-        return menu->AddMenuItem(2, 0, nullptr, nullptr, toggleMode,
-            static_cast<ULONG>(std::size(toggleMode) - 1), nullptr);
+        const auto label = settingsLabel();
+        return menu->AddMenuItem(SettingsCommand, 0, nullptr, nullptr, label,
+                                 static_cast<ULONG>(wcslen(label)), nullptr);
     }
     HRESULT STDMETHODCALLTYPE OnMenuSelect(UINT id) override {
         try {
-            if (id == 1 && settingsAction) settingsAction();
-            else if (id == 2 && toggle) toggle();
+            if (id == SettingsCommand && settingsAction) settingsAction();
         } catch (...) { return E_FAIL; }
         return S_OK;
     }
@@ -829,27 +865,16 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
         writeMode();
     }
 
-    void showSettingsMenu() {
-        HMENU menu = CreatePopupMenu();
-        if (!menu) { StartSettings(module); return; }
-        AppendMenuW(menu, MF_STRING, 1, L"Korean Roman IME Settings");
-        POINT point{};
-        GetCursorPos(&point);
-        SetForegroundWindow(window);
-        UINT action = TrackPopupMenu(menu, TPM_RETURNCMD | TPM_RIGHTBUTTON | TPM_NONOTIFY,
-                                     point.x, point.y, 0, window, nullptr);
-        DestroyMenu(menu);
-        PostMessageW(window, WM_NULL, 0, 0);
-        if (action == 1) StartSettings(module);
-    }
-
     void installModeItem() {
         Com<ITfCompartmentMgr> compartments;
         if (SUCCEEDED(manager->GetGlobalCompartment(compartments.put())))
             compartments->GetCompartment(SharedModeId, sharedMode.put());
-        *modeItem.put() = new ModeItem([this] { syncMode(); toggleEnglish(); }, [this] { showSettingsMenu(); });
-        if (SUCCEEDED(manager.as(languageBar)))
-            modeRegistered = SUCCEEDED(languageBar->AddItem(modeItem.get()));
+        *modeItem.put() = new ModeItem([this] { syncMode(); toggleEnglish(); }, [] { StartSettings(module); });
+        if (SUCCEEDED(manager.as(languageBar))) {
+            const HRESULT hr = languageBar->AddItem(modeItem.get());
+            modeRegistered = SUCCEEDED(hr);
+            traceEdit(tsfTrace, L"Register input mode button", hr);
+        }
         syncMode();
         publishConversionMode();
         SetTimer(window, ModeTimer, 300, nullptr);
