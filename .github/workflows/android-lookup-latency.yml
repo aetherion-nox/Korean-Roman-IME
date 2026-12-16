@@ -1,0 +1,81 @@
+name: Android keyboard latency on the release dictionary
+on:
+  push:
+    branches: [perf/android-v2-candidates]
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 38
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: candidate
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          path: baseline
+          ref: 7c75b448a11476d71950978ce34523116ec69d04
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+      - name: Prepare production dictionaries and compile both test builds
+        env:
+          KOREAN_IME_CI_APK_DICTIONARY_FALLBACK: '1'
+        run: |
+          bash candidate/scripts/fetch-release-dictionaries.sh dictionaries
+          for dir in baseline candidate; do
+            cp dictionaries/hanja_dict.zip "$dir/app/src/main/assets/builtin-hanja.zip"
+            cp dictionaries/japanese/*.tsv "$dir/app/src/main/assets/"
+            python3 candidate/qa/android-lookup-test.py "$dir"
+            (cd "$dir" && bash gradlew :app:testDebugUnitTest :app:assembleDebug :app:assembleDebugAndroidTest)
+          done
+      - name: Measure first dictionary candidate and full results at pre-draw
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p out/update-check
+          sudo chmod a+rw /dev/kvm
+          export ANDROID_USER_HOME="$RUNNER_TEMP/android" ANDROID_AVD_HOME="$RUNNER_TEMP/android/avd"
+          export PATH="$ANDROID_HOME/platform-tools:$PATH"
+          sdkmanager="$(find "$ANDROID_HOME/cmdline-tools" -path '*/bin/sdkmanager' | sort -V | tail -1)"
+          "$sdkmanager" 'system-images;android-34;google_apis;x86_64' 'platform-tools' 'emulator'
+          mkdir -p "$ANDROID_AVD_HOME"
+          echo no | "$(dirname "$sdkmanager")/avdmanager" create avd --force --name ime-update-qa --package 'system-images;android-34;google_apis;x86_64'
+          "$ANDROID_HOME/emulator/emulator" -avd ime-update-qa -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -accel on > out/update-check/emulator.log 2>&1 &
+          emu=$!
+          trap 'adb logcat -d -s AndroidRuntime > out/update-check/runtime.log || true; kill "$emu" 2>/dev/null || true' EXIT
+          for i in $(seq 1 100); do
+            kill -0 "$emu" || exit 1
+            if [[ "$(timeout 3 adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r' || true)" == 1 ]]; then break; fi
+            sleep 2
+          done
+          test "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1
+          adb shell input keyevent 82
+          pkg=io.github.aetherionnox.koreanroman
+          adb shell settings put global window_animation_scale 0
+          adb shell settings put global animator_duration_scale 0
+          adb shell settings put global transition_animation_scale 0
+          for dir in baseline candidate; do
+            adb install -r "$dir/app/build/outputs/apk/debug/app-debug.apk"
+            adb install -r -t "$dir/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
+            adb shell ime enable "$pkg/.ime.RomanImeService"
+            adb shell ime set "$pkg/.ime.RomanImeService"
+            adb logcat -c
+            adb shell am instrument -w -e class "$pkg.KeyboardOnDeviceTest#lookupLatency" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee "out/update-check/$dir.txt"
+            adb logcat -d -s ImeLatency:I | tee "out/update-check/$dir.log"
+            grep -E '^OK \([0-9]+ tests?\)' "out/update-check/$dir.txt"
+            grep -q "complete" "out/update-check/$dir.log"
+          done
+          adb shell am instrument -w -e class "$pkg.KeyboardOnDeviceTest#actualImeCanSelectFromTheCompletedExpandedPanel" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee out/update-check/select.txt
+          grep -E '^OK \([0-9]+ tests?\)' out/update-check/select.txt
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: android-lookup-evidence
+          path: out/update-check
+          if-no-files-found: ignore

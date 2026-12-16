@@ -8,6 +8,7 @@ on:
         type: boolean
         default: false
   push:
+    branches-ignore: [perf/android-v2-candidates]
   pull_request:
 
 permissions:

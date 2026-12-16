@@ -8,6 +8,35 @@ import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
 public class JapaneseReadingsTest {
+    @Test public void utf8RowsCrossPagesAndSupportBackwardsSeeks() throws Exception {
+        java.io.File input = java.io.File.createTempFile("ime-read", ".tsv");
+        try {
+            String first = "aa\t" + "a".repeat(4092) + "漢字";
+            String data = first + "\r\nbb\t漢\nbbb\t字\ncc\t靴";
+            try (var out = new java.io.FileOutputStream(input)) {
+                out.write(data.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            }
+            try (var cursor = new JapaneseReadings.ReadingCursor(input)) {
+                assertEquals(first, cursor.readLine());
+                long second = cursor.getFilePointer();
+                assertEquals("bb\t漢", cursor.readLine());
+                assertEquals("bbb\t字", cursor.readLine());
+                assertEquals("cc\t靴", cursor.readLine());
+                assertEquals(null, cursor.readLine());
+                cursor.seek(second);
+                assertEquals("bb\t漢", cursor.readLine());
+                cursor.seek(0);
+                assertEquals(first, cursor.readLine());
+            }
+            JapaneseReadings readings = new JapaneseReadings(input, input);
+            assertEquals(java.util.Map.of("漢", 0), readings.find("bb", false, true, FuzzyConfig.OFF, null));
+            assertEquals(java.util.Map.of("漢", 0, "字", 1), readings.find("bb", false, false, FuzzyConfig.OFF, null));
+            assertEquals(java.util.Map.of("靴", 0), readings.find("cc", false, true, FuzzyConfig.OFF, null));
+        } finally {
+            input.delete();
+        }
+    }
+
     @Test public void geminationAndBothLongVowelRulesAreIndependent() {
         assertEquals("kekon", JapaneseReadings.fold("kekkon", 1));
         assertEquals("kekkon", JapaneseReadings.fold("kekkon", 2 | 4));
