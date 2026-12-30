@@ -71,7 +71,17 @@ public final class RomanImeService extends InputMethodService {
     private long panelGeneration;
     private Runnable lookup;
     private CancellationSignal searchSignal;
+    private CancellationSignal warming;
+    private final Runnable prepareInitials = this::warmNextInitial;
+    private boolean destroyed;
+    private int warmRetries;
+
     private final Runnable updateDictionaryCandidates = () -> {
+        if (destroyed) return;
+        if (raw.length() == 0) {
+            scheduleInitials();
+            return;
+        }
         if (keyboard == null || keyboard.hasActionPanel() || finishing
                 || raw.length() == 0 || !isInputViewShown()) return;
         invalidate();
@@ -117,6 +127,7 @@ public final class RomanImeService extends InputMethodService {
         prefs.observe(keyboardPositionChanged);
         dictionary = DictionaryStore.getForAndroidIme(this);
         dictionary.observeSearchable(dictionaryChanged);
+        scheduleInitials();
     }
 
     @Override public View onCreateInputView() {
@@ -145,6 +156,7 @@ public final class RomanImeService extends InputMethodService {
         if (keyboard != null) keyboard.setBottomOffsetPx(prefs.keyboardOffsetPx());
         mode();
         if (raw.length() > 0) refresh();
+        else scheduleInitials();
     }
 
     @Override public void onFinishInputView(boolean finishingInput) {
@@ -159,6 +171,7 @@ public final class RomanImeService extends InputMethodService {
     }
 
     @Override public void onDestroy() {
+        destroyed = true;
         prefs.stopObserving(keyboardPositionChanged);
         dictionary.stopObservingSearchable(dictionaryChanged);
         main.removeCallbacks(updateDictionaryCandidates);
@@ -372,11 +385,64 @@ public final class RomanImeService extends InputMethodService {
         DictionaryStore.State state = dictionary.state();
         if (prefs.flag("strict", false) || (!pastedWord && (prefs.flag("jamo", false) || english))
                 || protectedField || (!dictionary.hasSearchableWords() && !dictionary.hasFastHanja()) || raw.length() == 0) return null;
-        String text = java.text.Normalizer.normalize(raw, java.text.Normalizer.Form.NFC);
+        return request(java.text.Normalizer.normalize(raw, java.text.Normalizer.Form.NFC), state);
+    }
+
+    private Request request(String text, DictionaryStore.State state) {
         boolean hangul = text.codePoints().anyMatch(Hangul::isSyllable);
         return new Request(text, prefs.scheme(), hangul || prefs.flag("roman", true),
                 prefs.flag("pinyin", true), prefs.flag("loan", true), prefs.flag("japanese", true), state.revision(), generation, fuzzyConfig,
                 prefs.scheme() == Romanizer.Scheme.RR2000 && prefs.codaMode() == Romanizer.CodaMode.DIRECT);
+    }
+
+    // Speculate only on fixed lower-case letters, never on user text. The
+    // existing revision/settings-aware cache is the sole owner of the results.
+    private void scheduleInitials() {
+        if (destroyed || raw.length() != 0) return;
+        main.removeCallbacks(prepareInitials);
+        warmRetries = 0;
+        main.postDelayed(prepareInitials, 350);
+    }
+
+    private void warmNextInitial() {
+        if (destroyed || warming != null || finishing || raw.length() != 0 || protectedField || english
+                || prefs.flag("strict", false) || prefs.flag("jamo", false)) return;
+        var state = dictionary.state();
+        if (dictionary.isBusy()) {
+            // The searchable notification can precede the end of the import.
+            if (++warmRetries <= 6) main.postDelayed(prepareInitials, 500);
+            return;
+        }
+        if (state.basicOnly() || state.count() == 0 || !state.phase().isEmpty() || !state.error().isEmpty()) return;
+        var first = request("a", state);
+        for (char ch = 'a'; ch <= 'z'; ch++) {
+            var key = new CompletedCandidateLookups.Key(String.valueOf(ch), first.scheme, first.roman,
+                    first.pinyin, first.loan, first.japanese, first.fuzzy, first.directCodas);
+            if (completedLookups.get(key, state.revision(), state, false) != null) continue;
+            var signal = new CancellationSignal();
+            warming = signal;
+            // At most one speculative request exists. A real keystroke cancels
+            // it, and the next letter is submitted only after another idle gap.
+            reads.execute(() -> {
+                List<DictionaryStore.Hit> result = null;
+                try {
+                    if (!signal.isCanceled() && !dictionary.isBusy())
+                        result = InitialLookup.compute(dictionary, key, state.revision(), signal);
+                } catch (RuntimeException unavailable) {
+                    // The foreground path will retry. Never cache partial data.
+                }
+                var complete = result;
+                main.post(() -> {
+                    if (warming != signal) return;
+                    warming = null;
+                    if (destroyed || signal.isCanceled() || complete == null || dictionary.isBusy()
+                            || !state.equals(dictionary.state())) return;
+                    completedLookups.put(key, state.revision(), state, false, complete);
+                    main.postDelayed(prepareInitials, 32);
+                });
+            });
+            return;
+        }
     }
 
     private void search(Request request, boolean exactOnly, Consumer<List<DictionaryStore.Hit>> apply) {
@@ -594,6 +660,11 @@ public final class RomanImeService extends InputMethodService {
 
     private void invalidate() {
         generation++;
+        main.removeCallbacks(prepareInitials);
+        if (warming != null) {
+            warming.cancel();
+            warming = null;
+        }
         alternativesMode = null;
         alternatives = Collections.emptyList();
         pendingRead.clear();
@@ -612,6 +683,7 @@ public final class RomanImeService extends InputMethodService {
         invalidate();
         dismissPanel();
         display();
+        scheduleInitials();
     }
 
     private void reset() {
