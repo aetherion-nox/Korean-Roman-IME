@@ -129,6 +129,26 @@ public final class KeyboardOnDeviceTest {
         require(By.desc("回车"));
         assertFalse(device.hasObject(By.desc("收起候选")));
 
+        // A cancelled touch may warm a result but must never edit the field.
+        clear();
+        keys("ga");
+        expect("가");
+        android.graphics.Point pt = require(By.clazz(android.widget.TextView.class).desc("a")).getVisibleCenter();
+        long down = android.os.SystemClock.uptimeMillis();
+        for (int action : new int[]{android.view.MotionEvent.ACTION_DOWN, android.view.MotionEvent.ACTION_CANCEL}) {
+            android.view.MotionEvent event = android.view.MotionEvent.obtain(down,
+                    android.os.SystemClock.uptimeMillis(), action, pt.x, pt.y, 0);
+            event.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+            try { assertTrue(instr.getUiAutomation().injectInputEvent(event, true)); }
+            finally { event.recycle(); }
+            android.os.SystemClock.sleep(100);
+            instr.runOnMainSync(() -> assertEquals("가", editor.getText().toString()));
+        }
+        tap(By.desc("退格"));
+        tap(By.desc("退格"));
+        expect("");
+        require(By.clazz(android.widget.TextView.class).desc("q")).longClick();
+        expect("1");
         // Touch the on-screen key, not the engine or a hardware key event.
         clear();
         for (int i = 0; i < 18; i++) {

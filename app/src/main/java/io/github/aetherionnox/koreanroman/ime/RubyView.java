@@ -17,7 +17,10 @@ final class RubyView extends View {
     private record Column(Candidate.RubyCell text, float width) {}
     private record Group(String reading, List<Column> columns, float columnsWidth, float width) {}
 
-    private final List<Group> groups = new ArrayList<>();
+    // Immutable after construction. Share just the geometry, never Views,
+    // listeners, pressed states, badges or Android Contexts.
+    record Geometry(List<Group> groups, float width) {}
+    private final List<Group> groups;
     private final Paint base;
     private final Paint reading;
     private final Paint roman;
@@ -65,6 +68,12 @@ final class RubyView extends View {
 
     RubyView(Context context, List<Candidate.RubyGroup> text, StripMetrics metrics) {
 
+        this(context, text, metrics, null);
+    }
+
+    Geometry geometry() { return new Geometry(groups, contentWidth); }
+
+    RubyView(Context context, List<Candidate.RubyGroup> text, StripMetrics metrics, Geometry cached) {
         super(context);
         compact = metrics != null;
         tileHeight = compact ? metrics.height : rowHeight(context);
@@ -77,6 +86,13 @@ final class RubyView extends View {
         columnGap = Ui.dp(context, 3);
         badgeText = compact ? metrics.badgeText : labelPaint(context, isDark(context));
         badgeFill = compact ? metrics.badgeFill : paint(context, 8, isDark(context) ? 0xFFBBC9DB : 0xFF526780);
+        setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
+        if (cached != null) {
+            groups = cached.groups();
+            contentWidth = cached.width();
+            return;
+        }
+        groups = new ArrayList<>(text.size());
         float width = 0;
         for (Candidate.RubyGroup part : text) {
             List<Column> columns = new ArrayList<>();
@@ -93,7 +109,6 @@ final class RubyView extends View {
             width += groupWidth;
         }
         contentWidth = width;
-        setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_YES);
     }
 
     void setSourceBadges(int flags) {

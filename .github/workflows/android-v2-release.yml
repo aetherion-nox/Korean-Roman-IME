@@ -1,7 +1,7 @@
-name: Android 2.0.2 verified release
+name: Android 2.0.3 verified release
 on:
   push:
-    branches: [release/android-v2.0.2]
+    branches: [release/android-v2.0.3]
 permissions:
   contents: read
 jobs:
@@ -17,7 +17,7 @@ jobs:
         with:
           persist-credentials: false
           path: baseline
-          ref: a54fff13f163d7836e9cf49a8bb4dec9862f8371
+          ref: 93548af3a6cf101d0563516afe1999153544d66d
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -149,7 +149,7 @@ jobs:
           apk=app/build/outputs/apk/release/app-release-unsigned.apk
           version=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" |
             sed -n "s/^package:.*versionName='\([^']*\)'.*/\1/p")
-          test "$version" = 2.0.2
+          test "$version" = 2.0.3
           bash scripts/package-android-release.sh "$apk" out/dictionaries "$keys" dist "$version"
           printf 'tag=v%s\n' "$version" >> "$GITHUB_OUTPUT"
       - name: Verify both signed variants and test in-place Android upgrade
@@ -176,17 +176,17 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: signed-android-v2.0.2
+          name: signed-android-v2.0.3
           path: dist
       - name: Publish verified stable APKs
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: v2.0.2
+          RELEASE_TAG: v2.0.3
         run: |
           set -euo pipefail
-          test "$RELEASE_TAG" = v2.0.2
-          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/release/android-v2.0.2" --jq .object.sha)" = "$GITHUB_SHA"
+          test "$RELEASE_TAG" = v2.0.3
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/release/android-v2.0.3" --jq .object.sha)" = "$GITHUB_SHA"
           (cd dist && sha256sum -c SHA256SUMS.txt)
-          gh release create "$RELEASE_TAG" dist/*.apk dist/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Android $RELEASE_TAG" --notes-file docs/android-release-notes/v2.0.2.md --latest
+          gh release create "$RELEASE_TAG" dist/*.apk dist/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Android $RELEASE_TAG" --notes-file docs/android-release-notes/v2.0.3.md --latest
           gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" -D check
           (cd check && sha256sum -c ../dist/SHA256SUMS.txt)

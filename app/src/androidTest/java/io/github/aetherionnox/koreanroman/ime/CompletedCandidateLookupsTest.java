@@ -59,4 +59,29 @@ public final class CompletedCandidateLookupsTest {
         assertNull(cache.get(key("input1", FuzzyConfig.DEFAULT), 3, ready(3), false));
         assertEquals(List.of(), cache.get(key("input0", FuzzyConfig.DEFAULT), 3, ready(3), false));
     }
+
+    @Test public void initialsSurviveEveryPairAndSettingsNeverAlias() {
+        var cache = new CompletedCandidateLookups();
+        for (char a = 'a'; a <= 'z'; a++) {
+            String first = "" + a;
+            cache.put(key(first, FuzzyConfig.DEFAULT), 6, ready(6), false, List.of(hit(first)));
+            for (char b = 'a'; b <= 'z'; b++) {
+                String pair = first + b;
+                cache.put(key(pair, FuzzyConfig.DEFAULT), 6, ready(6), false, List.of(hit(pair)));
+            }
+        }
+        for (char a = 'a'; a <= 'z'; a++) {
+            String first = "" + a;
+            assertEquals(List.of(hit(first)), cache.get(key(first, FuzzyConfig.DEFAULT), 6, ready(6), false));
+            for (char b = 'a'; b <= 'z'; b++) {
+                String pair = first + b;
+                var result = cache.get(key(pair, FuzzyConfig.DEFAULT), 6, ready(6), false);
+                if (result != null || Runtime.getRuntime().maxMemory() >= (384L << 20))
+                    assertEquals(List.of(hit(pair)), result);
+            }
+        }
+        cache.put(key("aa", FuzzyConfig.OFF), 6, ready(6), false, List.of());
+        assertNull(cache.get(key("aa", FuzzyConfig.DEFAULT), 6, ready(6), false));
+        assertNull(cache.get(key("a", FuzzyConfig.DEFAULT), 7, ready(7), false));
+    }
 }

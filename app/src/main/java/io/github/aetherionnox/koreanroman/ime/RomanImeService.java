@@ -132,6 +132,7 @@ public final class RomanImeService extends InputMethodService {
 
     @Override public View onCreateInputView() {
         keyboard = new KeyboardView(this, this::action, prefs::setKeyboardOffsetPx);
+        keyboard.onLetterDown(this::prepareLetter);
         keyboard.setCapsLock(prefs.flag("capsLock", false));
         keyboard.setBottomOffsetPx(prefs.keyboardOffsetPx());
         mode();
@@ -338,8 +339,63 @@ public final class RomanImeService extends InputMethodService {
         refresh(TYPE_LOOKUP_MS);
     }
 
+    // One speculative lookup. All delivery and adoption happens on the UI
+    // thread. Nothing is shown, committed or cached for an unconfirmed tap.
+    private static final class Press {
+        final Request request;
+        Runnable latest;
+        boolean accepted;
+        Press(Request request) { this.request = request; }
+    }
+    private Press press;
+    private final Runnable expirePress = this::discardPress;
+
+    private void discardPress() {
+        main.removeCallbacks(expirePress);
+        if (press == null) return;
+        press = null;
+        if (searchSignal != null) searchSignal.cancel();
+        pendingDisplay.clear();
+        pendingRead.clear();
+    }
+
+    private void prepareLetter(String letter) {
+        discardPress();
+        if (letter == null || destroyed || finishing || protectedField || english || pastedWord
+                || raw.length() >= MAX_PENDING || candidateLookupPending || keyboard.hasActionPanel()
+                || prefs.flag("strict", false) || prefs.flag("jamo", false) || dictionary.isBusy()) return;
+        var state = dictionary.state();
+        if (state.count() == 0 || state.basicOnly() || !state.phase().isEmpty() || !state.error().isEmpty()) return;
+        Request next = request(java.text.Normalizer.normalize(raw.toString() + letter,
+                java.text.Normalizer.Form.NFC), state);
+        if (completedLookups.get(next.cacheKey(), next.revision, state, false) != null) return;
+        main.removeCallbacks(prepareInitials);
+        if (warming != null) { warming.cancel(); warming = null; }
+        press = new Press(next);
+        main.postDelayed(expirePress, 650);
+        search(next, false, found -> applyLookup(next, found), press);
+    }
+
+    private void deliver(Press owner, Runnable update) {
+        pendingDisplay.submit(() -> {
+            if (owner == null || owner.accepted) update.run();
+            else if (press == owner) owner.latest = update;
+        });
+    }
+
     private void refresh(int lookupDelay) {
-        invalidate();
+        Press ready = press;
+        if (ready != null && !dictionary.isBusy() && ready.request.equals(request())) {
+            main.removeCallbacks(expirePress);
+            press = null;
+            ready.accepted = true;
+            // Keep the reader and queued callbacks. The previous generation
+            // had completed before this press and its signal was cancelled.
+            resetResults();
+        } else {
+            ready = null;
+            invalidate();
+        }
         String spelling = raw.toString();
         boolean jamo = !pastedWord && prefs.flag("jamo", false);
         boolean roman = prefs.flag("roman", true) || prefs.flag("strict", false);
@@ -349,6 +405,21 @@ public final class RomanImeService extends InputMethodService {
         if (input != null) input.setComposingText(mechanical.isEmpty() ? spelling : mechanical, 1);
         Request request = request();
         candidateLookupPending = request != null;
+        if (ready != null) {
+            Runnable update = ready.latest;
+            ready.latest = null;
+            if (update != null && ready.request.equals(request)) {
+                update.run();
+                return;
+            }
+            if (ready.request.equals(request)) {
+                display();
+                return;
+            }
+            invalidate();
+            request = request();
+            candidateLookupPending = request != null;
+        }
         if (applyCompletedLookup(request)) return;
         // Present the mechanical candidate before looking up a cold spelling.
         // The result stages below still supply the same dictionary entries.
@@ -446,6 +517,11 @@ public final class RomanImeService extends InputMethodService {
     }
 
     private void search(Request request, boolean exactOnly, Consumer<List<DictionaryStore.Hit>> apply) {
+        discardPress();
+        search(request, exactOnly, apply, null);
+    }
+
+    private void search(Request request, boolean exactOnly, Consumer<List<DictionaryStore.Hit>> apply, Press owner) {
         if (searchSignal != null) searchSignal.cancel();
         CancellationSignal signal = new CancellationSignal();
         searchSignal = signal;
@@ -483,7 +559,7 @@ public final class RomanImeService extends InputMethodService {
                     }
                 }
                 List<DictionaryStore.Hit> preview = available;
-                if (!preview.isEmpty()) pendingDisplay.submit(() -> {
+                if (!preview.isEmpty()) deliver(owner, () -> {
                     if (request.generation != generation || signal.isCanceled()) return;
                     if (dictionary.state().revision() == request.revision && !hits.equals(preview)) {
                         hits = preview;
@@ -513,10 +589,10 @@ public final class RomanImeService extends InputMethodService {
                 return;
             }
             if (!request.fuzzy.enabled(FuzzyConfig.MASTER)) {
-                finishLookup(request, signal, apply, normal, normalSucceeded);
+                finishLookup(owner, request, signal, apply, normal, normalSucceeded);
                 return;
             }
-            pendingDisplay.submit(() -> {
+            deliver(owner, () -> {
                 if (request.generation == generation && !signal.isCanceled()
                         && dictionary.state().revision() == request.revision) apply.accept(normal);
             });
@@ -529,15 +605,15 @@ public final class RomanImeService extends InputMethodService {
             } catch (RuntimeException unavailable) {
                 cacheable = false;
             }
-            if (!signal.isCanceled()) finishLookup(request, signal, apply, complete, cacheable);
+            if (!signal.isCanceled()) finishLookup(owner, request, signal, apply, complete, cacheable);
         });
     }
 
     // Publish final ranking, cache and completion in one UI turn so the strip
     // and an open expanded panel do not render the final list twice.
-    private void finishLookup(Request request, CancellationSignal signal, Consumer<List<DictionaryStore.Hit>> apply,
+    private void finishLookup(Press owner, Request request, CancellationSignal signal, Consumer<List<DictionaryStore.Hit>> apply,
                               List<DictionaryStore.Hit> result, boolean cacheable) {
-        pendingDisplay.submit(() -> {
+        deliver(owner, () -> {
             if (request.generation != generation || signal.isCanceled()) return;
             DictionaryStore.State state = dictionary.state();
             if (state.revision() != request.revision) return;
@@ -659,18 +735,23 @@ public final class RomanImeService extends InputMethodService {
     }
 
     private void invalidate() {
+        discardPress();
         generation++;
         main.removeCallbacks(prepareInitials);
         if (warming != null) {
             warming.cancel();
             warming = null;
         }
-        alternativesMode = null;
-        alternatives = Collections.emptyList();
         pendingRead.clear();
         pendingDisplay.clear();
         if (searchSignal != null) searchSignal.cancel();
         if (lookup != null) main.removeCallbacks(lookup);
+        resetResults();
+    }
+
+    private void resetResults() {
+        alternativesMode = null;
+        alternatives = Collections.emptyList();
         hits = Collections.emptyList();
         hitRevision = -1;
         candidateLookupPending = false;

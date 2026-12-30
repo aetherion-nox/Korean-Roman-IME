@@ -3,6 +3,10 @@ set -euo pipefail
 
 version=${RELEASE_TAG:?}
 case "$version" in
+  v2.0.3)
+    previous_version=v2.0.2
+    previous_hash=f0d004c6453aff7ac9048fb8c9ea23d13de00847ddeedeb55b2eeee283db2b53
+    version_code=56 ;;
   v2.0.2)
     previous_version=v2.0.1
     previous_hash=ca029a1e1217a560003b60900c53ddb4caf3397a027fe84f7e80ff6c30efb654

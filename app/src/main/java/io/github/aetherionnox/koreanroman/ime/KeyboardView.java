@@ -47,6 +47,8 @@ import java.util.function.IntConsumer;
 @android.annotation.SuppressLint("ViewConstructor")
 final class KeyboardView extends LinearLayout {
     private final Consumer<String> action;
+    private Consumer<String> prepareLetter;
+    void onLetterDown(Consumer<String> prepare) { prepareLetter = prepare; }
     private BackspaceKey backspaceKey;
     private final FrameLayout keys;
     private final HorizontalScrollView strip;
@@ -313,6 +315,14 @@ final class KeyboardView extends LinearLayout {
             String letter = letters.substring(i, i + 1);
             TextView key = key(row, letter, "letter:" + letter, letter, 1, Ui.WHITE, 21,
                     alternates.substring(i, i + 1));
+            key.setOnTouchListener((view, event) -> {
+                if (prepareLetter != null && !englishMode && !standaloneMode) {
+                    if (event.getActionMasked() == MotionEvent.ACTION_DOWN)
+                        prepareLetter.accept(activeCaps() == Caps.LOWER ? letter : letter.toUpperCase(Locale.ROOT));
+                    else if (event.getActionMasked() == MotionEvent.ACTION_CANCEL) prepareLetter.accept(null);
+                }
+                return false; // Android still decides tap vs long press vs cancellation.
+            });
             key.setTag(letter);
             letterKeys.add(key);
         }
@@ -859,7 +869,24 @@ final class KeyboardView extends LinearLayout {
         return ruby(candidate, surface, false);
     }
 
+    private record TileKey(Candidate candidate, Romanizer.Scheme scheme) {}
+    private record TileData(RubyView.Geometry geometry, String description) {}
+    private final Map<TileKey, TileData> compactLayouts = new java.util.LinkedHashMap<>(128, .75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<TileKey, TileData> eldest) {
+            return size() > 512;
+        }
+    };
+
     private RubyView ruby(Candidate candidate, String surface, boolean compact) {
+        TileKey key = compact && surface.equals(candidate.word()) ? new TileKey(candidate, romanScheme) : null;
+        if (key != null) {
+            TileData prior = compactLayouts.get(key);
+            if (prior != null) {
+                RubyView tile = new RubyView(getContext(), null, stripMetrics, prior.geometry());
+                tile.setContentDescription(prior.description());
+                return tile;
+            }
+        }
         String romanization = Romanizer.displaySpelling(surface, romanScheme);
         RubyView view = new RubyView(getContext(), candidate.ruby(surface, romanScheme), compact ? stripMetrics : null);
         String accessible = surface;
@@ -874,6 +901,7 @@ final class KeyboardView extends LinearLayout {
             accessible += " · " + sense.substring(0, Math.min(sense.length(), 70));
         }
         if (!romanization.isEmpty()) accessible += " · " + romanization;
+        if (key != null) compactLayouts.put(key, new TileData(view.geometry(), accessible));
         view.setContentDescription(accessible);
         return view;
     }
