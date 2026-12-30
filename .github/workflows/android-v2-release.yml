@@ -1,7 +1,7 @@
-name: Android 2.0.1 verified release
+name: Android 2.0.2 verified release
 on:
   push:
-    branches: [release/android-v2.0.1]
+    branches: [release/android-v2.0.2]
 permissions:
   contents: read
 jobs:
@@ -17,7 +17,7 @@ jobs:
         with:
           persist-credentials: false
           path: baseline
-          ref: 4d858a12f98393e565a52edfb422f55e0432370a
+          ref: a54fff13f163d7836e9cf49a8bb4dec9862f8371
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -82,7 +82,7 @@ jobs:
           done
           adb shell am instrument -w -e class "$pkg.KeyboardOnDeviceTest#actualImeCanSelectFromTheCompletedExpandedPanel" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee out/update-check/select.txt
           grep -E '^OK \([0-9]+ tests?\)' out/update-check/select.txt
-          adb shell am instrument -w -e class "$pkg.ime.CompletedCandidateLookupsTest,$pkg.ime.RubyOnDeviceTest#longStripLoadsOnScrollAndResetsForNextWord,$pkg.ime.RubyOnDeviceTest#compactCandidatesKeepTheirSlotsWhileTheFinalGridUsesCanonicalOrder,$pkg.ime.RubyOnDeviceTest#expandedCandidatesStartSelectableAndOnlyAppendSettledRows,$pkg.ime.RubyOnDeviceTest#onlyChangedCandidateTilesAreRebuiltAcrossLookupStages,$pkg.ime.RubyOnDeviceTest#compactCandidateKeepsAllThreeLinesVisible" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee out/update-check/strip.txt
+          adb shell am instrument -w -e class "$pkg.ime.CompletedCandidateLookupsTest,$pkg.ime.LatestTaskTest,$pkg.ime.RubyOnDeviceTest#longStripLoadsOnScrollAndResetsForNextWord,$pkg.ime.RubyOnDeviceTest#compactCandidatesKeepTheirSlotsWhileTheFinalGridUsesCanonicalOrder,$pkg.ime.RubyOnDeviceTest#expandedCandidatesStartSelectableAndOnlyAppendSettledRows,$pkg.ime.RubyOnDeviceTest#onlyChangedCandidateTilesAreRebuiltAcrossLookupStages,$pkg.ime.RubyOnDeviceTest#compactCandidateKeepsAllThreeLinesVisible" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee out/update-check/strip.txt
           grep -E '^OK \([0-9]+ tests?\)' out/update-check/strip.txt
       - name: Compare paired candidate latency (milliseconds)
         run: |
@@ -149,7 +149,7 @@ jobs:
           apk=app/build/outputs/apk/release/app-release-unsigned.apk
           version=$("$ANDROID_HOME/build-tools/35.0.0/aapt" dump badging "$apk" |
             sed -n "s/^package:.*versionName='\([^']*\)'.*/\1/p")
-          test "$version" = 2.0.1
+          test "$version" = 2.0.2
           bash scripts/package-android-release.sh "$apk" out/dictionaries "$keys" dist "$version"
           printf 'tag=v%s\n' "$version" >> "$GITHUB_OUTPUT"
       - name: Verify both signed variants and test in-place Android upgrade
@@ -176,17 +176,17 @@ jobs:
           persist-credentials: false
       - uses: actions/download-artifact@v4
         with:
-          name: signed-android-v2.0.1
+          name: signed-android-v2.0.2
           path: dist
       - name: Publish verified stable APKs
         env:
           GH_TOKEN: ${{ github.token }}
-          RELEASE_TAG: v2.0.1
+          RELEASE_TAG: v2.0.2
         run: |
           set -euo pipefail
-          test "$RELEASE_TAG" = v2.0.1
-          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/release/android-v2.0.1" --jq .object.sha)" = "$GITHUB_SHA"
+          test "$RELEASE_TAG" = v2.0.2
+          test "$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/release/android-v2.0.2" --jq .object.sha)" = "$GITHUB_SHA"
           (cd dist && sha256sum -c SHA256SUMS.txt)
-          gh release create "$RELEASE_TAG" dist/*.apk dist/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Android $RELEASE_TAG" --notes-file docs/android-release-notes/v2.0.1.md --latest
+          gh release create "$RELEASE_TAG" dist/*.apk dist/SHA256SUMS.txt --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" --title "Android $RELEASE_TAG" --notes-file docs/android-release-notes/v2.0.2.md --latest
           gh release download "$RELEASE_TAG" --repo "$GITHUB_REPOSITORY" -D check
           (cd check && sha256sum -c ../dist/SHA256SUMS.txt)
