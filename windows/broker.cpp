@@ -295,11 +295,13 @@ std::optional<Reply> AskBroker(HMODULE module, const Request& request, std::stop
     Winsock winsock;
     if (!winsock.ready) return std::nullopt;
     auto user = UserDirectory();
-    auto installation = ActivePayload(module);
-    if (user.empty() || installation.empty()) return std::nullopt;
+    if (user.empty()) return std::nullopt;
     bool connected = false;
     if (auto result = Exchange(user, request, false, &connected)) return result;
     if (connected || request.operation == 5 || stop.stop_requested()) return std::nullopt;
+    // Only a cold start needs the active installation from the registry.
+    auto installation = ActivePayload(module);
+    if (installation.empty()) return std::nullopt;
     Request shutdown;
     shutdown.operation = 5;
     if (Exchange(user, shutdown, true)) {

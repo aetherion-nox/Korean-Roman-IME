@@ -75,6 +75,7 @@ public final class Main {
             Files.writeString(temporary, server.getLocalPort() + " " + token + " 0.1.4 4\n", StandardCharsets.US_ASCII);
             Files.move(temporary, root.resolve("engine.endpoint"), StandardCopyOption.REPLACE_EXISTING,
                     StandardCopyOption.ATOMIC_MOVE);
+            engine.warmInitials();
             while (!server.isClosed()) {
                 Socket client = server.accept();
                 try { executor.execute(() -> handle(client, token, engine, root)); }
@@ -84,6 +85,34 @@ public final class Main {
             executor.shutdownNow();
             Files.deleteIfExists(root.resolve("engine.endpoint"));
         }
+    }
+
+    // Reuse a serialized reply only when Engine returned the very same
+    // immutable result. The display cache owns all settings/revision checks.
+    // One direct-mapped slot per identity hash bucket, bounded in size.
+    private record Encoded(Engine.Result result, byte[] bytes) {}
+    private static final java.util.concurrent.atomic.AtomicReferenceArray<Encoded> packets =
+            new java.util.concurrent.atomic.AtomicReferenceArray<>(512);
+
+    private static byte[] packet(Engine.Result result) throws IOException {
+        int slot = System.identityHashCode(result) & (packets.length() - 1);
+        Encoded previous = packets.get(slot);
+        if (previous != null && previous.result() == result) return previous.bytes();
+        var bytes = new ByteArrayOutputStream(1024);
+        var wire = new DataOutputStream(bytes);
+        wire.writeInt(PROTOCOL);
+        write(wire, result.composition());
+        wire.writeInt(118);
+        wire.writeInt(result.initializing() ? 1 : 0);
+        wire.writeInt(result.options().size());
+        for (var option : result.options()) {
+            write(wire, option.label());
+            write(wire, option.output());
+        }
+        byte[] response = bytes.toByteArray();
+        if (!result.initializing() && response.length <= 8192)
+            packets.set(slot, new Encoded(result, response));
+        return response;
     }
 
     private static void handle(Socket client, String token, Engine engine, Path root) {
@@ -116,6 +145,11 @@ public final class Main {
                         || operation == CANDIDATE_ACTIONS || grid, expected, operation != COMPOSE && operation != JAMO,
                         operation == CONJUGATE || operation == FORMS_GRID || operation == LOCALIZED_FORMS, operation == JAMO,
                         operation == CANDIDATE_ACTIONS || operation == ACTIONS_GRID || operation == LOCALIZED_ACTIONS, grid);
+                if (operation == QUERY || operation == COMPOSE) {
+                    output.write(packet(result));
+                    output.flush();
+                    return;
+                }
                 output.writeInt(PROTOCOL);
                 write(output, result.composition());
                 output.writeInt(118); // Legacy field for a Windows host that still has the old DLL loaded.

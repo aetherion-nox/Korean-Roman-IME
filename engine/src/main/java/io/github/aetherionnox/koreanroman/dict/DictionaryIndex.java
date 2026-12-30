@@ -930,16 +930,25 @@ final class DictionaryIndex implements AutoCloseable {
 
     // Quality is channel-neutral. Group equal Hangul readings inside each quality
     // band before resorting to origin script, which need not be the input script.
-    private static final Comparator<Ranked> RANK = Comparator.comparingInt((Ranked r) -> r.match().quality().tier())
-            .thenComparing(r -> r.match().quality().position() != 0)
-            .thenComparingInt(Ranked::length)
-            .thenComparingInt(r -> r.match().quality().position())
-            .thenComparing(Ranked::reading)
-            .thenComparing(r -> r.candidate().entryId() == 0)
-            .thenComparing(Ranked::spelling)
-            .thenComparing(r -> r.candidate().entryId() >= 0).thenComparing(r -> r.candidate().word())
-            .thenComparingLong(r -> Math.abs(r.candidate().entryId()))
-            .thenComparingInt(r -> r.candidate().variant());
+    // The first four comparisons dominate the top-K loop. Compare primitives
+    // directly instead of chaining comparator invocations on every tree edge.
+    private static final Comparator<Ranked> RANK = (a, b) -> {
+        Quality x = a.match().quality(), y = b.match().quality();
+        int order = Integer.compare(x.tier(), y.tier());
+        if (order == 0) order = Boolean.compare(x.position() != 0, y.position() != 0);
+        if (order == 0) order = Integer.compare(a.length(), b.length());
+        if (order == 0) order = Integer.compare(x.position(), y.position());
+        if (order == 0) order = a.reading().compareTo(b.reading());
+        if (order != 0) return order;
+        Candidate left = a.candidate(), right = b.candidate();
+        long li = left.entryId(), ri = right.entryId();
+        order = Boolean.compare(li == 0, ri == 0);
+        if (order == 0) order = a.spelling().compareTo(b.spelling());
+        if (order == 0) order = Boolean.compare(li >= 0, ri >= 0);
+        if (order == 0) order = left.word().compareTo(right.word());
+        if (order == 0) order = Long.compare(Math.abs(li), Math.abs(ri));
+        return order != 0 ? order : Integer.compare(left.variant(), right.variant());
+    };
 
     /** A bounded top-K over the merged stream. An alias never consumes a second visible slot. */
     static final class RankedMatches {

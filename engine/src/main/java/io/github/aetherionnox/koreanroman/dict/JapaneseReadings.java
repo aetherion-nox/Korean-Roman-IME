@@ -45,6 +45,58 @@ final class JapaneseReadings {
     private static final int ALL_RULES = 7;
     private final File exact;
     private final File folded;
+    private final Rows exactRows, foldedRows;
+    private static final java.util.regex.Pattern DOUBLE =
+            java.util.regex.Pattern.compile("([bcdfghjklmpqrstvwxyz])\\1+");
+
+    // Sorted UTF-8 lines and 32-bit row offsets. Compare only the ASCII
+    // probe during binary search, decode only the matching window.
+    private static final class Rows {
+        final byte[] bytes;
+        final int[] starts;
+
+        private Rows(byte[] data, int count) {
+            bytes = data;
+            starts = new int[count + 1];
+            int row = 0;
+            for (int i = 0; i < data.length; i++)
+                if (data[i] == 10 && i + 1 < data.length) starts[++row] = i + 1;
+            starts[count] = data.length;
+        }
+
+        static Rows load(File file, long budget) {
+            long n = file.length();
+            if (n < 1 || n > budget) return null;
+            try (var input = new java.io.DataInputStream(new java.io.FileInputStream(file))) {
+                byte[] data = new byte[(int)n];
+                input.readFully(data);
+                if (input.read() != -1) return null;
+                int count = 1;
+                for (int i = 0; i + 1 < data.length; i++) if (data[i] == 10) count++;
+                return n + 4L*(count+1) > budget ? null : new Rows(data, count);
+            } catch (IOException ignored) { return null; }
+        }
+
+        int lowerBound(String key) {
+            int low = 0, high = starts.length - 1;
+            while (low < high) {
+                int mid = (low + high) >>> 1;
+                int pos = starts[mid], end = starts[mid+1];
+                int j = 0;
+                while (j < key.length() && pos < end && bytes[pos] == key.charAt(j)) { pos++; j++; }
+                if (j < key.length() && (pos == end || (bytes[pos] & 255) < key.charAt(j))) low = mid+1;
+                else high = mid;
+            }
+            return low;
+        }
+
+        String line(int row) {
+            if (row >= starts.length - 1) return null;
+            int start = starts[row], end = starts[row+1];
+            if (bytes[end-1] == 10) end--;
+            return ReadingCursor.decode(bytes, start, end - start);
+        }
+    }
 
     static JapaneseReadings prepare(Context context, File root) throws IOException {
         // Version the cache separately from the user-replaceable Korean dictionary.
@@ -85,6 +137,11 @@ final class JapaneseReadings {
     JapaneseReadings(File exact, File folded) {
         this.exact = exact;
         this.folded = folded;
+        Runtime heap = Runtime.getRuntime();
+        long spare = heap.maxMemory() - heap.totalMemory() + heap.freeMemory();
+        long budget = heap.maxMemory() >= (256L << 20) ? Math.min(10L << 20, spare / 12) : 0;
+        exactRows = Rows.load(exact, budget);
+        foldedRows = Rows.load(folded, budget);
     }
 
     static String normalize(String raw) {
@@ -94,8 +151,7 @@ final class JapaneseReadings {
     }
 
     static String fold(String word, int rules) {
-        if ((rules & 1) != 0) word = word.replace("tch", "ch")
-                .replaceAll("([bcdfghjklmpqrstvwxyz])\\1+", "$1");
+        if ((rules & 1) != 0) word = DOUBLE.matcher(word.replace("tch", "ch")).replaceAll("$1");
         if ((rules & 2) != 0) word = word.replace("-", "");
         if ((rules & 4) == 0) return word;
         StringBuilder shortVowels = new StringBuilder(word.length());
@@ -160,11 +216,12 @@ final class JapaneseReadings {
                 | (options.enabled(FuzzyConfig.Rule.JP_HIRAGANA) ? 4 : 0);
         if (fuzzy && (!options.enabled(FuzzyConfig.MASTER) || rules == 0)) return result;
         List<String> spellings = spellings(needle);
-        try (ReadingCursor file = new ReadingCursor(fuzzy ? folded : exact)) {
+        Rows rows = fuzzy ? foldedRows : exactRows;
+        try (ReadingCursor file = rows == null ? new ReadingCursor(fuzzy ? folded : exact) : null) {
             for (int i = 0; i < spellings.size(); i++) {
                 String spelling = spellings.get(i);
                 int limit = i == 0 ? ROW_LIMIT : 36;
-                query(file, result, spelling, spellings, fuzzy, exactOnly, rules, limit, signal);
+                query(file, rows, result, spelling, spellings, fuzzy, exactOnly, rules, limit, signal);
             }
         } catch (IOException unavailable) {
             // A missing reading index leaves the configured Korean, pinyin and loan channels usable.
@@ -172,16 +229,19 @@ final class JapaneseReadings {
         return result;
     }
 
-    private static void query(ReadingCursor file, Map<String, Integer> result, String spelling,
+    private static void query(ReadingCursor file, Rows rows, Map<String, Integer> result, String spelling,
                               List<String> spellings, boolean fuzzy, boolean exactOnly, int rules,
                               int limit, CancellationSignal signal) throws IOException {
         String probe = fuzzy ? fold(spelling, ALL_RULES) : spelling;
         if (probe.length() < 2) return;
         String comparison = fuzzy ? fold(spelling, rules) : spelling;
-        file.seek(lowerBound(file, probe + "\t"));
+        String keyStart = probe + "\t";
+        int start = 0;
+        if (rows != null) start = rows.lowerBound(keyStart);
+        else file.seek(lowerBound(file, keyStart));
         for (int i = 0; i < limit; i++) {
             if (signal != null) signal.throwIfCanceled();
-            String row = file.readLine();
+            String row = rows == null ? file.readLine() : rows.line(start + i);
             if (row == null || !row.startsWith(probe)) break;
             // Exact TSV keys are sorted, with TAB before any continuation letter.
             if (exactOnly && !fuzzy && (row.length() == probe.length() || row.charAt(probe.length()) != '\t')) break;

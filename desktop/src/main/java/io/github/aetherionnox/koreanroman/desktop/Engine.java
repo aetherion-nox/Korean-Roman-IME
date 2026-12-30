@@ -1,6 +1,8 @@
 package io.github.aetherionnox.koreanroman.desktop;
 
 import android.app.Application;
+import android.os.CancellationSignal;
+import java.util.concurrent.CancellationException;
 import io.github.aetherionnox.koreanroman.core.*;
 import io.github.aetherionnox.koreanroman.dict.*;
 import java.nio.file.Path;
@@ -32,6 +34,84 @@ final class Engine {
             return size() > 512;
         }
     };
+
+    // Direct-address tables for the 26 initials and 676 pairs in each lane.
+    // Full keys (including dictionary revision, settings and spelling) must
+    // still match. Other text uses the existing bounded access-order map.
+    private record Slot(Display key, Result result) {}
+    private static final int STRIDE = 26 + 26 * 26;
+    private final Slot[] prefixes = new Slot[2 * STRIDE];
+
+    private static int address(Display key) {
+        String text = key.literal();
+        if (text.isEmpty() || text.length() > 2) return -1;
+        int first = text.charAt(0) - 'a';
+        if (first < 0 || first >= 26) return -1;
+        int base = key.full() ? STRIDE : 0;
+        if (text.length() == 1) return base + first;
+        int second = text.charAt(1) - 'a';
+        return second < 0 || second >= 26 ? -1 : base + 26 + first * 26 + second;
+    }
+
+    private Result rendered(Display key) {
+        int slot = address(key);
+        synchronized (displays) {
+            if (slot < 0) return displays.get(key);
+            Slot entry = prefixes[slot];
+            return entry != null && entry.key().equals(key) ? entry.result() : null;
+        }
+    }
+
+    private void remember(Display key, Result value) {
+        int slot = address(key);
+        synchronized (displays) {
+            if (slot < 0) displays.put(key, value);
+            else prefixes[slot] = new Slot(key, value);
+        }
+    }
+
+    // Only the long-lived broker warms its 26 fixed initial letters. Never
+    // predict user text, and let a foreground request preempt the reader.
+    private final Object activity = new Object();
+    private int active;
+    private long idleSince = System.nanoTime();
+    private CancellationSignal warming;
+
+    void warmInitials() {
+        Thread thread = new Thread(() -> {
+            try {
+                for (char c = 'a'; c <= 'z'; ) {
+                    Thread.sleep(40);
+                    if (dictionary.isBusy()) continue;
+                    var state = dictionary.state();
+                    if (state.basicOnly() || !state.error().isEmpty() || state.count() == 0) return;
+                    CancellationSignal signal = new CancellationSignal();
+                    synchronized (activity) {
+                        if (active > 0 || System.nanoTime() - idleSince < 500_000_000L) continue;
+                        warming = signal;
+                    }
+                    try {
+                        for (boolean full : new boolean[]{false, true}) {
+                            signal.throwIfCanceled();
+                            compute(String.valueOf(c), 0, false, "", full, false, false, false, false, signal);
+                        }
+                        signal.throwIfCanceled();
+                        c++;
+                    } catch (CancellationException interrupted) {
+                        // Retry this letter after the next idle gap.
+                    } catch (RuntimeException unavailable) {
+                        // Foreground lookups retain all normal fallback paths.
+                        return;
+                    } finally {
+                        synchronized (activity) { warming = null; }
+                    }
+                }
+            } catch (InterruptedException stopped) { Thread.currentThread().interrupt(); }
+        }, "IME initial lookup");
+        thread.setDaemon(true);
+        thread.setPriority(Thread.MIN_PRIORITY);
+        thread.start();
+    }
 
     private SeparationKeys separationKeys = SeparationKeys.DEFAULT;
     private long lastSeparationRead;
@@ -100,6 +180,23 @@ final class Engine {
 
     Result query(String raw, int selection, boolean menu, String expected, boolean useDictionary,
                               boolean formsOnly, boolean jamo, boolean meaningfulOnly, boolean allStyles) {
+        synchronized (activity) {
+            active++;
+            if (warming != null) warming.cancel();
+        }
+        try {
+            return compute(raw, selection, menu, expected, useDictionary, formsOnly, jamo, meaningfulOnly, allStyles, null);
+        } finally {
+            synchronized (activity) {
+                active--;
+                idleSince = System.nanoTime();
+            }
+        }
+    }
+
+    private Result compute(String raw, int selection, boolean menu, String expected, boolean useDictionary,
+                           boolean formsOnly, boolean jamo, boolean meaningfulOnly, boolean allStyles,
+                           CancellationSignal signal) {
         Romanizer.Scheme scheme = settings.getBoolean("moe", false) ? Romanizer.Scheme.MOE1959 : Romanizer.Scheme.RR2000;
         boolean roman = settings.getBoolean("roman", true);
         boolean pinyin = settings.getBoolean("pinyin", true);
@@ -118,8 +215,7 @@ final class Engine {
         Display display = stable && !menu && !jamo && !raw.isEmpty() && dictionary.hasSearchableWords()
                 ? new Display(key, raw, codaMode, mode, useDictionary) : null;
         if (display != null) {
-            Result cached;
-            synchronized (displays) { cached = displays.get(display); }
+            Result cached = rendered(display);
             if (cached != null && !dictionary.isBusy() && state.equals(dictionary.state())) return cached;
         }
         String mechanical = jamo ? Romanizer.standalone(canonical, scheme) : roman
@@ -134,33 +230,35 @@ final class Engine {
             if (hits == null) {
                 try {
                     var normal = dictionary.find(canonical, scheme, roman, pinyin, loan, japanese,
-                            false, state.revision(), fuzzy, null, key.directCodas);
+                            false, state.revision(), fuzzy, signal, key.directCodas);
                     hits = normal;
                     boolean complete = true;
                     if (fuzzy.enabled(FuzzyConfig.MASTER)) {
                         try {
                             var expanded = dictionary.findFuzzy(canonical, scheme, roman, pinyin, loan,
-                                    japanese, state.revision(), fuzzy, normal, null);
+                                    japanese, state.revision(), fuzzy, normal, signal);
                             if (!expanded.isEmpty()) hits = expanded;
                         } catch (RuntimeException unavailable) {
+                            if (signal != null) throw unavailable;
                             complete = false;
                             display = null;
                             android.util.Log.w("RomanIME", "Fuzzy dictionary lookup failed", unavailable);
                         }
                     }
                     if (hits.isEmpty())
-                        hits = dictionary.findFastHanja(canonical, pinyin, japanese, fuzzy, null);
+                        hits = dictionary.findFastHanja(canonical, pinyin, japanese, fuzzy, signal);
                     if (stable && complete && !dictionary.isBusy() && dictionary.state().equals(state)) {
                         synchronized (cache) { cache.put(key, hits); }
                     }
                 } catch (RuntimeException unavailable) {
+                    if (signal != null) throw unavailable;
                     display = null;
                     android.util.Log.w("RomanIME", "Normal dictionary lookup failed", unavailable);
                 }
             }
         }
         if (hits == null) hits = jamo ? Collections.emptyList()
-                : dictionary.findFastHanja(canonical, pinyin, japanese, fuzzy, null);
+                : dictionary.findFastHanja(canonical, pinyin, japanese, fuzzy, signal);
         var rows = Candidates.rows(raw, mechanical, hits, rrSpelling && !jamo
                 ? Romanizer.inputAlternatives(canonical, mechanical, codaMode) : List.of(),
                 rrSpelling && !jamo && codaMode == Romanizer.CodaMode.DIRECT);
@@ -198,7 +296,7 @@ final class Engine {
         }
         Result result = new Result(composition, List.copyOf(options), dictionary.isBusy(), preferredStyle);
         if (display != null && !result.initializing() && state.equals(dictionary.state())) {
-            synchronized (displays) { displays.put(display, result); }
+            remember(display, result);
         }
         return result;
     }
