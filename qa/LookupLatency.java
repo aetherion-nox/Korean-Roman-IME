@@ -86,7 +86,11 @@ public class LookupLatency {
             } catch (NoSuchMethodException baseline) {
                 if (!args[1].equals("baseline")) throw baseline;
             }
-            for (int pass = 0; pass < 4; pass++) {
+            // Preserve the original first four passes. Pool another eight
+            // to avoid interpreting one JIT/GC-affected pass as steady state.
+            int samples = inputs.size();
+            long[] steady = new long[8 * samples];
+            for (int pass = 0; pass < 12; pass++) {
                 long[] normal = new long[inputs.size()], fuzzy = new long[inputs.size()];
                 int i = 0;
                 for (String input : inputs) {
@@ -101,6 +105,8 @@ public class LookupLatency {
                     fuzzy[i] = end-mid;
                     if (pass == 3) System.out.printf(Locale.ROOT, "Warm %s %-10s normal %.2f fuzzy %.2f ms%n",
                             args[1],input,normal[i]/1e6,fuzzy[i]/1e6);
+                    if (pass == 11 && !snapshot.get(i).equals(input + "\t" + standard + "\t" + complete))
+                        throw new AssertionError("Cached lookup changed result for " + input);
                     if (pass == 0) {
                         snapshot.add(input + "\t" + standard + "\t" + complete);
                         System.out.printf(Locale.ROOT, "Cold %s %-10s normal %.2f fuzzy %.2f ms%n",
@@ -110,6 +116,7 @@ public class LookupLatency {
                 }
                 long[] total = new long[normal.length];
                 for (i = 0; i < total.length; i++) total[i] = normal[i]+fuzzy[i];
+                if (pass >= 4) System.arraycopy(total, 0, steady, (pass-4)*samples, samples);
                 for (long[] times : List.of(normal,fuzzy,total)) {
                     Arrays.sort(times);
                     System.out.printf(Locale.ROOT,"Timing %s pass %d %s median %.2f p95 %.2f max %.2f ms%n",
@@ -117,6 +124,10 @@ public class LookupLatency {
                         times[times.length/2]/1e6,times[(int)Math.ceil(times.length*.95)-1]/1e6,times[times.length-1]/1e6);
                 }
             }
+            Arrays.sort(steady);
+            System.out.printf(Locale.ROOT, "Steady %s n %d median %.3f p95 %.3f ms%n",
+                    args[1], steady.length, (steady[steady.length/2-1]+steady[steady.length/2])/2e6,
+                    steady[(int)Math.ceil(steady.length*.95)-1]/1e6);
         }
         try (var reopened = new DictionaryIndex(index, data)) {
             if (!args[1].equals("baseline")) {

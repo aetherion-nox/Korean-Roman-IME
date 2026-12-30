@@ -327,9 +327,37 @@ final class RomanPostings {
         return hits.sorted();
     }
 
+    // Immutable main index only. Keep reusable sorted postings separate
+    // from any user overlay, ranking, inflections, and final display cache.
+    private record Batch(List<DictionaryIndex.Key> inputs, boolean exact, boolean shortOnly) {}
+    private final java.util.LinkedHashMap<Batch, long[]> recent =
+            new java.util.LinkedHashMap<>(128, .75f, true);
+    private int retained;
+
+    // DictionaryStore serializes index reads. Only complete scans are retained.
+    long[] lookup(List<DictionaryIndex.Key> inputs, boolean exactOnly, boolean shortOnly, CancellationSignal signal) {
+        if (signal != null) signal.throwIfCanceled();
+        if (Runtime.getRuntime().maxMemory() < (320L << 20))
+            return collect(inputs, exactOnly, shortOnly, signal);
+        Batch key = new Batch(List.copyOf(inputs), exactOnly, shortOnly);
+        long[] rows = recent.get(key);
+        if (rows != null) return rows;
+        rows = collect(inputs, exactOnly, shortOnly, signal);
+        if (rows != null && rows.length >= 8) {
+            recent.put(key, rows);
+            retained += rows.length;
+            while (retained > (4 << 20) / Long.BYTES || recent.size() > 512) {
+                var oldest = recent.entrySet().iterator();
+                retained -= oldest.next().getValue().length;
+                oldest.remove();
+            }
+        }
+        return rows;
+    }
+
     // Sorted by entry, variant, kind and then quality, matching the GROUP BY
     // with MIN(quality). Keep the original order of evidence on ties.
-    long[] lookup(List<DictionaryIndex.Key> inputs, boolean exactOnly, boolean shortOnly, CancellationSignal signal) {
+    private long[] collect(List<DictionaryIndex.Key> inputs, boolean exactOnly, boolean shortOnly, CancellationSignal signal) {
         long[] matches = new long[128];
         int count = 0;
         for (DictionaryIndex.Key input : inputs) {

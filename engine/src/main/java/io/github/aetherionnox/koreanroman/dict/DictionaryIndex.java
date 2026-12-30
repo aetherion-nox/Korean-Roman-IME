@@ -955,6 +955,15 @@ final class DictionaryIndex implements AutoCloseable {
         private final TreeSet<Ranked> ordered = new TreeSet<>(RANK);
         private final Map<Appearance, Ranked> visible = new LinkedHashMap<>();
 
+        // A negative word test avoids hashing/scanning segment lists for
+        // losing rows. A collision always falls back to exact equality.
+        private final long[] possible = new long[16];
+        private Ranked cutoff;
+        private Ranked lastRanked() {
+            if (cutoff == null) cutoff = ordered.last();
+            return cutoff;
+        }
+
         private final int limit;
         private final Set<String> normalWords;
 
@@ -965,7 +974,7 @@ final class DictionaryIndex implements AutoCloseable {
 
         boolean canPlace(String word, int length, int tier, int position) {
             if (ordered.size() < limit || normalWords.contains(word)) return true;
-            Ranked last = ordered.last();
+            Ranked last = lastRanked();
             Quality cutoff = last.match().quality();
             if (tier != cutoff.tier()) return tier < cutoff.tier();
             boolean exact = position == 0, cutoffExact = cutoff.position() == 0;
@@ -980,13 +989,21 @@ final class DictionaryIndex implements AutoCloseable {
         }
 
         void add(Candidate candidate, int length, Quality quality, Source source) {
-            Appearance appearance = new Appearance(candidate.word(), candidate.segments());
-            Ranked previous = visible.get(appearance);
-            String reading = Pinyin.koreanKey(candidate.word()).toLowerCase(Locale.ROOT);
+            String wordKey = candidate.word();
+            int hash = wordKey.hashCode() * 0x9e3779b9;
+            int block = hash >>> 28;
+            long mask = 1L << (hash >>> 22);
+            Appearance appearance = null;
+            Ranked previous = null;
+            if ((possible[block] & mask) != 0) {
+                appearance = new Appearance(wordKey, candidate.segments());
+                previous = visible.get(appearance);
+            }
+            String reading = Pinyin.koreanKey(wordKey).toLowerCase(Locale.ROOT);
             // With no earlier evidence to merge, a lexically later reading
             // cannot win a tie on every higher-priority ranking field.
             if (previous == null && ordered.size() >= limit) {
-                Ranked last = ordered.last();
+                Ranked last = lastRanked();
                 if (length == last.length() && quality.equals(last.match().quality())
                         && reading.compareTo(last.reading()) > 0) return;
             }
@@ -1008,7 +1025,10 @@ final class DictionaryIndex implements AutoCloseable {
                 incoming = new Ranked(new Match(representative, first.match().quality(), channels), length, reading, spelling);
                 ordered.remove(previous);
             }
+            cutoff = null;
             ordered.add(incoming);
+            possible[block] |= mask;
+            if (appearance == null) appearance = new Appearance(wordKey, candidate.segments());
             visible.put(appearance, incoming);
             if (ordered.size() > limit) {
                 Ranked removed = ordered.pollLast();
@@ -1169,7 +1189,10 @@ final class DictionaryIndex implements AutoCloseable {
         PackedRows packed = packedRows;
         int[] batch = new int[160], qualities = new int[160];
         int size = 0;
-        for (int row : memory.rows(needle.text(), ordered)) {
+        int[] rows = memory.rows(needle.text(), ordered);
+        byte[] page = memory.page(needle, exactOnly, rows.length);
+        for (int at = 0; at < rows.length; at++) {
+            int row = rows[at];
             if (signal != null) signal.throwIfCanceled();
             int length = memory.length(row);
             if (single && length > 1) break;
@@ -1181,8 +1204,19 @@ final class DictionaryIndex implements AutoCloseable {
             if (ordered && !out.canPlace("", length, 0, length > n ? 1 : 0)) break;
             previous = length;
             boolean needExact = exactOnly || ordered && !out.canPlace("", length, 0, 1);
-            if (needExact && !pinyinData.couldReadExactly(memory.key(row), needle.text())) continue;
-            int position = memory.position(row, needle, exactOnly);
+            int cached = page == null ? 0 : page[at];
+            if (needExact) {
+                if ((cached & 48) == 0) {
+                    cached |= pinyinData.couldReadExactly(memory.key(row), needle.text()) ? 16 : 32;
+                    if (page != null) page[at] = (byte)cached;
+                }
+                if ((cached & 32) != 0) continue;
+            }
+            int position = (cached & 15) - 1;
+            if (position < 0) {
+                position = memory.position(row, needle, exactOnly);
+                if (page != null) page[at] = (byte)(cached | (position + 1));
+            }
             if (position == 4) continue;
             batch[size] = row;
             qualities[size++] = needle.edits() * 4 + position;
@@ -1262,6 +1296,7 @@ final class DictionaryIndex implements AutoCloseable {
             RankedMatches page = new RankedMatches(out.limit, out.normalWords);
             page.ordered.addAll(out.ordered);
             page.visible.putAll(out.visible);
+            System.arraycopy(out.possible, 0, page.possible, 0, page.possible.length);
             query(page, inputs, false, signal, true);
             // All exact keys were included, even long words. Skip the large
             // prefix scan only if no omitted result can enter the bounded list.
@@ -1270,6 +1305,8 @@ final class DictionaryIndex implements AutoCloseable {
                 out.visible.clear();
                 out.ordered.addAll(page.ordered);
                 out.visible.putAll(page.visible);
+                out.cutoff = null;
+                System.arraycopy(page.possible, 0, out.possible, 0, out.possible.length);
                 return;
             }
         }

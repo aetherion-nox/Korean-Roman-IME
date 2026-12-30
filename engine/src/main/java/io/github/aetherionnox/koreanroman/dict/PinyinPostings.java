@@ -125,6 +125,31 @@ final class PinyinPostings {
         return (ordered ? byLength : byId)[best];
     }
 
+    // The same probe can recur under different raw spellings and fuzzy
+    // settings. Each page follows the exact row order of its own bucket.
+    // One byte per visited row: low nibble stores position+1, high nibble
+    // stores the independent exact-reading eligibility check. Zero is cold.
+    private record Probe(FuzzyRules.Needle needle, boolean exactOnly) {}
+    private final java.util.LinkedHashMap<Probe, byte[]> pages =
+            new java.util.LinkedHashMap<>(128, .75f, true);
+    private int retained;
+
+    byte[] page(FuzzyRules.Needle needle, boolean exactOnly, int size) {
+        if (size < 32 || size > 131072 || Runtime.getRuntime().maxMemory() < (320L << 20)) return null;
+        Probe key = new Probe(needle, exactOnly);
+        byte[] page = pages.get(key);
+        if (page != null) return page;
+        page = new byte[size];
+        pages.put(key, page);
+        retained += size;
+        while (retained > (2 << 20) || pages.size() > 512) {
+            var oldest = pages.entrySet().iterator();
+            retained -= oldest.next().getValue().length;
+            oldest.remove();
+        }
+        return page;
+    }
+
     int position(int row, FuzzyRules.Needle needle, boolean exactOnly) {
         String value = spellings[row], text = needle.text();
         int best = 4;
