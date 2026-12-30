@@ -82,7 +82,7 @@ jobs:
           done
           adb shell am instrument -w -e class "$pkg.KeyboardOnDeviceTest#actualImeCanSelectFromTheCompletedExpandedPanel" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee out/update-check/select.txt
           grep -E '^OK \([0-9]+ tests?\)' out/update-check/select.txt
-          adb shell am instrument -w -e class "$pkg.ime.CompletedCandidateLookupsTest,$pkg.ime.RubyOnDeviceTest#longStripLoadsOnScrollAndResetsForNextWord,$pkg.ime.RubyOnDeviceTest#compactCandidatesKeepTheirSlotsWhileTheFinalGridUsesCanonicalOrder,$pkg.ime.RubyOnDeviceTest#expandedCandidatesStartSelectableAndOnlyAppendSettledRows,$pkg.ime.RubyOnDeviceTest#onlyChangedCandidateTilesAreRebuiltAcrossLookupStages,$pkg.ime.RubyOnDeviceTest#compactCandidateKeepsAllThreeLinesVisible" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee out/update-check/strip.txt
+          adb shell am instrument -w -e class "$pkg.ime.CompletedCandidateLookupsTest,$pkg.ime.LatestTaskTest,$pkg.ime.RubyOnDeviceTest#longStripLoadsOnScrollAndResetsForNextWord,$pkg.ime.RubyOnDeviceTest#compactCandidatesKeepTheirSlotsWhileTheFinalGridUsesCanonicalOrder,$pkg.ime.RubyOnDeviceTest#expandedCandidatesStartSelectableAndOnlyAppendSettledRows,$pkg.ime.RubyOnDeviceTest#onlyChangedCandidateTilesAreRebuiltAcrossLookupStages,$pkg.ime.RubyOnDeviceTest#compactCandidateKeepsAllThreeLinesVisible" "$pkg.test/androidx.test.runner.AndroidJUnitRunner" | tee out/update-check/strip.txt
           grep -E '^OK \([0-9]+ tests?\)' out/update-check/strip.txt
       - name: Compare paired candidate latency (milliseconds)
         run: |
