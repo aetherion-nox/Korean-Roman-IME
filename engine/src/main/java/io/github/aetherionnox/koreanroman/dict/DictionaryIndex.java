@@ -72,6 +72,15 @@ final class DictionaryIndex implements AutoCloseable {
     private final Pinyin pinyinData;
     private volatile boolean shortIndexReady;
     private volatile PinyinFilter pinyinFilter;
+    private volatile RomanPostings aliases;
+    private volatile PackedRows packedRows;
+    private volatile ScriptPostings scripts;
+    private volatile PinyinPostings readingsIndex;
+    private final Map<Long, Candidate> hydrated = new LinkedHashMap<Long, Candidate>(256, .75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<Long, Candidate> entry) {
+            return size() > 4096;
+        }
+    };
 
     static boolean compatible(File file) {
         if (!file.isFile()) return false;
@@ -162,6 +171,24 @@ final class DictionaryIndex implements AutoCloseable {
                 pinyinFilter = ready;
             } finally {
                 writer.endTransaction();
+            }
+            // This runs on the existing index worker after the dictionary becomes
+            // searchable. Do not allocate large tables under heap pressure.
+            Runtime runtime = Runtime.getRuntime();
+            long spare = runtime.maxMemory() - (runtime.totalMemory() - runtime.freeMemory());
+            int budget = (int)Math.min(112L << 20, Math.min(runtime.maxMemory()/4, spare/3));
+            if (budget >= (16 << 20)) {
+                aliases = RomanPostings.load(writer, budget);
+                int remaining = budget - (aliases == null ? 0 : (int)aliases.bytes());
+                if (remaining >= (8 << 20))
+                    readingsIndex = PinyinPostings.load(writer, context, data, remaining);
+                if (readingsIndex != null) remaining -= (int)readingsIndex.estimatedBytes();
+                if (remaining >= (2 << 20) && (aliases != null || readingsIndex != null))
+                    packedRows = PackedRows.load(writer, remaining);
+                if (packedRows != null) {
+                    remaining -= packedRows.bytes();
+                    if (remaining > (1 << 20)) scripts = ScriptPostings.load(writer, remaining);
+                }
             }
         }
     }
@@ -855,7 +882,7 @@ final class DictionaryIndex implements AutoCloseable {
     private void queryFuzzy(RankedMatches ranked, String raw, Romanizer.Scheme scheme, boolean roman,
                             boolean pinyin, boolean loan, FuzzyConfig options, CancellationSignal signal) {
         List<FuzzyLookup.Probe> probes = FuzzyLookup.probes(db, hasSpellingIndex, raw, scheme,
-                roman, pinyin, loan, options, signal, pinyinFilter);
+                roman, pinyin, loan, options, signal, pinyinFilter, aliases);
         if (pinyin && sharedPinyin() && options.enabled(FuzzyConfig.MASTER)) {
             int count = 0;
             for (FuzzyRules.Needle needle : FuzzyRules.pinyin(Pinyin.key(raw), options)) {
@@ -867,6 +894,15 @@ final class DictionaryIndex implements AutoCloseable {
         for (int start = 0; start < probes.size(); start += 160) {
             List<FuzzyLookup.Probe> batch = probes.subList(start, Math.min(probes.size(), start + 160));
             List<String> args = new ArrayList<>();
+            PackedRows packed = packedRows;
+            RomanPostings table = aliases;
+            if (packed != null && table != null) {
+                long[] matches = table.fuzzy(batch, signal);
+                if (matches != null) {
+                    readGrouped(packed, ranked, matches, signal);
+                    continue;
+                }
+            }
             for (FuzzyLookup.Probe probe : batch) {
                 args.add(Integer.toString(probe.key().source().ordinal()));
                 args.add(probe.key().text());
@@ -938,6 +974,13 @@ final class DictionaryIndex implements AutoCloseable {
             Appearance appearance = new Appearance(candidate.word(), candidate.segments());
             Ranked previous = visible.get(appearance);
             String reading = Pinyin.koreanKey(candidate.word()).toLowerCase(Locale.ROOT);
+            // With no earlier evidence to merge, a lexically later reading
+            // cannot win a tie on every higher-priority ranking field.
+            if (previous == null && ordered.size() >= limit) {
+                Ranked last = ordered.last();
+                if (length == last.length() && quality.equals(last.match().quality())
+                        && reading.compareTo(last.reading()) > 0) return;
+            }
             String origin = candidate.origin();
             String spelling = origin.isEmpty() ? reading : Pinyin.koreanKey(origin).toLowerCase(Locale.ROOT);
             Map<Source, Quality> channels = new java.util.EnumMap<>(Source.class);
@@ -977,7 +1020,7 @@ final class DictionaryIndex implements AutoCloseable {
         }
     }
 
-    private static int syllables(String word) {
+    static int syllables(String word) {
         int count = 0;
         for (int i = 0; i < word.length(); i++) if (Hangul.isSyllable(word.charAt(i))) count++;
         return count;
@@ -1029,6 +1072,15 @@ final class DictionaryIndex implements AutoCloseable {
 
     private void queryJapanese(RankedMatches out, Map<String, Integer> readings, boolean exactOnly,
                                CancellationSignal signal) {
+        if (readings.isEmpty()) return;
+        ScriptPostings table = scripts;
+        if (table != null) {
+            long[] hits = table.japanese(readings, exactOnly, signal);
+            if (hits != null) {
+                readGrouped(packedRows, out, hits, signal);
+                return;
+            }
+        }
         queryHanja(out, readings, Source.JAPANESE, exactOnly, signal);
     }
 
@@ -1061,12 +1113,86 @@ final class DictionaryIndex implements AutoCloseable {
         return compactPinyin && hasSpellingIndex && pinyinData != null;
     }
 
+    private void readGrouped(PackedRows packed, RankedMatches ranked, long[] matches, CancellationSignal signal) {
+        Source[] sources = Source.values();
+        for (long hit : matches) {
+            if (signal != null) signal.throwIfCanceled();
+            int id = (int)(hit >>> 11), quality = (int)hit & 255;
+            int length = packed.length(id), tier = quality/4, pos = quality%4;
+            if (ranked.normalWords.isEmpty() && !ranked.canPlace("", length, tier, pos)) continue;
+            Candidate item = packed.candidate(id);
+            if (ranked.canPlace(item.word(), length, tier, pos))
+                ranked.add(item, length, new Quality(tier, pos), sources[(int)(hit >>> 8) & 7]);
+        }
+    }
+
+    // Keep the SQL batch boundaries: the next length cutoff depends on the
+    // candidates already ranked when the preceding batch was flushed.
+    private void readOrigins(PinyinPostings memory, PackedRows packed, RankedMatches out,
+                             int[] batch, int[] qualities, int size, CancellationSignal signal) {
+        if (size == 0) return;
+        if (packed == null) {
+            Map<String, Integer> keys = new LinkedHashMap<>();
+            for (int i = 0; i < size; i++) keys.put(memory.key(batch[i]), qualities[i]);
+            queryHanja(out, keys, Source.PINYIN, true, signal);
+            return;
+        }
+        for (int i = 0; i < size; i++) {
+            int row = batch[i], tier = qualities[i]/4, pos = qualities[i]%4;
+            for (int j = memory.begin(row); j < memory.begin(row+1); j++) {
+                if (signal != null) signal.throwIfCanceled();
+                int id = memory.id(j), length = packed.length(id);
+                if (out.normalWords.isEmpty() && !out.canPlace("", length, tier, pos)) continue;
+                Candidate item = packed.candidate(id);
+                if (out.canPlace(item.word(), length, tier, pos)
+                        && matchesPinyinOrigin(item.word(), item.segments(), memory.key(row)))
+                    out.add(item, length, new Quality(tier, pos), Source.PINYIN);
+            }
+        }
+    }
+
+    private void readPinyinPostings(PinyinPostings memory, RankedMatches out, FuzzyRules.Needle needle,
+                                    boolean exactOnly, CancellationSignal signal) {
+        int n = needle.text().length();
+        boolean ordered = needle.edits() == 0;
+        boolean single = ordered && n == 1 && (exactOnly || !out.canPlace("", 2, 0, 1));
+        int previous = -1, matches = 0;
+        PackedRows packed = packedRows;
+        int[] batch = new int[160], qualities = new int[160];
+        int size = 0;
+        for (int row : memory.rows(needle.text(), ordered)) {
+            if (signal != null) signal.throwIfCanceled();
+            int length = memory.length(row);
+            if (single && length > 1) break;
+            if (exactOnly && length > n) continue;
+            if (size != 0 && (size == 160 || (ordered && length != previous))) {
+                readOrigins(memory, packed, out, batch, qualities, size, signal);
+                size = 0;
+            }
+            if (ordered && !out.canPlace("", length, 0, length > n ? 1 : 0)) break;
+            previous = length;
+            boolean needExact = exactOnly || ordered && !out.canPlace("", length, 0, 1);
+            if (needExact && !pinyinData.couldReadExactly(memory.key(row), needle.text())) continue;
+            int position = memory.position(row, needle, exactOnly);
+            if (position == 4) continue;
+            batch[size] = row;
+            qualities[size++] = needle.edits() * 4 + position;
+            if (!ordered && ++matches == 32) break;
+        }
+        readOrigins(memory, packed, out, batch, qualities, size, signal);
+    }
+
     private void querySharedPinyin(RankedMatches out, FuzzyRules.Needle needle, boolean exactOnly,
                                    CancellationSignal signal) {
         String text = needle.text();
         if (text.length() > 160 || !FuzzyRules.asciiWord(text)) return;
         PinyinFilter filter = pinyinFilter;
         if (filter != null && !filter.possible(needle, false)) return;
+        PinyinPostings memory = readingsIndex;
+        if (memory != null) {
+            readPinyinPostings(memory, out, needle, exactOnly, signal);
+            return;
+        }
         String grams = FuzzyLookup.sharedPinyinTerms(text);
         String length = "length(trim(s.key,char(57344)))";
         String sql = "SELECT s.key," + length + " FROM spelling_grams CROSS JOIN spelling_keys s"
@@ -1145,6 +1271,22 @@ final class DictionaryIndex implements AutoCloseable {
                        boolean shortOnly) {
         List<String> args = new ArrayList<>();
         List<String> sources = new ArrayList<>();
+        RomanPostings ready = aliases;
+        if (ready != null) {
+            long[] result = ready.lookup(inputs, exactOnly, shortOnly, signal);
+            if (result != null) {
+                readPostings(ready, result, out, signal);
+                return;
+            }
+        }
+        ScriptPostings table = scripts;
+        if (table != null && inputs.size() == 1) {
+            long[] hits = table.direct(inputs.get(0), exactOnly, shortOnly, packedRows, signal);
+            if (hits != null) {
+                readGrouped(packedRows, out, hits, signal);
+                return;
+            }
+        }
         List<Key> probes = new ArrayList<>(inputs);
         if (compactPinyin && !sharedPinyin()) {
             for (Key input : inputs) if (input.source() == Source.PINYIN)
@@ -1193,6 +1335,49 @@ final class DictionaryIndex implements AutoCloseable {
         readMatches(out, sql, args, signal);
     }
 
+    // The store serializes readers. Cache only fully decoded immutable main
+    // dictionary rows, never ranks, partial queries, or personal entries.
+    private void readPostings(RomanPostings table, long[] rows, RankedMatches out, CancellationSignal signal) {
+        Source[] channels = Source.values();
+        for (int i = 0; i < rows.length; i++) {
+            if (signal != null) signal.throwIfCanceled();
+            long hit = rows[i];
+            int position = (int)hit & 3;
+            if (!out.canPlace("", table.length(hit), 0, position)) continue;
+            long key = hit >>> 4;
+            PackedRows packed = packedRows;
+            Candidate item = packed == null ? hydrated.get(key) : packed.candidate((int)key);
+            if (item == null) {
+                // Batch the next eligible items. Sorting and de-duplication have
+                // already taken place, so a single group can have several channels.
+                List<String> ids = new ArrayList<>();
+                long previous = -1;
+                for (int j = i; j < rows.length && ids.size() < 64; j++) {
+                    long next = rows[j];
+                    long entry = next >>> 12;
+                    if (entry == previous || !out.canPlace("", table.length(next), 0, (int)next & 3)
+                            || hydrated.containsKey(next >>> 4)) continue;
+                    ids.add(Long.toString(entry));
+                    previous = entry;
+                }
+                String sql = "SELECT w.id,v.variant,w.word,w.pos,w.homonym,w.target,w.language,"
+                        + "w.definition,w.native_status,v.segments,0,0,w.forms FROM words w"
+                        + " JOIN variants v ON v.entry=w.id WHERE w.id IN ("
+                        + android.text.TextUtils.join(",", Collections.nCopies(ids.size(), "?")) + ")";
+                try (Cursor c = db.rawQuery(sql, ids.toArray(new String[0]), signal)) {
+                    while (c.moveToNext()) {
+                        long decoded = (c.getLong(0) << 8) | c.getInt(1);
+                        Candidate candidate = decodeCandidate(c, c.getString(2), decodeSegments(c.getString(9)));
+                        hydrated.put(decoded, candidate);
+                        if (decoded == key) item = candidate;
+                    }
+                }
+                if (item == null) throw new IllegalStateException("Missing dictionary variant");
+            }
+            out.add(item, syllables(item.word()), new Quality(0, position), channels[(int)(hit >>> 2) & 3]);
+        }
+    }
+
     private static String prefixEnd(String prefix) {
         int last = prefix.codePointBefore(prefix.length());
         if (last == Character.MAX_CODE_POINT) return prefix + "\uFFFF";
@@ -1216,13 +1401,17 @@ final class DictionaryIndex implements AutoCloseable {
                 if (inflectionKey != null && !PackedInflections.matches(c.getBlob(13), inflectionKey)) continue;
                 List<Origin.Segment> segments = decodeSegments(c.getString(9));
                 if (verifyPinyinOrigin && !matchesPinyinOrigin(word, segments, c.getString(13))) continue;
-                Candidate candidate = new Candidate(c.getLong(0), c.getInt(1), word,
-                        c.getString(3), c.getString(4), c.getString(5), c.getString(6), c.getString(7),
-                        c.getString(8), segments,
-                        BuiltinPredicates.find(word) == null ? Collections.emptyList() : decodeForms(c.getString(12)));
+                Candidate candidate = decodeCandidate(c, word, segments);
                 out.add(candidate, length, new Quality(quality / 4, quality % 4), sources[c.getInt(11)]);
             }
         }
+    }
+
+    private static Candidate decodeCandidate(Cursor c, String word, List<Origin.Segment> segments) {
+        return new Candidate(c.getLong(0), c.getInt(1), word,
+                c.getString(3), c.getString(4), c.getString(5), c.getString(6), c.getString(7),
+                c.getString(8), segments,
+                BuiltinPredicates.find(word) == null ? Collections.emptyList() : decodeForms(c.getString(12)));
     }
 
     private static boolean matchesPinyinOrigin(String word, List<Origin.Segment> segments, String key) {
@@ -1232,7 +1421,7 @@ final class DictionaryIndex implements AutoCloseable {
                 && scope(word, segment.start(), segment.end()).apply(segment.spelling()).equals(key);
     }
 
-    private static List<Origin.Segment> decodeSegments(String json) {
+    static List<Origin.Segment> decodeSegments(String json) {
         List<Origin.Segment> segments = new ArrayList<>();
         try {
             JSONArray items = new JSONArray(json);
@@ -1247,7 +1436,7 @@ final class DictionaryIndex implements AutoCloseable {
         return segments;
     }
 
-    private static List<String> decodeForms(String json) {
+    static List<String> decodeForms(String json) {
         try {
             JSONArray items = new JSONArray(json);
             List<String> forms = new ArrayList<>();

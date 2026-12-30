@@ -21,7 +21,7 @@ import static io.github.aetherionnox.koreanroman.dict.DictionaryIndex.Source.*;
 
 final class FuzzyLookup {
     private static final int MAX_KEYS = 256;
-    private static final int MAX_KEYS_PER_NEEDLE = 12;
+    static final int MAX_KEYS_PER_NEEDLE = 12;
     static final int MAX_NEEDLES_PER_CHANNEL = 48;
     private static final int MAX_ENGLISH_KEYS = 384;
     private static final int MAX_ENGLISH_PROBES = 16;
@@ -212,27 +212,27 @@ final class FuzzyLookup {
 
     static List<Probe> probes(SQLiteDatabase db, boolean hasIndex, String raw, Romanizer.Scheme scheme,
                               boolean roman, boolean pinyin, boolean loan, FuzzyConfig options,
-                              CancellationSignal signal, PinyinFilter filter) {
+                              CancellationSignal signal, PinyinFilter filter, RomanPostings aliases) {
         if (!options.enabled(FuzzyConfig.MASTER)) return Collections.emptyList();
         Map<DictionaryIndex.Key, Probe> found = new LinkedHashMap<>();
         if (pinyin && options.enabled(FuzzyConfig.PINYIN))
-            variants(db, hasIndex, PINYIN, FuzzyRules.pinyin(Pinyin.key(raw), options), signal, found, filter);
+            variants(db, hasIndex, PINYIN, FuzzyRules.pinyin(Pinyin.key(raw), options), signal, found, filter, aliases);
         if (roman && options.enabled(FuzzyConfig.KOREAN)) {
             String key = FuzzyRules.koreanKey(raw);
             DictionaryIndex.Source active = scheme == Romanizer.Scheme.RR2000 ? RR2000 : MOE1959;
             DictionaryIndex.Source alternate = active == RR2000 ? MOE1959 : RR2000;
-            variants(db, hasIndex, active, FuzzyRules.korean(key, scheme, options), signal, found, null);
+            variants(db, hasIndex, active, FuzzyRules.korean(key, scheme, options), signal, found, null, aliases);
             variants(db, hasIndex, alternate, FuzzyRules.korean(key, scheme == Romanizer.Scheme.RR2000
-                    ? Romanizer.Scheme.MOE1959 : Romanizer.Scheme.RR2000, options), signal, found, null);
+                    ? Romanizer.Scheme.MOE1959 : Romanizer.Scheme.RR2000, options), signal, found, null, aliases);
         }
         if (loan && options.enabled(FuzzyConfig.ENGLISH))
-            english(db, hasIndex, Pinyin.latinKey(raw), options, signal, found);
+            english(db, hasIndex, Pinyin.latinKey(raw), options, signal, found, aliases);
         return new ArrayList<>(found.values());
     }
 
     private static void variants(SQLiteDatabase db, boolean hasIndex, DictionaryIndex.Source source,
                                  List<FuzzyRules.Needle> needles, CancellationSignal signal,
-                                 Map<DictionaryIndex.Key, Probe> found, PinyinFilter filter) {
+                                 Map<DictionaryIndex.Key, Probe> found, PinyinFilter filter, RomanPostings aliases) {
         Map<DictionaryIndex.Key, Probe> channel = new LinkedHashMap<>();
         int count = 0;
         String kind = Integer.toString(source.ordinal());
@@ -240,6 +240,8 @@ final class FuzzyLookup {
             if (count++ >= MAX_NEEDLES_PER_CHANNEL || channel.size() >= MAX_KEYS) break;
             if (signal != null) signal.throwIfCanceled();
             if (filter != null && !filter.possible(needle, true)) continue;
+            if (aliases != null && aliases.variants(source.ordinal(), needle, hasIndex, MAX_KEYS_PER_NEEDLE,
+                    signal, spelling -> propose(channel, source, spelling, needle))) continue;
             String typed = needle.text();
             String upper = typed.substring(0, typed.length() - 1) + (char) (typed.charAt(typed.length() - 1) + 1);
             try (Cursor c = db.rawQuery("SELECT DISTINCT key FROM lookup WHERE kind=? AND key>=? AND key<?"
@@ -270,7 +272,7 @@ final class FuzzyLookup {
     }
 
     private static void english(SQLiteDatabase db, boolean hasIndex, String input, FuzzyConfig options,
-                                CancellationSignal signal, Map<DictionaryIndex.Key, Probe> out) {
+                                CancellationSignal signal, Map<DictionaryIndex.Key, Probe> out, RomanPostings aliases) {
         if (!FuzzyRules.asciiWord(input) || input.length() > 48) return;
         String kind = Integer.toString(LOAN.ordinal());
         Set<String> spellings = new LinkedHashSet<>();
@@ -279,10 +281,10 @@ final class FuzzyLookup {
             Set<String> terms = new LinkedHashSet<>();
             for (int size = 3; size >= 2; size--) {
                 for (int i = 0; i + size <= input.length(); i++)
-                    terms.add(gram(LOAN.ordinal(), input.substring(i, i + size)));
+                    terms.add(input.substring(i, i + size));
             }
             Set<String> shortEdits = FuzzyRules.shortEnglishEdits(input, options);
-            if (!shortEdits.isEmpty()) {
+            if (!shortEdits.isEmpty() && (aliases == null || !aliases.englishEdits(shortEdits, spellings, signal))) {
                 List<String> args = new ArrayList<>();
                 args.add(kind);
                 args.addAll(shortEdits);
@@ -296,9 +298,10 @@ final class FuzzyLookup {
             for (String term : terms) {
                 if (!hasIndex) break;
                 if (probed++ >= MAX_ENGLISH_PROBES || spellings.size() >= MAX_ENGLISH_KEYS) break;
+                if (aliases != null && aliases.englishGram(term, input.length()-max, spellings, signal)) continue;
                 try (Cursor c = db.rawQuery("SELECT s.key" + LIMITING_JOIN
                         + " AND length(trim(s.key,?))>=CAST(? AS INTEGER) LIMIT 24",
-                        new String[]{term, kind, "\uE000", Integer.toString(input.length() - max)}, signal)) {
+                        new String[]{gram(LOAN.ordinal(), term), kind, "\uE000", Integer.toString(input.length() - max)}, signal)) {
                     while (c.moveToNext()) spellings.add(c.getString(0));
                 }
             }

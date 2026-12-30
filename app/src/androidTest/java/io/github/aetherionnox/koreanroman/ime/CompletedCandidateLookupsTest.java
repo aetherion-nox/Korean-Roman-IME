@@ -51,9 +51,11 @@ public final class CompletedCandidateLookupsTest {
 
     @Test public void cachesEmptyCompletedQueriesAndEvictsLeastRecentlyUsed() {
         var cache = new CompletedCandidateLookups();
-        for (int i = 0; i < 32; i++) cache.put(key("input" + i, FuzzyConfig.DEFAULT), 3, ready(3), false, List.of());
+        cache.put(key("ha", FuzzyConfig.DEFAULT), 3, ready(3), false, List.of(hit("하")));
+        for (int i = 0; i < 192; i++) cache.put(key("input" + i, FuzzyConfig.DEFAULT), 3, ready(3), false, List.of());
         assertEquals(List.of(), cache.get(key("input0", FuzzyConfig.DEFAULT), 3, ready(3), false));
         cache.put(key("last", FuzzyConfig.DEFAULT), 3, ready(3), false, List.of());
+        assertEquals(List.of(hit("하")), cache.get(key("ha", FuzzyConfig.DEFAULT), 3, ready(3), false));
         assertNull(cache.get(key("input1", FuzzyConfig.DEFAULT), 3, ready(3), false));
         assertEquals(List.of(), cache.get(key("input0", FuzzyConfig.DEFAULT), 3, ready(3), false));
     }

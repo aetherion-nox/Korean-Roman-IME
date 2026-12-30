@@ -656,8 +656,9 @@ final class KeyboardView extends LinearLayout {
         int oldSize = candidates.getChildCount();
         List<Candidate> displayed = sameLookup && !items.isEmpty()
                 ? appendToVisibleCandidates(candidateItems, items) : items;
-        Map<Candidate, Integer> compactBadges = new IdentityHashMap<>();
-        for (Candidate item : candidateItems) compactBadges.put(item, candidateBadges.applyAsInt(item));
+        Map<Candidate, Integer> compactBadges = new IdentityHashMap<>(displayed.size());
+        if (sameLookup && !items.isEmpty())
+            for (Candidate item : candidateItems) compactBadges.put(item, candidateBadges.applyAsInt(item));
         for (Candidate item : items) compactBadges.put(item, badges.applyAsInt(item));
         int common = 0;
         if (sameInput) {
@@ -702,13 +703,15 @@ final class KeyboardView extends LinearLayout {
     }
 
     // Keep all data for expansion and selection. Only inflate compact tiles
-    // through one extra viewport. Queued scroll work always reads current data.
+    // through a partial extra viewport. Queued scroll work always reads current data.
     void fillCandidateStrip() {
         int count = candidates.getChildCount();
         if (count >= candidateItems.size()) return;
         int viewport = strip.getWidth();
         if (viewport == 0) viewport = getResources().getDisplayMetrics().widthPixels;
-        int edge = strip.getScrollX() + 2 * viewport;
+        // Buy a little scroll headroom without laying out a second screen
+        // of ruby tiles for every keystroke. The scroll listener extends it.
+        int edge = strip.getScrollX() + viewport + viewport/3;
         int width = 0;
         for (int i = 0; i < count; i++)
             width += ((RubyView) candidates.getChildAt(i)).naturalWidth();
@@ -860,8 +863,10 @@ final class KeyboardView extends LinearLayout {
         String romanization = Romanizer.displaySpelling(surface, romanScheme);
         RubyView view = new RubyView(getContext(), candidate.ruby(surface, romanScheme), compact ? stripMetrics : null);
         String accessible = surface;
-        if (surface.equals(candidate.word()) && !candidate.origin().isEmpty())
-            accessible += " · " + candidate.origin();
+        if (surface.equals(candidate.word())) {
+            String origin = candidate.origin();
+            if (!origin.isEmpty()) accessible += " · " + origin;
+        }
         if (!candidate.homonym().isEmpty() && surface.equals(candidate.word()))
             accessible += " · " + candidate.homonym();
         if (!candidate.definition().isEmpty() && surface.equals(candidate.word())) {

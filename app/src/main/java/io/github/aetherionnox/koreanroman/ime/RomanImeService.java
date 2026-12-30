@@ -37,6 +37,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.IdentityHashMap;
 import java.util.Set;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.function.BiConsumer;
@@ -45,9 +46,14 @@ import java.util.function.Consumer;
 public final class RomanImeService extends InputMethodService {
     private static final int MAX_PENDING = 160;
     private static final int TYPE_LOOKUP_MS = 0;
-    private static final int DELETE_LOOKUP_MS = 16;
+    // A replaceable reader task provides backpressure during key repeat.
+    private static final int DELETE_LOOKUP_MS = 0;
     private final Handler main = new Handler(Looper.getMainLooper());
     private final ExecutorService reads = Executors.newSingleThreadExecutor();
+    private final LatestTask pendingRead = new LatestTask(reads);
+    private final LatestTask pendingDisplay = new LatestTask(task -> main.post(task));
+    private Romanizer.CodaMode alternativesMode;
+    private List<String> alternatives = Collections.emptyList();
     private final ArrayDeque<String> deferred = new ArrayDeque<>();
     private final StringBuilder raw = new StringBuilder();
     private final CompletedCandidateLookups completedLookups = new CompletedCandidateLookups();
@@ -358,7 +364,7 @@ public final class RomanImeService extends InputMethodService {
         // Start the reader while the UI constructs the mechanical choices.
         // Results return on the main looper, after this refresh has finished.
         lookup = () -> search(request, false, found -> applyLookup(request, found));
-        if (delayMillis == 0) lookup.run();
+        if (delayMillis == 0) { lookup.run(); lookup = null; }
         else main.postDelayed(lookup, delayMillis);
     }
 
@@ -377,7 +383,11 @@ public final class RomanImeService extends InputMethodService {
         if (searchSignal != null) searchSignal.cancel();
         CancellationSignal signal = new CancellationSignal();
         searchSignal = signal;
-        reads.execute(() -> {
+        pendingDisplay.clear();
+        // Commit lookups must not be replaced by ordinary typing or a preview.
+        pendingRead.clear();
+        Executor dispatch = exactOnly ? reads : pendingRead::submit;
+        dispatch.execute(() -> {
             if (signal.isCanceled() || request.generation != generation) return;
             List<DictionaryStore.Hit> fast = Collections.emptyList();
             if (!exactOnly) {
@@ -407,7 +417,7 @@ public final class RomanImeService extends InputMethodService {
                     }
                 }
                 List<DictionaryStore.Hit> preview = available;
-                if (!preview.isEmpty()) main.post(() -> {
+                if (!preview.isEmpty()) pendingDisplay.submit(() -> {
                     if (request.generation != generation || signal.isCanceled()) return;
                     if (dictionary.state().revision() == request.revision && !hits.equals(preview)) {
                         hits = preview;
@@ -440,7 +450,7 @@ public final class RomanImeService extends InputMethodService {
                 finishLookup(request, signal, apply, normal, normalSucceeded);
                 return;
             }
-            main.post(() -> {
+            pendingDisplay.submit(() -> {
                 if (request.generation == generation && !signal.isCanceled()
                         && dictionary.state().revision() == request.revision) apply.accept(normal);
             });
@@ -461,7 +471,7 @@ public final class RomanImeService extends InputMethodService {
     // and an open expanded panel do not render the final list twice.
     private void finishLookup(Request request, CancellationSignal signal, Consumer<List<DictionaryStore.Hit>> apply,
                               List<DictionaryStore.Hit> result, boolean cacheable) {
-        main.post(() -> {
+        pendingDisplay.submit(() -> {
             if (request.generation != generation || signal.isCanceled()) return;
             DictionaryStore.State state = dictionary.state();
             if (state.revision() != request.revision) return;
@@ -473,20 +483,24 @@ public final class RomanImeService extends InputMethodService {
 
     private void display() {
         if (keyboard == null) return;
-        keyboard.setRawInput(raw.toString());
-        List<Candidate> list = new ArrayList<>();
-        Map<Candidate, Integer> badges = new IdentityHashMap<>();
+        String spelling = raw.toString();
+        keyboard.setRawInput(spelling);
+        List<Candidate> list = new ArrayList<>(hits.size()+3);
+        Map<Candidate, Integer> badges = new IdentityHashMap<>(hits.size()+3);
         int mask = 0;
         if (prefs.flag("badge.enabled", true)) {
             if (prefs.flag("badge.pinyin", true)) mask |= DictionaryStore.PINYIN_BADGE;
             if (prefs.flag("badge.loan", true)) mask |= DictionaryStore.LOAN_BADGE;
             if (prefs.flag("badge.japanese", true)) mask |= DictionaryStore.JAPANESE_BADGE;
         }
-        boolean rr = rrSpelling() && !prefs.flag("jamo", false);
         var codaMode = prefs.codaMode();
-        List<String> alternatives = rr
-                ? Romanizer.inputAlternatives(raw.toString(), mechanical, codaMode) : List.of();
-        for (Candidates.Row row : Candidates.rows(raw.toString(), mechanical, hits, alternatives,
+        boolean rr = prefs.scheme() == Romanizer.Scheme.RR2000 && codaMode.compatible() && !prefs.flag("jamo", false);
+        // Raw spelling and composition are constant within a single generation.
+        if (rr && alternativesMode != codaMode) {
+            alternatives = Romanizer.inputAlternatives(spelling, mechanical, codaMode);
+            alternativesMode = codaMode;
+        }
+        for (Candidates.Row row : Candidates.rows(spelling, mechanical, hits, rr ? alternatives : List.of(),
                 rr && codaMode == Romanizer.CodaMode.DIRECT)) {
             list.add(row.candidate());
             badges.put(row.candidate(), row.badges() & mask);
@@ -580,6 +594,10 @@ public final class RomanImeService extends InputMethodService {
 
     private void invalidate() {
         generation++;
+        alternativesMode = null;
+        alternatives = Collections.emptyList();
+        pendingRead.clear();
+        pendingDisplay.clear();
         if (searchSignal != null) searchSignal.cancel();
         if (lookup != null) main.removeCallbacks(lookup);
         hits = Collections.emptyList();
