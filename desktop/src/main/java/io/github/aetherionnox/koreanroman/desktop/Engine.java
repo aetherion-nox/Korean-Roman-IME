@@ -19,7 +19,17 @@ final class Engine {
     final Preferences settings = Preferences.userNodeForPackage(Engine.class);
     private final Map<Search, List<DictionaryStore.Hit>> cache = new LinkedHashMap<>(128, .75f, true) {
         @Override protected boolean removeEldestEntry(Map.Entry<Search, List<DictionaryStore.Hit>> entry) {
-            return size() > 128;
+            return size() > 512;
+        }
+    };
+
+    // A preview is intentionally separate from the final list. Settings,
+    // separators and dictionary edits may change the visible rows independently.
+    private record Display(Search key, String literal, Romanizer.CodaMode coda,
+                           Candidate.Output output, boolean full) {}
+    private final Map<Display, Result> displays = new LinkedHashMap<>(128, .75f, true) {
+        @Override protected boolean removeEldestEntry(Map.Entry<Display, Result> entry) {
+            return size() > 512;
         }
     };
 
@@ -100,37 +110,57 @@ final class Engine {
         Candidate.Output mode = settings.getBoolean("mixed", false) ? Candidate.Output.MIXED : Candidate.Output.HANGUL;
         var codaMode = codaMode();
         boolean rrSpelling = scheme == Romanizer.Scheme.RR2000 && codaMode.compatible();
-        String mechanical = jamo ? Romanizer.standalone(canonical, scheme) : roman
-                ? Romanizer.compose(canonical, scheme, codaMode) : "";
-        String composition = mechanical.isEmpty() ? raw : mechanical;
         var state = dictionary.state();
         var key = new Search(canonical, scheme, state.revision(), fuzzy, roman, pinyin, loan, japanese, state.count(), state.phase(),
                 rrSpelling && codaMode == Romanizer.CodaMode.DIRECT);
-        List<DictionaryStore.Hit> hits = jamo ? Collections.emptyList()
-                : dictionary.findFastHanja(canonical, pinyin, japanese, fuzzy, null);
+        boolean stable = !dictionary.isBusy() && !state.basicOnly() && state.phase().isEmpty()
+                && state.error().isEmpty();
+        Display display = stable && !menu && !jamo && !raw.isEmpty() && dictionary.hasSearchableWords()
+                ? new Display(key, raw, codaMode, mode, useDictionary) : null;
+        if (display != null) {
+            Result cached;
+            synchronized (displays) { cached = displays.get(display); }
+            if (cached != null && !dictionary.isBusy() && state.equals(dictionary.state())) return cached;
+        }
+        String mechanical = jamo ? Romanizer.standalone(canonical, scheme) : roman
+                ? Romanizer.compose(canonical, scheme, codaMode) : "";
+        String composition = mechanical.isEmpty() ? raw : mechanical;
+        // Never hold the result-cache lock during a potentially slow dictionary
+        // query. A hit, including a completed empty result, needs no preview I/O.
+        List<DictionaryStore.Hit> hits = null;
         if (useDictionary && !jamo && !raw.isEmpty() && dictionary.hasSearchableWords()) {
-            try {
-                synchronized (cache) {
-                    var found = cache.computeIfAbsent(key, search -> {
-                    FuzzyConfig config = search.fuzzy;
-                    var normal = dictionary.find(canonical, scheme, roman, pinyin, loan, japanese, false, state.revision(), config, null, search.directCodas);
-                    if (!config.enabled(FuzzyConfig.MASTER)) return normal;
-                    try {
-                        var expanded = dictionary.findFuzzy(canonical, scheme, roman, pinyin, loan, japanese,
-                                state.revision(), config, normal, null);
-                        return expanded.isEmpty() ? normal : expanded;
-                    } catch (RuntimeException unavailable) {
-                        android.util.Log.w("RomanIME", "Fuzzy dictionary lookup failed", unavailable);
-                        return normal;
+
+            if (stable) synchronized (cache) { hits = cache.get(key); }
+            if (hits == null) {
+                try {
+                    var normal = dictionary.find(canonical, scheme, roman, pinyin, loan, japanese,
+                            false, state.revision(), fuzzy, null, key.directCodas);
+                    hits = normal;
+                    boolean complete = true;
+                    if (fuzzy.enabled(FuzzyConfig.MASTER)) {
+                        try {
+                            var expanded = dictionary.findFuzzy(canonical, scheme, roman, pinyin, loan,
+                                    japanese, state.revision(), fuzzy, normal, null);
+                            if (!expanded.isEmpty()) hits = expanded;
+                        } catch (RuntimeException unavailable) {
+                            complete = false;
+                            display = null;
+                            android.util.Log.w("RomanIME", "Fuzzy dictionary lookup failed", unavailable);
+                        }
                     }
-                    });
-                    if (!found.isEmpty()) hits = found;
+                    if (hits.isEmpty())
+                        hits = dictionary.findFastHanja(canonical, pinyin, japanese, fuzzy, null);
+                    if (stable && complete && !dictionary.isBusy() && dictionary.state().equals(state)) {
+                        synchronized (cache) { cache.put(key, hits); }
+                    }
+                } catch (RuntimeException unavailable) {
+                    display = null;
+                    android.util.Log.w("RomanIME", "Normal dictionary lookup failed", unavailable);
                 }
-            } catch (RuntimeException unavailable) {
-                android.util.Log.w("RomanIME", "Normal dictionary lookup failed", unavailable);
-                // Keep the fast standalone Hanja candidates on index errors.
             }
         }
+        if (hits == null) hits = jamo ? Collections.emptyList()
+                : dictionary.findFastHanja(canonical, pinyin, japanese, fuzzy, null);
         var rows = Candidates.rows(raw, mechanical, hits, rrSpelling && !jamo
                 ? Romanizer.inputAlternatives(canonical, mechanical, codaMode) : List.of(),
                 rrSpelling && !jamo && codaMode == Romanizer.CodaMode.DIRECT);
@@ -138,7 +168,8 @@ final class Engine {
         for (Candidates.Row row : rows) {
             Candidate candidate = row.candidate();
             String label = candidate.word();
-            if (!candidate.origin().isEmpty()) label += " · " + candidate.origin();
+            String origin = candidate.origin();
+            if (!origin.isEmpty()) label += " · " + origin;
             if ((row.badges() & DictionaryStore.PINYIN_BADGE) != 0) label += " [拼]";
             if ((row.badges() & DictionaryStore.LOAN_BADGE) != 0) label += " [外]";
             if ((row.badges() & DictionaryStore.JAPANESE_BADGE) != 0) label += " [日]";
@@ -165,7 +196,11 @@ final class Engine {
             if (meaningfulOnly && options.size() == 1 && options.get(0).label().startsWith("谚文 · "))
                 options = List.of();
         }
-        return new Result(composition, options, dictionary.isBusy(), preferredStyle);
+        Result result = new Result(composition, List.copyOf(options), dictionary.isBusy(), preferredStyle);
+        if (display != null && !result.initializing() && state.equals(dictionary.state())) {
+            synchronized (displays) { displays.put(display, result); }
+        }
+        return result;
     }
 
     private List<Option> optionsFor(Candidate item, List<DictionaryStore.Hit> hits, String raw, String mechanical,

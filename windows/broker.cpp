@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstring>
 #include <charconv>
 #include <fstream>
 #include <sstream>
@@ -69,23 +70,45 @@ bool Send(SOCKET socket, const char* data, int remaining) {
     return true;
 }
 
-bool Receive(SOCKET socket, char* buffer, int remaining) {
-    while (remaining > 0) {
-        int received = recv(socket, buffer, remaining, 0);
-        if (received <= 0) return false;
-        remaining -= received;
-        buffer += received;
+// Keep the existing wire protocol. Pack one request before sending and
+// consume a reply in blocks instead of a recv for every field and string.
+struct Packet {
+    std::string data;
+    void number(uint32_t value) {
+        value = htonl(value);
+        data.append(reinterpret_cast<const char*>(&value), sizeof(value));
     }
-    return true;
-}
+    void string(const std::string& text) {
+        number(static_cast<uint32_t>(text.size()));
+        data.append(text);
+    }
+};
 
-bool PutInt(SOCKET socket, uint32_t value) {
-    value = htonl(value);
-    return Send(socket, reinterpret_cast<const char*>(&value), sizeof(value));
-}
+struct Reader {
+    SOCKET handle;
+    char bytes[8192];
+    int offset = 0, end = 0;
+    explicit Reader(SOCKET socket) : handle(socket) {}
 
-bool GetInt(SOCKET socket, uint32_t& value) {
-    if (!Receive(socket, reinterpret_cast<char*>(&value), sizeof(value))) return false;
+    bool receive(char* buffer, int size) {
+        while (size > 0) {
+            if (offset == end) {
+                end = recv(handle, bytes, static_cast<int>(sizeof(bytes)), 0);
+                if (end <= 0) return false;
+                offset = 0;
+            }
+            int n = (std::min)(size, end - offset);
+            std::memcpy(buffer, bytes + offset, n);
+            offset += n;
+            buffer += n;
+            size -= n;
+        }
+        return true;
+    }
+};
+
+bool GetInt(Reader& input, uint32_t& value) {
+    if (!input.receive(reinterpret_cast<char*>(&value), sizeof(value))) return false;
     value = ntohl(value);
     return true;
 }
@@ -100,17 +123,12 @@ std::string Utf8(const std::wstring& value) {
     return output;
 }
 
-bool PutString(SOCKET socket, const std::string& bytes) {
-    return PutInt(socket, static_cast<uint32_t>(bytes.size()))
-        && Send(socket, bytes.data(), static_cast<int>(bytes.size()));
-}
-
-bool GetString(SOCKET socket, std::wstring& result) {
+bool GetString(Reader& input, std::wstring& result) {
     uint32_t size = 0;
-    if (!GetInt(socket, size) || size > 65536) return false;
+    if (!GetInt(input, size) || size > 65536) return false;
     if (size == 0) { result.clear(); return true; }
     std::string data(size, '\0');
-    if (!Receive(socket, data.data(), static_cast<int>(size))) return false;
+    if (!input.receive(data.data(), static_cast<int>(size))) return false;
     int length = MultiByteToWideChar(CP_UTF8, MB_ERR_INVALID_CHARS, data.data(), static_cast<int>(size), nullptr, 0);
     if (!length) return false;
     result.resize(length);
@@ -144,35 +162,42 @@ std::optional<Reply> Exchange(const std::filesystem::path& user, const Request& 
     if (connect(socket.handle, reinterpret_cast<const sockaddr*>(&address), sizeof(address)) != 0)
         return std::nullopt;
     if (connected) *connected = true;
-    if (!PutInt(socket.handle, 1) || !PutString(socket.handle, token) || !PutInt(socket.handle, request.operation))
-        return std::nullopt;
-    if (request.operation != 3 && request.operation != 5 && request.operation != 7
-        && (!PutString(socket.handle, Utf8(request.text))
-        || !PutInt(socket.handle, static_cast<uint32_t>(request.selection))
-        || !PutString(socket.handle, Utf8(request.expected)))) return std::nullopt;
+    Packet packet;
+    packet.data.reserve(96 + request.text.size()*3 + request.expected.size()*3);
+    packet.number(1);
+    packet.string(token);
+    packet.number(request.operation);
+    if (request.operation != 3 && request.operation != 5 && request.operation != 7) {
+        packet.string(Utf8(request.text));
+        packet.number(static_cast<uint32_t>(request.selection));
+        packet.string(Utf8(request.expected));
+    }
+    if (!Send(socket.handle, packet.data.data(), static_cast<int>(packet.data.size()))) return std::nullopt;
+    Reader input(socket.handle);
     uint32_t protocol;
-    if (!GetInt(socket.handle, protocol) || protocol != 1) return std::nullopt;
+    if (!GetInt(input, protocol) || protocol != 1) return std::nullopt;
     Reply reply;
     if (request.operation == 3 || request.operation == 5) return reply;
     if (request.operation == 7) {
         uint32_t opened;
-        if (!GetInt(socket.handle, opened)) return std::nullopt;
+        if (!GetInt(input, opened)) return std::nullopt;
         reply.settingsOpened = opened == 1;
         return reply;
     }
     const bool grid = request.operation == CandidateGrid || request.operation == ConjugationGrid;
     uint32_t count, initializing, legacyMenuKey;
-    if (!GetString(socket.handle, reply.composition) || !GetInt(socket.handle, legacyMenuKey)
-        || !GetInt(socket.handle, initializing)
-        || (grid && (!GetString(socket.handle, reply.preferredStyle) || !GetString(socket.handle, reply.styleHelp)
-            || !GetString(socket.handle, reply.actionHelp) || !GetString(socket.handle, reply.originsTab)))
-        || !GetInt(socket.handle, count) || count > (grid ? 4096u : 256u))
+    if (!GetString(input, reply.composition) || !GetInt(input, legacyMenuKey)
+        || !GetInt(input, initializing)
+        || (grid && (!GetString(input, reply.preferredStyle) || !GetString(input, reply.styleHelp)
+            || !GetString(input, reply.actionHelp) || !GetString(input, reply.originsTab)))
+        || !GetInt(input, count) || count > (grid ? 4096u : 256u))
         return std::nullopt;
     reply.initializing = initializing != 0;
+    reply.options.reserve(count);
     for (uint32_t i = 0; i < count; i++) {
         Option option;
-        if (!GetString(socket.handle, option.label) || !GetString(socket.handle, option.output)
-            || (grid && !GetString(socket.handle, option.style))) return std::nullopt;
+        if (!GetString(input, option.label) || !GetString(input, option.output)
+            || (grid && !GetString(input, option.style))) return std::nullopt;
         reply.options.push_back(std::move(option));
     }
     return reply;

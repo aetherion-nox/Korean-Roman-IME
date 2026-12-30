@@ -191,6 +191,8 @@ struct Worker {
     std::condition_variable_any ready;
     std::optional<Request> pending, dictionaryPending;
     unsigned latest = 0;
+    // All four flags are protected by mutex. Cold launches remain serialized.
+    bool warm = false, previewPending = false, parallel = false, fullReady = false;
     std::optional<std::pair<Request, std::optional<Reply>>> answer;
     std::jthread thread, dictionaryThread;
     HWND replyWindow = nullptr; // protected by mutex while the worker is running
@@ -217,7 +219,7 @@ struct Worker {
     }
 
     // The broker can serve composition while its dictionary thread is busy.
-    // Only queue a full lookup after its preview, and retain one pending spelling.
+    // Overlap the two lanes once the broker is up. Keep just the latest spelling.
     template<class Query>
     void start(HWND window, Query query) {
         replyWindow = window;
@@ -237,12 +239,25 @@ struct Worker {
                 try { reply = query(request, stop); } catch (...) { }
                 std::scoped_lock lock(mutex);
                 if (stop.stop_requested()) return;
+                if (reply) warm = true;
                 if (request.generation != latest) continue;
+                if (preview) {
+                    previewPending = false;
+                    if (fullReady) continue; // never regress from a final list
+                } else if (dictionary) {
+                    if (!reply && parallel && previewPending) {
+                        // A failed speculative lookup gets the serial fallback.
+                        parallel = false;
+                        warm = false;
+                        continue;
+                    }
+                    fullReady = true;
+                }
                 if (!preview || reply) {
                     answer.emplace(request, std::move(reply));
                     PostMessageW(replyWindow, ResponseMessage, 0, 0);
                 }
-                if (preview) {
+                if (preview && !parallel) {
                     request.operation = 1;
                     dictionaryPending = std::move(request);
                     ready.notify_all();
@@ -258,6 +273,10 @@ struct Worker {
         latest = request.generation;
         answer.reset();
         dictionaryPending.reset();
+        previewPending = request.operation == 1 && !request.text.empty();
+        parallel = warm && previewPending;
+        fullReady = false;
+        if (parallel) dictionaryPending = request;
         pending = std::move(request);
         ready.notify_all();
     }
@@ -279,6 +298,7 @@ struct Worker {
 #endif
         thread.join();
         if (dictionaryThread.joinable()) dictionaryThread.join();
+        warm = previewPending = parallel = fullReady = false;
         dictionaryPending.reset();
         pending.reset();
         answer.reset();
@@ -1598,6 +1618,10 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
             if (const int direction = std::exchange(deferredPage, 0); direction && !menu && !pendingCommit)
                 selection = panel::movePage(selection, static_cast<int>(options.size()), pageSize, direction);
         }
+        // A successful preview has already installed this exact preedit. A
+        // failed lock, detached selection or new generation still needs an edit.
+        const bool samePreedit = !partial && !menuReply && candidateGeneration == generation
+            && composition && !needsRender && !caretAway && rendered == answer->composition;
         candidateGeneration = generation;
         rendered = std::move(answer->composition);
         if (pendingCommit && !partial) {
@@ -1608,7 +1632,7 @@ class TextService final : public ITfTextInputProcessorEx, public ITfKeyEventSink
             showCandidates();
             return;
         }
-        needsRender = !replace(rendered, false);
+        if (!samePreedit) needsRender = !replace(rendered, false);
         // A host that temporarily declines a preedit lock must not also hide
         // the independent candidate UI. Obtain an anchor from the focused view.
         if (!hasAnchor) fallbackAnchor(context.get());

@@ -89,6 +89,7 @@ public final class Main {
     private static void handle(Socket client, String token, Engine engine, Path root) {
         try (client) {
             client.setSoTimeout(1500);
+            client.setTcpNoDelay(true);
             var input = new DataInputStream(new BufferedInputStream(client.getInputStream()));
             var output = new DataOutputStream(new BufferedOutputStream(client.getOutputStream()));
             if (input.readInt() != PROTOCOL || !MessageDigest.isEqual(
